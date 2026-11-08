@@ -100,6 +100,9 @@ export function buildSourceTextBoundaries(source: string, from: number, to: numb
   const raw = source.slice(from, to)
   if (raw === text) return null
 
+  const lineStart = Math.max(source.lastIndexOf('\n', from - 1), source.lastIndexOf('\r', from - 1)) + 1
+  const inBlockquote = /^ {0,3}>/.test(source.slice(lineStart, from))
+
   const boundaries = [from]
   let sourceIndex = 0
   let textIndex = 0
@@ -112,6 +115,13 @@ export function buildSourceTextBoundaries(source: string, from: number, to: numb
   }
 
   while (sourceIndex < raw.length && textIndex < text.length) {
+    if (inBlockquote && sourceIndex > 0 && /[\r\n]/.test(raw[sourceIndex - 1])) {
+      const prefix = /^ {0,3}>(?:[ \t]*>)*[ \t]?/.exec(raw.slice(sourceIndex))?.[0]
+      if (prefix) {
+        sourceIndex += prefix.length
+        boundaries[boundaries.length - 1] = from + sourceIndex
+      }
+    }
     const sourceChar = readCodePointAt(raw, sourceIndex)
     const textChar = readCodePointAt(text, textIndex)
     if (!sourceChar.length || !textChar.length) return null

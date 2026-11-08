@@ -232,6 +232,29 @@ describe('previewHighlight 统一 DocumentRange 基础设施', () => {
     document.body.removeChild(container)
   })
 
+  it('连续引用行映射选区、高亮和可见文本', () => {
+    const source = '>if (nums[i] > 0) break;\n>数组已经升序排列'
+    const visible = 'if (nums[i] > 0) break;\n数组已经升序排列'
+    const model = createMarkdownPreviewModel(source)
+    const tree = {
+      type: 'element', tagName: 'p', children: [
+        { type: 'text', value: visible, position: { start: { offset: 1 }, end: { offset: source.length } } },
+      ],
+    }
+    ;(createSourceOffsetAnnotator(0, source, model.blocks[0].textSegments) as any)()(tree)
+    const container = document.createElement('div')
+    renderAnnotated(container, tree)
+    document.body.appendChild(container)
+    const annotated = collectAnnotatedTextNodes(container)
+    expect(annotated).toHaveLength(1)
+    const start = source.indexOf('数组')
+    const offset = visible.indexOf('数组')
+    expect(domPointToSourceOffset(annotated[0].node, offset)).toBe(start)
+    expect(buildDomRangesForSourceRange(container, start, source.length)).toHaveLength(1)
+    expect(getTextForSourceRange(model, start, source.length)).toBe('数组已经升序排列')
+    document.body.removeChild(container)
+  })
+
   it('非等长文本：转义符与实体使用可见文本边界映射源码 offset', () => {
     const source = 'a\\*openstore\\*z'
     const tree = {
