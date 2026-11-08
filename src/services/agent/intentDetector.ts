@@ -192,7 +192,11 @@ export function isKnowledgeLookupIntent(query: string): boolean {
 
 export function isDocumentRewriteIntent(query: string): boolean {
   const normalized = query.trim()
-  return !isTopicResearchIntent(normalized) && DOCUMENT_REWRITE_PATTERN.test(normalized)
+  return !isTopicResearchIntent(normalized) && !isExplanatoryWhyQuestion(normalized) && DOCUMENT_REWRITE_PATTERN.test(normalized)
+}
+
+function isExplanatoryWhyQuestion(query: string): boolean {
+  return /^(为什么|为何)/.test(query) && !/(?:请|帮我|替我|麻烦)(?:把|将)?[^。！？!?]*(?:改写|修改|替换|改成|改为|写回|润色)/.test(query)
 }
 
 const FILE_SUMMARY_PATTERN = /(?:总结|概述|归纳|梳理|提炼|结构化总结).*(?:文件|文档|笔记|文章|这篇|这个文件|内容)|(?:文件|文档|笔记|文章|这篇|这个文件).*(?:总结|概述|归纳|梳理|提炼|结构化总结)|AI\s*总结该文件/i
@@ -321,6 +325,10 @@ function scoreCapability(
   if (capability === 'file_write' && isTopicResearchIntent(query)) {
     score = 0
     signals.push('classifier:topic_research_not_write')
+  }
+  if (capability === 'file_write' && isExplanatoryWhyQuestion(query.trim())) {
+    score = 0
+    signals.push('classifier:explanatory_question_not_write')
   }
   if (capability === 'memory' && context.hasContextTags && score > 0) {
     score += 1

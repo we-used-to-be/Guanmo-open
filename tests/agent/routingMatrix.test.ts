@@ -35,6 +35,17 @@ import {
 import { makeRoutingDecision } from '@/services/agent/routingService'
 import type { RoutingReasonCode } from '@/services/agent/types'
 
+describe('解释性追问', () => {
+  it('不把表达式变化误认为文档修改', () => {
+    const query = '为什么在前面加个“+”就能把字符相加改为数字相加'
+    const decision = makeRoutingDecision(query, {}, {})
+    expect(decision.isDocumentRewrite).toBe(false)
+    expect(decision.candidateTools).not.toContain('replace_current_tab_text')
+    expect(isDocumentRewriteIntent('请把这段改为数字相加')).toBe(true)
+    expect(isDocumentRewriteIntent('为什么这样不对？请把这段改为正确的写法')).toBe(true)
+  })
+})
+
 // --- 案例类型 ---
 
 interface RoutingCase {
