@@ -73,7 +73,7 @@ interface ChatState {
 
   addMessage: (msg: ChatMessage) => void
   updateLastAssistantMessage: (content: string) => void
-  updateMessageContent: (id: string, content: string) => void
+  updateMessageContent: (id: string, content: string, tags?: ChatMessage['tags']) => void
   updateMessageActionProposal: (id: string | undefined, actionProposal: ActionProposal, error?: string) => void
   updateMessageContextMeta: (id: string, contextMeta: ChatMessageContextMeta) => void
   updateMessageSources: (id: string, sources: ChatMessageSource[]) => void
@@ -162,11 +162,11 @@ export const useChatStore = create<ChatState>((set, get) => ({
     return { messages: nextMessages }
   }),
 
-  updateMessageContent: (id, content) => set((s) => {
+  updateMessageContent: (id, content, tags) => set((s) => {
     const current = s.messages.find((msg) => msg.id === id)
-    if (!current || current.content === content) return s
+    if (!current || (current.content === content && !tags)) return s
     return {
-      messages: s.messages.map((msg) => (msg.id === id ? { ...msg, content } : msg)),
+      messages: s.messages.map((msg) => (msg.id === id ? { ...msg, content, ...(tags ? { tags } : {}) } : msg)),
     }
   }),
 
@@ -675,6 +675,9 @@ function sanitizeMessageTags(value: unknown): ChatMessage['tags'] {
       endLine: typeof item.endLine === 'number' ? item.endLine : undefined,
       selectionFrom: typeof item.selectionFrom === 'number' ? item.selectionFrom : undefined,
       selectionTo: typeof item.selectionTo === 'number' ? item.selectionTo : undefined,
+      documentVersion: typeof item.documentVersion === 'string' ? item.documentVersion : undefined,
+      documentWorkspace: typeof item.documentWorkspace === 'string' || item.documentWorkspace === null
+        ? item.documentWorkspace : undefined,
     }]
   })
 

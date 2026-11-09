@@ -1064,6 +1064,17 @@ export async function loadChatMessages(sessionId: string): Promise<ChatMessageRo
   )
 }
 
+export async function loadEarlyChatMessages(sessionId: string): Promise<ChatMessageRow[]> {
+  if (!isDatabaseReady()) return []
+  return getDatabase().select<ChatMessageRow>(
+    `SELECT *, rowid AS message_order FROM chat_messages
+     WHERE session_id = $1 AND role IN ('user', 'assistant')
+       AND length(content) <= 16000 AND COALESCE(length(metadata), 0) <= 64000
+     ORDER BY created_at ASC, rowid ASC LIMIT 64`,
+    [sessionId]
+  )
+}
+
 export async function deleteChatSession(sessionId: string): Promise<void> {
   if (!isDatabaseReady()) return
   const db = getDatabase()

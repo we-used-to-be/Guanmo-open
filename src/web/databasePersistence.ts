@@ -42,6 +42,7 @@ export const persistChatMessage = unsupported
 export const loadChatSessions = unsupported
 export const loadAllChatSessions = unsupported
 export const loadChatMessages = unsupported
+export const loadEarlyChatMessages = unsupported
 export const deleteChatSession = unsupported
 export const clearAllChatSessions = unsupported
 export const clearMemoriesByStatus = unsupported

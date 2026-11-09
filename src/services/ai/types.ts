@@ -52,6 +52,8 @@ export interface ChatMessageTag {
   endLine?: number
   selectionFrom?: number
   selectionTo?: number
+  documentVersion?: string
+  documentWorkspace?: string | null
 }
 
 export interface ChatMessageContextMeta {

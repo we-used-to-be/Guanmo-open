@@ -131,11 +131,14 @@ function estimateRequestMessageTokens(message: ModelMessage): number {
     + (message.role === 'tool' ? estimateModelTokens(message.tool_call_id) : 0)
 }
 
-export function fitModelRequest<T extends ModelMessage>(messages: T[], budget: RequestBudget): T[] {
-  const configured = budget.contextWindow
+export function modelInputLimit(configured?: number): number {
   const window = configured && Number.isSafeInteger(configured) && configured > 0
     ? configured : FALLBACK_CONTEXT_WINDOW
-  const limit = window - Math.min(OUTPUT_TOKEN_RESERVE, Math.floor(window / 4))
+  return window - Math.min(OUTPUT_TOKEN_RESERVE, Math.floor(window / 4))
+}
+
+export function fitModelRequest<T extends ModelMessage>(messages: T[], budget: RequestBudget): T[] {
+  const limit = modelInputLimit(budget.contextWindow)
   let total = estimateRequestTokens(messages, budget.tools)
   if (total <= limit) return messages
 

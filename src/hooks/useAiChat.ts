@@ -1,10 +1,11 @@
 import { hasApiCredential } from '@/services/apiConnection'
 import { useCallback, useRef } from 'react'
 import { useChatStore } from '@/stores/chatStore'
+import { useEditorStore } from '@/stores/editorStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { selectPrimaryWorkspacePath, useAppStore } from '@/stores/appStore'
 import { getAiClient, getEmbeddingClient, getEmbeddingConfig, initAiClient, initEmbeddingClient, isAiReady, isEmbeddingReady, isLocalApi } from '@/services/ai/aiClient'
-import { SYSTEM_TEMPERATURE, type ChatMessage } from '@/services/ai/types'
+import { SYSTEM_TEMPERATURE } from '@/services/ai/types'
 import { initAgent, runAgent } from '@/services/agent'
 import type { AgentRunRequest, AgentStep, AgentTaskContext } from '@/services/agent/types'
 import { annotateMemoryContext, registerSourceReferences, type SourceReferenceRegistry } from '@/services/ai/sourceReferences'
@@ -14,12 +15,14 @@ import type { ContextTag } from '@/types/contextTag'
 import { readRememberedMarkdownFileForOpen } from '@/services/markdownFileOpenPolicy'
 import { setAgentScopeContext } from '@/services/aiScope'
 import { resolveDirectRagSources, searchScopedKnowledge, shouldTriggerScopedRag, streamFinalAnswer } from '@/services/aiChatFlow'
-import { buildAgentFinalAnswerMessages, buildChatMessageTags, buildMessagesForModel, buildSupplementalAiContext, countRagSourcesInContext, createContextMeta, createUserChatMessage, prepareChatHistoryForModel, resolveAiAnswerMode } from '@/services/aiChatMessages'
+import { buildAgentFinalAnswerMessages, buildChatMessageTags, buildMessagesForModel, buildSupplementalAiContext, countRagSourcesInContext, createContextMeta, createUserChatMessage, resolveAiAnswerMode } from '@/services/aiChatMessages'
+import { prepareCompressedChatHistory } from '@/services/aiChatSummary'
+import { captureDocumentAnchors } from '@/services/aiChatDocumentAnchors'
 import { hideLikelyToolJsonPrefix, stripToolCallJson } from '@/services/agent/toolCallParser'
 import { buildMemoryContextWithSources, isPersonalizedRewriteMemoryIntent, loadMemorySourceContext, searchMemories } from '@/services/memory/memoryService'
 import { scheduleGlobalWindowExtraction, setWindowSchedulerForegroundBusy } from '@/services/memory/memoryWindowScheduler'
 import { persistGlobalMemoryMessage } from '@/services/memory/memoryIntake'
-import { persistChatMessage } from '@/services/database/persistence'
+import { loadEarlyChatMessages, persistChatMessage } from '@/services/database/persistence'
 import { getDatabase, isDatabaseReady } from '@/services/database/db'
 import { normalizeMemoryScopeKey } from '@/services/memory/memoryPolicy'
 import type { ManualCapability } from '@/components/ai/ManualToolToggle'
@@ -139,6 +142,7 @@ export function getAgentToolLabel(toolName: string): string {
 export function useAiChat() {
   const messages = useChatStore((s) => s.messages)
   const streaming = useChatStore((s) => s.streaming)
+  const summaryCache = useRef<Parameters<typeof prepareCompressedChatHistory>[0]['cache']['current']>(null)
   const error = useChatStore((s) => s.error)
   const agentMode = useChatStore((s) => s.agentMode)
   const ragStatus = useChatStore((s) => s.ragStatus)
@@ -266,6 +270,7 @@ export function useAiChat() {
       const requestSessionId = useChatStore.getState().currentSessionId
       const requestWorkspaceKey = normalizeMemoryScopeKey('project', workspacePath)
       activeRequestRef.current = { id: requestId, assistantMessageId, cancelled: false }
+      const readOpenDocuments = () => useEditorStore.getState().tabs
       const isCurrentRequest = () => activeRequestRef.current?.id === requestId && !activeRequestRef.current.cancelled
         && useChatStore.getState().currentSessionId === requestSessionId
         && normalizeMemoryScopeKey('project', selectPrimaryWorkspacePath(useAppStore.getState())) === requestWorkspaceKey
@@ -362,7 +367,10 @@ export function useAiChat() {
         if (useChatStore.getState().currentSessionId !== memorySourceSessionId) return
         await useChatStore.getState().saveCurrentSession()
       }
-      updateMessageContent(initialUserMessage.id!, userMsg.content)
+      const anchoredTags = initialUserMessage.tags?.some(tag => tag.type === 'selection' && tag.filePath)
+        ? await captureDocumentAnchors(initialUserMessage.tags, requestWorkspaceKey, readOpenDocuments)
+        : undefined
+      if (isCurrentRequest()) updateMessageContent(initialUserMessage.id!, userMsg.content, anchoredTags)
       if (!isCurrentRequest()) {
         if (activeRequestRef.current?.id === requestId) setWindowSchedulerForegroundBusy(false)
         return
@@ -522,7 +530,37 @@ export function useAiChat() {
       }
 
       const activeClient = getAiClient()
-      const modelHistory: ChatMessage[] = prepareChatHistoryForModel(messages)
+      const abortStaleScope = () => { if (!isCurrentRequest()) requestController.abort('scope_changed') }
+      const stopSummaryChatWatch = useChatStore.subscribe(abortStaleScope)
+      const stopSummaryWorkspaceWatch = useAppStore.subscribe(abortStaleScope)
+      const modelHistory = await prepareCompressedChatHistory({
+        client: activeClient,
+        messages,
+        userMessage: userMsg,
+        sessionId: requestSessionId,
+        workspaceKey: requestWorkspaceKey,
+        loadEarly: () => isWebRuntime() ? Promise.resolve([]) : loadEarlyChatMessages(requestSessionId),
+        readOpenDocuments,
+        getLiveHistoryVersion: () => useChatStore.getState().messages.filter(
+          message => message.id !== assistantMessageId && message.id !== initialUserMessage.id,
+        ),
+        isCurrent: isCurrentRequest,
+        signal: requestController.signal,
+        cache: summaryCache,
+      }).finally(() => {
+        stopSummaryChatWatch()
+        stopSummaryWorkspaceWatch()
+      })
+      if (!isCurrentRequest() || requestController.signal.aborted) {
+        if (activeRequestRef.current?.id === requestId) {
+          removeMessageById(assistantMessageId)
+          activeRequestRef.current = null
+          cancelRef.current = () => {}
+          setStreaming(false)
+          setWindowSchedulerForegroundBusy(false)
+        }
+        return
+      }
       const diagnosticMetadata = {
         routeMode: routingDecision.mode,
         routeReasons: routingDecision.reasonCodes.join(','),
@@ -927,7 +965,6 @@ export function useAiChat() {
       const directAnswerSpanId = startAgentTraceSpan(directDiagnosticRunId, 'final_answer', { streaming: ai.streamEnabled })
       let directFirstText = false
       let directDiagnosticStatus: AgentTraceStatus = 'completed'
-      const abortStaleScope = () => { if (!isCurrentRequest()) requestController.abort('scope_changed') }
       const unsubscribeChatScope = useChatStore.subscribe(abortStaleScope)
       const unsubscribeWorkspaceScope = useAppStore.subscribe(abortStaleScope)
       const directToolSteps = new Map<string, AgentStep>()
