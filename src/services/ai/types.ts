@@ -277,6 +277,7 @@ export interface ValidateResult {
 
 export interface AiProvider {
   readonly agentToolResultMode?: 'text'
+  readonly contextWindow?: number
   chat(request: ChatRequest): Promise<ChatResponse>
   streamChat(request: ChatRequest): AsyncIterable<StreamChunk>
   embedding(text: string, signal?: AbortSignal): Promise<EmbeddingResponse>

@@ -1,5 +1,5 @@
 import type { ChatResponse, ChatToolCall, ModelMessage } from '@/services/ai/types'
-import { estimateModelTokens, markCurrentTurnStart } from '@/services/ai/contextBudget'
+import { estimateModelTokens, preserveCurrentTurn } from '@/services/ai/contextBudget'
 import { streamChatResponse, type StreamAnswerOptions } from '@/services/aiChatFlow'
 import { createSourceReferenceRegistry, type SourceReferenceRegistry } from '@/services/ai/sourceReferences'
 import { executeTool, initAgent, prepareAgentToolResultForModel, type ToolExecutionResult } from './executor'
@@ -91,8 +91,7 @@ export async function streamDirectChat(options: DirectChatOptions): Promise<void
     const messages: ModelMessage[] = tools.length
       ? [...options.messages.slice(0, -1), { role: 'user', content: CORE_INSTRUCTION }, ...options.messages.slice(-1)] : options.messages
     // Keep this turn's native call/result group atomic during overflow recovery.
-    const currentQuestion = [...options.messages].reverse().find(message => message.role === 'user')
-    if (currentQuestion) markCurrentTurnStart(currentQuestion)
+    preserveCurrentTurn(options.messages)
     metric.schemaEstimatedTokens = tools.length ? estimateModelTokens(JSON.stringify(tools) + CORE_INSTRUCTION) : 0
     let response: ChatResponse
     try {

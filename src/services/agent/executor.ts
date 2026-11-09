@@ -1192,6 +1192,8 @@ async function runAgentInternal({
     }
 
     return withContextOverflowRecovery(messages, send, {
+      contextWindow: client.contextWindow,
+      tools: llmTools,
       isCancelled: () => Boolean(signal?.aborted) || remainingDeadlineMs() <= 0,
       onRetry: (reduced) => {
         messages = reduced
@@ -1311,6 +1313,7 @@ async function runAgentInternal({
           toolChoice: 'none',
         })
       }, {
+        contextWindow: client.contextWindow,
         isCancelled: () => Boolean(signal?.aborted) || remainingDeadlineMs() <= 0,
         onRetry: (reduced) => { messages = reduced },
       })
@@ -1549,7 +1552,7 @@ async function runAgentInternal({
     }
 
     // 添加工具结果到消息
-    for (const { name, result, rawResult, executed, reused } of toolResults) {
+    for (const { name, result, rawResult, executed, reused, status } of toolResults) {
       rememberArtifactReferences(name, rawResult || result)
       pushStep({
         type: 'observation',
@@ -1566,10 +1569,12 @@ async function runAgentInternal({
         messages.push({ role: 'tool', tool_call_id: nativeResultIds.get(name)!.shift()!, content: visibleModelResult })
         continue
       }
-      messages.push({
+      const callMessage: ModelMessage = {
         role: 'assistant',
         content: reused ? `复用本轮工具结果: ${name}` : executed === false ? `未执行工具: ${name}` : `调用工具: ${name}`,
-      })
+      }
+      if (status === 'success' && isReadTool(name)) markCompactableReadGroup(callMessage)
+      messages.push(callMessage)
       messages.push({
         role: 'user',
         content: `工具返回结果：\n${visibleModelResult}\n\n请根据以上信息继续思考或给出最终答案。`,

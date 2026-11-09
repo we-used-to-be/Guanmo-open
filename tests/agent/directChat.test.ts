@@ -82,6 +82,24 @@ describe('bounded Direct core tools', () => {
     expect(s.requests).toHaveLength(2)
   })
 
+  it('fits the native continuation before sending and keeps current evidence and the result paired', async () => {
+    const s = setup([{ toolCalls: [memoryCall()] }, { content: '基于事实回答' }])
+    const client = { ...s.client, contextWindow: 2_000 }
+    const previous = { role: 'assistant' as const, content: '旧'.repeat(600) }
+    const evidence = { role: 'user' as const, content: '[S1] 本轮参考资料' }
+    mocks.execute.mockResolvedValueOnce({ result: '结果'.repeat(450), rawResult: '', status: 'success' })
+    await streamDirectChat({ ...s.options, client, messages: [
+      { role: 'user', content: '旧问题' }, previous, evidence, ...s.options.messages,
+    ] })
+    expect(s.requests).toHaveLength(2)
+    expect(s.requests[0].messages).toContain(previous)
+    expect(s.requests[1].messages).not.toContain(previous)
+    expect(s.requests[1].messages).toContain(evidence)
+    expect(s.requests[1].messages.filter(message => 'tool_calls' in message || message.role === 'tool'))
+      .toMatchObject([{ tool_calls: [{ id: 'call-1' }] }, { role: 'tool', tool_call_id: 'call-1' }])
+    expect(mocks.execute).toHaveBeenCalledTimes(1)
+  })
+
   it('forwards knowledge index progress, ignores late progress, and announces final generation', async () => {
     let reportProgress!: (stage: 'rag_initializing' | 'rag_fallback') => void
     mocks.execute.mockImplementationOnce(async (...args) => {

@@ -299,6 +299,8 @@ export async function streamChatResponse(options: StreamAnswerOptions): Promise<
   }
 
   return withContextOverflowRecovery(options.messages, sendOnce, {
+    contextWindow: options.client.contextWindow,
+    tools: options.tools,
     isCancelled: () => options.isCancelled() || Boolean(options.signal?.aborted),
     onRetry: () => {
       if (hasPublishedContent) options.onUpdate('')

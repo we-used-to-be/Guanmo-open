@@ -420,8 +420,8 @@ describe('Agent execution budget', () => {
         content: '我会先查看当前时间',
         done: true,
         toolCallDeltas: [
-          { index: 0, name: 'get_current_time', arguments: '{}' },
-          { index: 1, name: 'list_memories', arguments: '{}' },
+          { index: 0, id: 'time-1', name: 'get_current_time', arguments: '{}' },
+          { index: 1, id: 'memories-1', name: 'list_memories', arguments: '{}' },
         ],
       }],
       [{ content: '匿名多工具答案', done: true }],
@@ -430,11 +430,20 @@ describe('Agent execution budget', () => {
 
     await runAgent({
       query: '匿名多工具行动说明',
+      chatHistory: [
+        { role: 'user', content: '旧问题' },
+        { role: 'assistant', content: '旧'.repeat(33_000) },
+      ],
       candidateToolNames: ['get_current_time', 'list_memories'],
       streamEnabled: true,
       onStep,
     })
 
+    expect(streamChat).toHaveBeenCalledTimes(2)
+    expect(streamChat.mock.calls[0][0].messages.some(message => message.content === '旧问题')).toBe(false)
+    expect(streamChat.mock.calls[1][0].messages.filter(message => 'tool_calls' in message || message.role === 'tool'))
+      .toMatchObject([{ tool_calls: [{ id: 'time-1' }, { id: 'memories-1' }] },
+        { role: 'tool', tool_call_id: 'time-1' }, { role: 'tool', tool_call_id: 'memories-1' }])
     expect(onStep.mock.calls
       .map(([step]) => step)
       .filter((step) => step.type === 'action')

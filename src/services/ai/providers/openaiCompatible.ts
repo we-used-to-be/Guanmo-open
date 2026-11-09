@@ -7,6 +7,7 @@ import type {
   EmbeddingResponse,
   ValidateResult,
 } from '../types'
+import { DEFAULT_AI_CONFIG } from '../types'
 import { AiAuthError, AiNetworkError, AiError } from '../errors'
 import { parseSSEStream } from '../stream'
 import { ExternalHttpError, externalApiFetch, UnsupportedCapabilityError } from '@/services/externalHttp'
@@ -39,6 +40,12 @@ function wrapNetworkError(err: unknown, baseUrl: string): AiNetworkError {
 }
 
 export class OpenAICompatibleProvider implements AiProvider {
+  get contextWindow(): number | undefined {
+    // The settings default is shared across models and is not a provider-reported limit.
+    const configured = this.config.maxContextLength
+    return configured === DEFAULT_AI_CONFIG.maxContextLength ? undefined : configured
+  }
+
   // DeepSeek thinking mode requires reasoning_content on native tool continuations.
   // The current adapters do not retain that field.
   get agentToolResultMode(): 'text' | undefined {
