@@ -1115,6 +1115,28 @@ describe('classifySelectionRequest', () => {
     expect(classifySelectionRequest('对比一下前后文', selectionContext)).toBe('context')
   })
 
+  it.each(['这里的上下文是什么意思', '当前章节是什么意思', '解释这个标题', '优化这段代码的逻辑',
+    '分析这段代码里的上下文对象', '不用结合前后文，只解释选中的代码'])('仅提及关键词时读取为候选：%s', (query) => {
+    const decision = makeRoutingDecision(query, selectionContext)
+    expect(decision.candidateTools).toContain('read_selection_context')
+    expect(decision.required).not.toContain('selection_context')
+    expect(decision.readingScope).not.toBe('section')
+  })
+
+  it.each(['结合前后文检索知识库相关内容', '总结当前章节', '查看附近内容',
+    '阅读上文并解释这段话是什么意思'])('明确读取仍为必需：%s', (query) => {
+    const decision = makeRoutingDecision(query, selectionContext)
+    expect(decision.required).toContain('selection_context')
+  })
+
+  it.each(['总结这个标题对应的正文内容', '阅读当前章节并解释术语含义'])('明确读取章节时限制在章节内：%s', (query) => {
+    const decision = makeRoutingDecision(query, selectionContext)
+    expect(decision.readingScope).toBe('section')
+    expect(decision.required).toContain('selection_context')
+    expect(decision.candidateTools).not.toContain('read_context_file')
+    expect(decision.required).not.toContain('file_read')
+  })
+
   it('明确要求上文仍读取选区上下文', () => {
     const decision = makeRoutingDecision('结合上文解释', selectionContext)
     expect(decision.required).toContain('selection_context')

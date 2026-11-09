@@ -177,14 +177,39 @@ describe('read routing and bounded Agent fallback', () => {
     expect(result.answer).toBe('根据本轮已提供的信息可以判断。')
   })
 
-  it('does not add library-wide fallback tools to section-scoped reading', async () => {
+  it('does not force a candidate selection read when the selected text is sufficient', async () => {
+    const readSelection = vi.fn(async () => JSON.stringify({ chunks: [] }))
+    registerTool({ name: 'read_selection_context', description: 'anonymous', parameters: [], execute: readSelection })
     setAgentScopeContext({ contextTags: [{ id: 'selection', type: 'selection', title: 'anonymous',
-      filePath: 'C:/Temp/anonymous.md', content: '标题', preview: '标题' }] })
-    const decision = { ...makeRoutingDecision('解释本节内容', { hasSelection: true, hasContextTags: true }),
-      candidateTools: ['read_selection_context' as const], required: [] }
-    mocks.chat.mockResolvedValue(response('本节说明'))
-    await executor.runAgent({ query: '解释本节内容', routingDecision: decision, streamEnabled: false })
+      filePath: 'C:/Temp/anonymous.md', content: '匿名选区', preview: '匿名', selectionFrom: 0, selectionTo: 4 }],
+    editTargets: [{ id: 'target', type: 'selection', title: 'anonymous',
+      filePath: 'C:/Temp/anonymous.md', selectionFrom: 0, selectionTo: 4 }] })
+    const query = '这里的上下文是什么意思'
+    const decision = makeRoutingDecision(query, { hasSelection: true, hasContextTags: true })
+    mocks.chat.mockResolvedValue(response('直接根据选区回答。'))
+    const result = await executor.runAgent({ query, routingDecision: decision, streamEnabled: false })
+    expect(mocks.chat.mock.calls[0][0].tools?.map(tool => tool.function.name)).toContain('read_selection_context')
+    expect(readSelection).not.toHaveBeenCalled()
+    expect(result.answer).toBe('直接根据选区回答。')
+  })
+
+  it('does not add library-wide fallback tools to section-scoped reading', async () => {
+    const readSelection = vi.fn(async () => JSON.stringify({ chunks: [] }))
+    registerTool({ name: 'read_selection_context', description: 'anonymous', parameters: [
+      { name: 'targetId', type: 'string', required: false, description: 'target' },
+      { name: 'direction', type: 'string', required: false, description: 'direction' },
+    ], execute: readSelection })
+    setAgentScopeContext({ contextTags: [{ id: 'selection', type: 'selection', title: 'anonymous',
+      filePath: 'C:/Temp/anonymous.md', content: '# 标题', preview: '标题', selectionFrom: 0, selectionTo: 4 }],
+    editTargets: [{ id: 'target', type: 'selection', title: 'anonymous',
+      filePath: 'C:/Temp/anonymous.md', selectionFrom: 0, selectionTo: 4 }] })
+    const query = '总结这个标题对应的正文内容'
+    const decision = makeRoutingDecision(query, { hasSelection: true, hasContextTags: true })
+    mocks.chat.mockResolvedValueOnce(response('我先读取章节。')).mockResolvedValueOnce(response('本节说明'))
+    const result = await executor.runAgent({ query, routingDecision: decision, streamEnabled: false })
     expect(mocks.chat.mock.calls[0][0].tools?.map(tool => tool.function.name)).toEqual(['read_selection_context'])
+    expect(readSelection).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ targetId: 'target', direction: 'after' }), expect.anything())
+    expect(result.answer).toBe('本节说明')
   })
 
   it('keeps user opt-outs and sensitive memory access checks in Agent fallback', async () => {

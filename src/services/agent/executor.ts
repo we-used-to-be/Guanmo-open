@@ -98,8 +98,8 @@ actionMessage 必须是简短的单行行动说明，只描述接下来要做的
 当你能直接回答时，直接输出答案文本。
 
 选区上下文读取规则：
-1. selection 标签正文已直接提供；问题明确提到上下文、前后文、结合上下文、附近内容、周围内容，或选区正文不足以回答且需要周围内容时，才调用 read_selection_context。
-2. 工具顺序固定为：选区正文 → read_selection_context Level 1 → 必要时 Level 2 → 用户明确要求全文时 read_context_file。不得因为存在 selection 标签就默认读取全文。
+1. selection 标签正文已直接提供；用户明确要求读取或结合选区外内容，或选区正文不足以回答且需要周围内容时，才调用 read_selection_context；仅提及上下文等词不代表需要读取。
+2. 需要额外读取时，工具顺序为：选区正文 → read_selection_context Level 1 → 必要时 Level 2 → 用户明确要求全文时 read_context_file。不得因为存在 selection 标签就默认读取全文。
 3. 用户明确说“上文、上方、前面、之前”时传 direction=before；说“下文、下方、下面、后面、之后、后续”时传 direction=after；说“前后文、两侧、周围”时传 direction=both；未指定方向时传 direction=auto。明确方向是硬约束，禁止用 auto 代替。
 4. read_selection_context 必须先调用 Level 1：总预算 700 tokens。direction=auto 按语义相关性读取；before/after/both 按指定方向和文档顺序读取。框选 Markdown 标题并读取 after 时，范围是该标题及其子标题管辖的正文。
 5. 只有原因、推导、对比、关系、错误分析等问题在 Level 1 后仍明显信息不足，或选区是孤立片段时，才调用 Level 2；累计预算扩展到 1400 tokens，且只返回 Level 1 尚未读取的新增 Chunk。同一轮禁止跳级或重复读取同一层。
@@ -1243,7 +1243,10 @@ async function runAgentInternal({
         name,
         args: name === 'search_memory' ? { query: userIntent, topK: 5 }
           : name === 'search_knowledge' ? { query: userIntent, topK: (isLocalResearch || isWebComparison) ? 12 : 8 }
-          : name === 'read_selection_context' ? { targetId: scopeSelectionTargetId }
+          : name === 'read_selection_context' ? {
+            targetId: scopeSelectionTargetId,
+            ...(rd?.readingScope === 'section' ? { direction: 'after' } : {}),
+          }
           : name === 'read_context_file' ? { path: scopeFilePath, maxLength: 12000 }
           : name === 'get_current_time' ? {}
           : { query: userIntent },
