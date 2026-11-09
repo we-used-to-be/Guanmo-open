@@ -719,18 +719,26 @@ export function useAiChat() {
             addTimelineItem({ type: 'answer_streaming', label: '生成最终回答' })
 
             const finalAnswerSpanId = startAgentTraceSpan(agentDiagnosticRunId, 'final_answer', { streaming: ai.streamEnabled })
+            let finalAnswerFirstText = false
             await streamFinalAnswer({
               client,
               messages: finalAnswerMessages,
               streamEnabled: ai.streamEnabled,
-              onUpdate: (answer) => updateRequestMessage(stripToolCallJson(answer)),
+              onUpdate: (answer) => {
+                const visible = stripToolCallJson(answer)
+                if (ai.streamEnabled && visible && !finalAnswerFirstText && isCurrentRequest()) {
+                  finalAnswerFirstText = true
+                  finishAgentTraceSpan(agentDiagnosticRunId, finalAnswerSpanId, 'success')
+                }
+                updateRequestMessage(visible)
+              },
               isCancelled: () => !isCurrentRequest(),
               filterToolJson: true,
               signal: requestController.signal,
               temperature: SYSTEM_TEMPERATURE.agentAnswer,
               reasoningMode,
             })
-            finishAgentTraceSpan(agentDiagnosticRunId, finalAnswerSpanId, isCurrentRequest() ? 'success' : 'cancelled')
+            finishAgentTraceSpan(agentDiagnosticRunId, finalAnswerSpanId, isCurrentRequest() ? 'skipped' : 'cancelled')
 
             if (!isCurrentRequest()) {
               addTimelineItem({ type: 'error', label: '已停止生成最终回答' })
@@ -917,6 +925,7 @@ export function useAiChat() {
 
       const directDiagnosticRunId = startAgentTrace({ mode: 'direct', metadata: diagnosticMetadata })
       const directAnswerSpanId = startAgentTraceSpan(directDiagnosticRunId, 'final_answer', { streaming: ai.streamEnabled })
+      let directFirstText = false
       let directDiagnosticStatus: AgentTraceStatus = 'completed'
       const abortStaleScope = () => { if (!isCurrentRequest()) requestController.abort('scope_changed') }
       const unsubscribeChatScope = useChatStore.subscribe(abortStaleScope)
@@ -968,13 +977,19 @@ export function useAiChat() {
           },
           onMetric: routerConfig.diagnostics ? recordDirectChatMetric : undefined,
           streamEnabled: ai.streamEnabled,
-          onUpdate: updateRequestMessage,
+          onUpdate: (answer) => {
+            if (ai.streamEnabled && answer && !directFirstText && isCurrentRequest()) {
+              directFirstText = true
+              finishAgentTraceSpan(directDiagnosticRunId, directAnswerSpanId, 'success')
+            }
+            updateRequestMessage(answer)
+          },
           isCancelled: () => !isCurrentRequest(),
           signal: requestController.signal,
           temperature: ai.temperature,
           reasoningMode,
         })
-        finishAgentTraceSpan(directDiagnosticRunId, directAnswerSpanId, isCurrentRequest() ? 'success' : 'cancelled')
+        finishAgentTraceSpan(directDiagnosticRunId, directAnswerSpanId, isCurrentRequest() ? 'skipped' : 'cancelled')
         if (!isCurrentRequest()) return
         if (isCurrentRequest()) {
           addTimelineItem({ type: 'done', label: '生成回答完成' })

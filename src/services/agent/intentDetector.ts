@@ -157,8 +157,7 @@ export function isReminderCreationIntent(query: string): boolean {
 export type SelectionRequestKind = 'none' | 'fast' | 'context' | 'explicit_lookup'
 
 const SELECTION_EXPLICIT_LOOKUP_PATTERN = /(搜索|检索|查询|知识库|本地文档|读取文件|查看文件|打开文件|查看全文|阅读全文|全文内容|上下文|前后文|附近内容|周围内容)/i
-const SELECTION_CONTEXT_LOOKUP_PATTERN = /(上下文|前后文|附近内容|周围内容)/i
-const SELECTION_CONTEXT_RISK_PATTERN = /(为什么|为何|怎么|如何|原因|理由|推导|证明|怎么算|哪里错|错在哪|是否正确|对不对|区别|对比|不同|联系|关系|改进|优化|改成)/i
+const SELECTION_CONTEXT_LOOKUP_PATTERN = /(上下文|前后文|上文|下文|附近内容|周围内容)/i
 const SELECTION_QUESTION_PATTERN = /(为什么|为何|怎么|如何|原因|理由|推导|证明|怎么算|哪里错|错在哪|是否正确|对不对|区别|对比|不同|联系|关系)/i
 const SELECTION_FAST_PATTERN = /(总结|翻译|润色|改写|解释|说明|分析|整理|提炼|格式化|概述|归纳|含义|意思)/i
 const DOCUMENT_REWRITE_PATTERN = /(改写|润色|优化|重写|覆写|替换|写回|调整(?:结构|层级|语气|措辞|格式)?|扩写|缩写|精简|压缩|续写|格式化|优化\s*Markdown|Markdown\s*格式|标题层级|保留原意|语气|措辞|更(?:正式|自然|简洁|清晰|学术|口语|严谨|流畅)|改成|改为)/i
@@ -219,7 +218,7 @@ export function classifySelectionRequest(query: string, context: AppContext = {}
   if (isSectionReadingIntent(query, context)) return 'context'
   if (SELECTION_CONTEXT_LOOKUP_PATTERN.test(query)) return 'context'
   if (SELECTION_EXPLICIT_LOOKUP_PATTERN.test(query) || isKnowledgeLookupIntent(query)) return 'explicit_lookup'
-  if (SELECTION_CONTEXT_RISK_PATTERN.test(query) && !isDocumentRewriteIntent(query)) return 'context'
+  if (SELECTION_QUESTION_PATTERN.test(query) && !isDocumentRewriteIntent(query)) return 'fast'
   if (SELECTION_FAST_PATTERN.test(query)) return 'fast'
   return 'none'
 }

@@ -1100,12 +1100,25 @@ describe('classifySelectionRequest', () => {
     expect(classifySelectionRequest('解释这段代码', selectionContext)).toBe('fast')
   })
 
-  it('选区为什么返回 context', () => {
-    expect(classifySelectionRequest('为什么这样写', selectionContext)).toBe('context')
+  it('选区为什么返回 fast', () => {
+    expect(classifySelectionRequest('为什么这样写', selectionContext)).toBe('fast')
+  })
+
+  it.each(['时间复杂度怎么算', '时间复杂度怎么看，关键在于for循环里面，实际上遍历了2次，是不是复杂度为2n也就是n'])('选区问题直接回答：%s', (query) => {
+    const decision = makeRoutingDecision(query, selectionContext)
+    expect(decision.mode).toBe('direct')
+    expect(decision.required).not.toContain('selection_context')
+    expect(decision.candidateTools).not.toContain('read_selection_context')
   })
 
   it('选区对比前后文需要上下文', () => {
     expect(classifySelectionRequest('对比一下前后文', selectionContext)).toBe('context')
+  })
+
+  it('明确要求上文仍读取选区上下文', () => {
+    const decision = makeRoutingDecision('结合上文解释', selectionContext)
+    expect(decision.required).toContain('selection_context')
+    expect(decision.candidateTools).toContain('read_selection_context')
   })
 
   it('选区搜索返回 explicit_lookup', () => {
@@ -1124,9 +1137,8 @@ describe('classifySelectionRequest', () => {
     expect(decision.candidateTools).not.toContain('read_selection_context')
   })
 
-  it('普通问题（含"怎么"）返回 context', () => {
-    // "怎么" 匹配 SELECTION_CONTEXT_RISK_PATTERN
-    expect(classifySelectionRequest('今天天气怎么样', selectionContext)).toBe('context')
+  it('普通问题（含"怎么"）返回 fast', () => {
+    expect(classifySelectionRequest('今天天气怎么样', selectionContext)).toBe('fast')
   })
 
   it('纯指代返回 none', () => {

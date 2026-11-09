@@ -403,9 +403,9 @@ function AgentDiagnosticsView({ runs }: { runs: AgentTraceRecord[] }) {
               <div className="grid grid-cols-[1fr_76px_76px_120px] gap-2 border-b border-gm-border-subtle px-3 py-2 text-[10px] font-semibold uppercase tracking-[0.1em] text-gm-text-muted"><span>阶段</span><span>开始</span><span>耗时</span><span>结果</span></div>
               {selected.spans.map((span) => (
                 <div key={span.spanId} className="grid grid-cols-[1fr_76px_76px_120px] gap-2 border-b border-gm-border-subtle px-3 py-2 text-[11px] last:border-b-0">
-                  <span className="truncate font-medium text-gm-text">{span.metadata?.tool ? String(span.metadata.tool) : span.phase}</span>
+                  <span className="truncate font-medium text-gm-text">{span.metadata?.tool ? String(span.metadata.tool) : span.phase === 'final_answer' ? 'final_answer（首字）' : span.phase}</span>
                   <span className="font-mono text-[10px] text-gm-text-muted">{(span.startedAt - selected.startedAt).toFixed(1)}ms</span>
-                  <span className="font-mono text-[10px] text-gm-text-muted">{span.durationMs?.toFixed(1) ?? '—'}ms</span>
+                  <span className="font-mono text-[10px] text-gm-text-muted">{span.phase === 'final_answer' && span.status !== 'success' ? '—' : span.durationMs?.toFixed(1) ?? '—'}ms</span>
                   <span className={span.status === 'success' ? 'text-emerald-600' : 'text-amber-600'}>{span.status}{span.metadata?.error ? ` · ${String(span.metadata.error)}` : ''}</span>
                 </div>
               ))}
