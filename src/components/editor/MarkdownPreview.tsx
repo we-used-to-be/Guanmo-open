@@ -593,6 +593,8 @@ export const MarkdownPreview = memo(forwardRef(function MarkdownPreview({
   const measuredHeightsRef = useRef<Map<string, number>>(new Map())
   const pendingObservedHeightsRef = useRef<Map<number, { blockId: string; height: number }>>(new Map())
   const lastObservedScrollTopRef = useRef(0)
+  const resizeAnchorRef = useRef<{ offset: number; viewportTop: number } | null>(null)
+  const resizeInProgressRef = useRef(false)
   const userScrollRef = useRef<{ direction: 'up' | 'down' | null; activeUntil: number }>({ direction: null, activeUntil: 0 })
   const scrollAnchorGenerationRef = useRef(0)
   const headingScrollCancelRef = useRef<(() => void) | null>(null)
@@ -620,6 +622,8 @@ export const MarkdownPreview = memo(forwardRef(function MarkdownPreview({
   const cancelPendingAnchorRestore = useCallback(() => {
     scrollAnchorGenerationRef.current += 1
     pendingAnchorRestoreRef.current = null
+    resizeAnchorRef.current = null
+    resizeInProgressRef.current = false
   }, [])
 
   const cancelProgrammaticScroll = useCallback(() => {
@@ -633,6 +637,8 @@ export const MarkdownPreview = memo(forwardRef(function MarkdownPreview({
   }, [cancelProgrammaticScroll])
 
   const markUserScroll = useCallback((deltaY: number | null) => {
+    resizeAnchorRef.current = null
+    resizeInProgressRef.current = false
     userScrollRef.current = {
       direction: deltaY === null ? null : deltaY > 0 ? 'down' : deltaY < 0 ? 'up' : null,
       activeUntil: performance.now() + USER_SCROLL_ACTIVITY_MS,
@@ -1327,6 +1333,25 @@ export const MarkdownPreview = memo(forwardRef(function MarkdownPreview({
     const el = rootRef.current?.parentElement
     if (!el) return
     const pendingObservedHeights = pendingObservedHeightsRef.current
+    let resizeTimer: ReturnType<typeof setTimeout> | undefined
+    const captureResizeAnchor = () => {
+      const root = rootRef.current
+      if (!root || !isVisible) return
+      const bounds = el.getBoundingClientRect()
+      const doc = el.ownerDocument as Document & { caretRangeFromPoint?: (x: number, y: number) => Range | null }
+      const caret = doc.caretRangeFromPoint?.(bounds.left + bounds.width / 2, bounds.top + 1)
+      if (!caret || !root.contains(caret.startContainer)) {
+        resizeAnchorRef.current = null
+        return
+      }
+      const offset = domPointToSourceOffset(caret.startContainer, caret.startOffset)
+      const sourceElement = caret.startContainer instanceof Text ? caret.startContainer.parentElement : null
+      const rangeRoot = sourceElement?.hasAttribute('data-gm-src-from') ? sourceElement : root
+      const top = offset === null ? undefined : getMountedSourceRangeTop(rangeRoot, el, offset, offset + 1)
+      resizeAnchorRef.current = offset !== null && typeof top === 'number'
+        ? { offset, viewportTop: top - el.scrollTop }
+        : null
+    }
     scrollContainerRef.current = el
     lastObservedScrollTopRef.current = el.scrollTop
     const update = () => {
@@ -1342,8 +1367,14 @@ export const MarkdownPreview = memo(forwardRef(function MarkdownPreview({
       }
       const nextState = { scrollTop: el.scrollTop, viewportHeight: el.clientHeight, viewportWidth: el.clientWidth }
       const currentWidth = scrollStateRef.current.viewportWidth
+      if (resizeInProgressRef.current && currentWidth === el.clientWidth && el.scrollTop !== previousScrollTop) {
+        resizeAnchorRef.current = null
+        resizeInProgressRef.current = false
+      }
       if (currentWidth !== 0 && currentWidth !== el.clientWidth) {
         cancelProgrammaticScroll()
+        resizeInProgressRef.current = true
+        if (resizeTimer) clearTimeout(resizeTimer)
         const estimateForResize = (block: PreviewBlock) => estimatePreviewBlockHeight(block, fontSize, lineHeight)
         const before = computeVisibleRange(
           model,
@@ -1353,7 +1384,8 @@ export const MarkdownPreview = memo(forwardRef(function MarkdownPreview({
           estimateForResize,
           0,
         )
-        const anchorIndex = before.startIndex
+        const sourceIndex = resizeAnchorRef.current ? findBlockIndexByOffset(model, resizeAnchorRef.current.offset) : -1
+        const anchorIndex = sourceIndex >= 0 && !requiresWholeDocumentRender ? sourceIndex : before.startIndex
         const anchorOffset = el.scrollTop - (before.blockTops[anchorIndex] ?? 0)
         remeasureMountedBlocks()
         const after = computeVisibleRange(
@@ -1364,12 +1396,31 @@ export const MarkdownPreview = memo(forwardRef(function MarkdownPreview({
           estimateForResize,
           0,
         )
-        const anchoredScrollTop = Math.max(0, (after.blockTops[anchorIndex] ?? 0) + anchorOffset)
+        const blockTop = after.blockTops[anchorIndex] ?? 0
+        const blockBottom = after.blockTops[anchorIndex + 1] ?? after.totalHeight
+        const safeOffset = sourceIndex >= 0 && !requiresWholeDocumentRender
+          ? Math.max(0, Math.min(anchorOffset, Math.max(0, blockBottom - blockTop - 1)))
+          : anchorOffset
+        const anchoredScrollTop = Math.max(0, blockTop + safeOffset)
         el.scrollTop = anchoredScrollTop
-        flushSync(() => setScrollState({ ...nextState, scrollTop: anchoredScrollTop }))
+        flushSync(() => setScrollState({ ...nextState, scrollTop: el.scrollTop }))
+        const anchor = resizeAnchorRef.current
+        const root = rootRef.current
+        const index = anchor ? findBlockIndexByOffset(model, anchor.offset) : -1
+        const rangeRoot = blockRefs.current.get(index) ?? (requiresWholeDocumentRender ? root : null)
+        const top = anchor && rangeRoot ? getMountedSourceRangeTop(rangeRoot, el, anchor.offset, anchor.offset + 1) : undefined
+        if (anchor && typeof top === 'number') {
+          el.scrollTop = Math.max(0, top - anchor.viewportTop)
+          flushSync(() => setScrollState((state) => ({ ...state, scrollTop: el.scrollTop })))
+        }
+        lastObservedScrollTopRef.current = el.scrollTop
+        resizeTimer = setTimeout(() => {
+          resizeInProgressRef.current = false
+        }, 200)
         return
       }
       setScrollState(nextState)
+      if (!resizeInProgressRef.current && (el.scrollTop !== previousScrollTop || !resizeAnchorRef.current)) captureResizeAnchor()
     }
     update()
     const ro = new ResizeObserver(update)
@@ -1422,6 +1473,9 @@ export const MarkdownPreview = memo(forwardRef(function MarkdownPreview({
     el.addEventListener('touchstart', handlePointerDown, { passive: true })
     return () => {
       disposed = true
+      if (resizeTimer) clearTimeout(resizeTimer)
+      resizeAnchorRef.current = null
+      resizeInProgressRef.current = false
       pendingObservedHeights.clear()
       cancelProgrammaticScroll()
       ro.disconnect()
@@ -1432,7 +1486,7 @@ export const MarkdownPreview = memo(forwardRef(function MarkdownPreview({
       el.removeEventListener('pointerdown', handlePointerDown)
       el.removeEventListener('touchstart', handlePointerDown)
     }
-  }, [cancelProgrammaticScroll, fontSize, handlePointerDown, handleWheel, lineHeight, model, remeasureMountedBlocks])
+  }, [cancelProgrammaticScroll, fontSize, handlePointerDown, handleWheel, isVisible, lineHeight, model, remeasureMountedBlocks, requiresWholeDocumentRender])
 
   /** 虚拟块（重新）挂载时恢复 details 展开/折叠等受支持交互 HTML 的用户瞬时状态 */
   const restoreInteractiveHtmlState = useCallback((element: HTMLElement) => {
@@ -1577,6 +1631,7 @@ export const MarkdownPreview = memo(forwardRef(function MarkdownPreview({
     if (index < 0) return false
     const container = scrollContainerRef.current
     if (!container) return false
+    cancelPendingAnchorRestore()
     cancelProgrammaticScroll()
     const element = blockRefs.current.get(index)
     const exactTop = element ? getMountedSourceRangeTop(element, container, range.from, range.to) : undefined
@@ -1596,7 +1651,7 @@ export const MarkdownPreview = memo(forwardRef(function MarkdownPreview({
       syncAllMountedBlocks({ search: false, selection: false, readingMarks: true })
     }, 1600)
     return true
-  }, [cancelProgrammaticScroll, estimateBlockHeight, model, resolvedReadingMarks, syncAllMountedBlocks])
+  }, [cancelPendingAnchorRestore, cancelProgrammaticScroll, estimateBlockHeight, model, resolvedReadingMarks, syncAllMountedBlocks])
 
   const scrollToSourceRangeDirect = useCallback((
     from: number,
@@ -1605,6 +1660,7 @@ export const MarkdownPreview = memo(forwardRef(function MarkdownPreview({
   ): boolean => {
     const container = scrollContainerRef.current
     if (!container) return false
+    cancelPendingAnchorRestore()
     cancelProgrammaticScroll()
     pendingSearchCorrectionRef.current = null
     const index = findBlockIndexByOffset(model, from)
@@ -1668,7 +1724,7 @@ export const MarkdownPreview = memo(forwardRef(function MarkdownPreview({
     })
     if (cleanup) headingScrollCancelRef.current = cleanup
     return true
-  }, [cancelProgrammaticScroll, estimateBlockHeight, model, requiresWholeDocumentRender])
+  }, [cancelPendingAnchorRestore, cancelProgrammaticScroll, estimateBlockHeight, model, requiresWholeDocumentRender])
 
   const revealSourceLinesInternal = useCallback((request: MarkdownPreviewSourceRevealRequest): boolean => {
     if (request.documentKey !== documentKey) return false

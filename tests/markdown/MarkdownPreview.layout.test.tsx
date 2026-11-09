@@ -175,6 +175,47 @@ describe('MarkdownPreview Front Matter 布局', () => {
     expect(host.scrollTop).toBe(104)
   })
 
+  it('段落重新换行时保持顶部文字位置', async () => {
+    let viewportWidth = 600
+    const host = createPreviewHost(() => viewportWidth)
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this === host) return rect(viewportWidth, 800)
+      if (this.dataset.mdBlockIndex !== undefined) return rect(viewportWidth, 600, -host.scrollTop)
+      return rect(viewportWidth, 0)
+    })
+    const rangeRect = () => rect(10, 20, (viewportWidth === 600 ? 100 : viewportWidth === 400 ? 170 : 130) - host.scrollTop)
+    Object.defineProperty(Range.prototype, 'getClientRects', { configurable: true, value: () => [rangeRect()] })
+    render(<MarkdownPreview content={'测试文字'.repeat(150)} />, { container: host })
+    const text = host.querySelector('[data-gm-src-from]')?.firstChild
+    expect(text).toBeTruthy()
+    const caret = vi.fn(() => ({ startContainer: text, startOffset: 10 }))
+    Object.defineProperty(document, 'caretRangeFromPoint', { configurable: true, value: caret })
+    try {
+      act(() => { host.scrollTop = 100; host.dispatchEvent(new Event('scroll')) })
+      expect(caret).toHaveBeenCalledTimes(1)
+      const observer = TestResizeObserver.instances.find((instance) => instance.targets.has(host))!
+      act(() => { viewportWidth = 400; observer.trigger() })
+      expect(host.scrollTop).toBe(170)
+      expect(caret).toHaveBeenCalledTimes(1)
+      act(() => { viewportWidth = 500; observer.trigger() })
+      expect(host.scrollTop).toBe(130)
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 250)) })
+      act(() => { viewportWidth = 400; observer.trigger() })
+      expect(host.scrollTop).toBe(170)
+      expect(caret).toHaveBeenCalledTimes(1)
+      act(() => {
+        host.dispatchEvent(new WheelEvent('wheel', { deltaY: 100 }))
+        host.scrollTop = 270
+        host.dispatchEvent(new Event('scroll'))
+      })
+      act(() => { viewportWidth = 500; observer.trigger() })
+      expect(host.scrollTop).toBe(230)
+    } finally {
+      delete (document as Document & { caretRangeFromPoint?: unknown }).caretRangeFromPoint
+      delete (Range.prototype as Range & { getClientRects?: unknown }).getClientRects
+    }
+  })
+
   it('向上滚动挂载新块并完成实测后保持当前视口锚点', async () => {
     const content = Array.from({ length: 140 }, (_, index) => `第 ${index} 段内容`).join('\n\n')
     const hostTop = 100
