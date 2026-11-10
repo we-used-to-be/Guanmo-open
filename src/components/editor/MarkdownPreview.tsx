@@ -398,10 +398,10 @@ const StableMarkdownBlock = memo(function StableMarkdownBlock({
   const blockRehypePlugins = useMemo(
     () => [
       ...(rehypePlugins ?? []),
-      createSourceOffsetAnnotator(block.startOffset, contentProps.markdown, block.textSegments),
+      createSourceOffsetAnnotator(block.normalizedStartOffset, contentProps.markdown, block.textSegments),
       createReadingMarkHitRegionAnnotator(readingMarkRanges ?? []),
     ],
-    [block.textSegments, contentProps.markdown, readingMarkRanges, rehypePlugins, block.startOffset],
+    [block.textSegments, contentProps.markdown, readingMarkRanges, rehypePlugins, block.normalizedStartOffset],
   )
 
   return (
@@ -3062,16 +3062,17 @@ export const MarkdownPreview = memo(forwardRef(function MarkdownPreview({
             const globalIndex = visible.startIndex + index
             if (block.type === 'footnoteDefinition') return null
             const blockReferences = footnoteReferencesByBlock.get(block.blockId) ?? []
-            const referencesByOffset = new Map(blockReferences.map((reference) => [reference.startOffset - block.startOffset, reference]))
+            const referencesByOffset = new Map(blockReferences.map((reference) => [reference.startOffset - block.normalizedStartOffset, reference]))
             const footnoteDefinitions = (block.footnoteDefinitionIdentifiers ?? [])
               .map((identifier) => footnoteDefinitionsByIdentifier.get(identifier))
               .filter((definition): definition is NonNullable<typeof definition> => Boolean(definition))
             const footnoteDefinitionSource = footnoteDefinitions.map((definition) => definition.rawSource).join('\n\n')
-            const markdown = [
-              normalizedContent.slice(block.normalizedStartOffset, block.normalizedEndOffset),
-              referenceDefinitionSource,
-              footnoteDefinitionSource,
-            ].filter(Boolean).join('\n\n')
+            const blockMarkdown = normalizedContent.slice(block.normalizedStartOffset, block.normalizedEndOffset)
+            const isCode = block.type === 'code' || block.type === 'mermaid' || block.type === 'echarts'
+            // Code blocks cannot use link definitions, and an open fence would consume them.
+            const markdown = isCode
+              ? blockMarkdown
+              : [blockMarkdown, referenceDefinitionSource, footnoteDefinitionSource].filter(Boolean).join('\n\n')
             return (
               <StableMarkdownBlock
                 key={block.blockId}

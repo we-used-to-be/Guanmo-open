@@ -477,6 +477,12 @@ export function createMarkdownPreviewModel(rawContent: string): MarkdownPreviewM
     const rawStart = startOffset
     const rawEnd = endOffset
     const rawSource = rawContent.slice(rawStart, rawEnd)
+    const leadingColumns = (node.position?.start?.column ?? 1) - 1
+    // Preserve parse-significant indentation without changing persisted block coordinates.
+    const renderStart = leadingColumns > 0 && leadingColumns <= 3
+      && /^ +$/.test(normalizedContent.slice(rawStart - leadingColumns, rawStart))
+      ? rawStart - leadingColumns
+      : rawStart
     const block: PreviewBlock = {
       blockId,
       type,
@@ -484,7 +490,7 @@ export function createMarkdownPreviewModel(rawContent: string): MarkdownPreviewM
       endLine,
       startOffset: rawStart,
       endOffset: rawEnd,
-      normalizedStartOffset: startOffset,
+      normalizedStartOffset: renderStart,
       normalizedEndOffset: endOffset,
       rawSource,
       textSegments: collectTextSegments(node, normalizedContent),

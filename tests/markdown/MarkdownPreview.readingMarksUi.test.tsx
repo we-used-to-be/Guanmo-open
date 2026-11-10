@@ -378,10 +378,11 @@ describe('MarkdownPreview 批注浮层', () => {
     expect(screen.queryByRole('button', { name: '添加批注' })).not.toBeInTheDocument()
   })
 
-  it('纯代码块选区可转换为稳定快照并显示批注入口', async () => {
+  it.each([codeContent, '  ```ts\n  \nconst target = 1\n  return target\n\n```'])('纯代码块选区可转换为稳定快照并显示批注入口 (%s)', async (markdown) => {
     const caretRangeFromPoint = document as Document & { caretRangeFromPoint?: (x: number, y: number) => Range | null }
     caretRangeFromPoint.caretRangeFromPoint = (x) => {
-      const textNode = host?.querySelector('code span[data-gm-src-from]')?.firstChild
+      const textNode = Array.from(host?.querySelectorAll('code span[data-gm-src-from]') ?? [])
+        .find((span) => span.textContent === 'const')?.firstChild
       if (!textNode) return null
       const range = document.createRange()
       const offset = x < 50 ? 0 : (textNode.textContent?.length ?? 0)
@@ -390,7 +391,7 @@ describe('MarkdownPreview 批注浮层', () => {
       return range
     }
     const previewRef = { current: null } as MutableRefObject<MarkdownPreviewHandle | null>
-    render(<MarkdownPreview ref={previewRef} content={codeContent} documentKey="doc-code-selection" documentVersion={1} filePath={documentPath} onCreateReadingMark={vi.fn()} />, { container: host! })
+    render(<MarkdownPreview ref={previewRef} content={markdown} documentKey="doc-code-selection" documentVersion={1} filePath={documentPath} onCreateReadingMark={vi.fn()} />, { container: host! })
 
     const block = host!.querySelector<HTMLElement>('[data-md-block-index]')
     expect(block).not.toBeNull()
@@ -434,6 +435,40 @@ describe('MarkdownPreview 批注浮层', () => {
 
     await waitFor(() => expect(host!.querySelector('[data-gm-reading-mark-id="code-existing"]')).not.toBeNull())
     expect(host!.querySelector('code.hljs')).not.toBeNull()
+  })
+
+  it('围栏增加缩进后，已有批注仍命中原来的代码字符', async () => {
+    const original = '```ts\n  const target = 1\n```'
+    const model = createMarkdownPreviewModel(original)
+    const from = original.indexOf('target')
+    const to = from + 'target'.length
+    const anchor = createReadingMarkAnchor(model, {
+      range: buildDocumentRangeInfo(model, from, to)!.range,
+      from, to, text: 'target', startLine: 2, endLine: 2,
+    })
+    const mark = { ...makeCodeMark('indented-existing', 'target'), anchor }
+    render(<MarkdownPreview content={`  ${original}`} documentKey="doc-indented-existing" documentVersion={1} filePath={documentPath} readingMarks={[mark]} />, { container: host! })
+
+    await waitFor(() => expect(host!.querySelector('[data-gm-reading-mark-id="indented-existing"]')).toHaveTextContent('target'))
+    expect(host!.querySelector('code [data-gm-src-from]')?.getAttribute('data-gm-src-from')).toBe(String(original.indexOf('const') + 2))
+  })
+
+  it('缩进的同级列表项保持同级，跨块链接定义仍可用', () => {
+    const markdown = '  - [first][ref]\n  - second\n\n[ref]: https://example.com'
+    render(<MarkdownPreview content={markdown} documentKey="doc-indented-list" documentVersion={1} />, { container: host! })
+
+    expect(host!.querySelectorAll('[data-md-block-type="list"] ul')).toHaveLength(1)
+    expect(screen.getAllByRole('listitem')).toHaveLength(2)
+    expect(screen.getByRole('link', { name: 'first' })).toHaveAttribute('href', 'https://example.com')
+  })
+
+  it('未闭合的代码围栏不会吞入跨块链接定义', () => {
+    const markdown = '[ref]: https://example.com\n\n```ts\nconst target = 1'
+    render(<MarkdownPreview content={markdown} documentKey="doc-unclosed-code" documentVersion={1} />, { container: host! })
+
+    expect(host!.querySelector('code')).toHaveTextContent('const target = 1')
+    expect(host!.querySelector('code')).not.toHaveTextContent('example.com')
+    expect(host!.querySelector('code [data-gm-src-from]')).not.toBeNull()
   })
 
   it('正文到代码块的跨块选区仍显示批注入口', async () => {

@@ -26,14 +26,20 @@ export function createHeadingId(text: string, usedIds: Map<string, number>): str
 export function extractToc(content: string): TocItem[] {
   const items: TocItem[] = []
   const usedIds = new Map<string, number>()
-  let inFence = false
+  let fence: string | undefined
 
   content.split(/\r?\n/).forEach((line, index) => {
-    if (/^\s*```/.test(line) || /^\s*~~~/.test(line)) {
-      inFence = !inFence
+    const marker = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line)
+    if (fence) {
+      if (marker && marker[1][0] === fence[0] && marker[1].length >= fence.length && /^[ \t]*$/.test(marker[2])) {
+        fence = undefined
+      }
       return
     }
-    if (inFence) return
+    if (marker && (marker[1][0] === '~' || !marker[2].includes('`'))) {
+      fence = marker[1]
+      return
+    }
 
     const match = /^(#{1,6})\s+(.+?)\s*#*\s*$/.exec(line)
     if (!match) return
