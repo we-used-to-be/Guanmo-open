@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
 
 import {
+  computePreviewBlockLayout,
   createMarkdownPreviewModel,
+  findVisiblePreviewRange,
   getEstimatedPreviewLineForTop,
   getEstimatedPreviewTopForLine,
   type PreviewBlock,
@@ -10,6 +12,19 @@ import {
 const estimateHeight = (block: PreviewBlock) => Math.max(40, (block.endLine - block.startLine + 1) * 24)
 
 describe('Markdown 预览滚动坐标映射', () => {
+  it('复用块坐标并保留视口边界和 overscan 语义', () => {
+    const model = createMarkdownPreviewModel('甲\n\n乙\n\n丙\n\n丁')
+    const measured = new Map([[model.blocks[1].blockId, 80]])
+    const layout = computePreviewBlockLayout(model, measured, () => 40)
+    expect(layout).toEqual({ blockTops: [0, 40, 120, 160], totalHeight: 200 })
+    expect(findVisiblePreviewRange(layout, 40, 120, 0)).toMatchObject({ startIndex: 0, endIndex: 3 })
+    const range = findVisiblePreviewRange(layout, 41, 119, 1)
+    expect(range).toMatchObject({ startIndex: 0, endIndex: 3 })
+    expect(range.blockTops).toBe(layout.blockTops)
+    expect(findVisiblePreviewRange(layout, 220, 300, 0)).toMatchObject({ startIndex: 3, endIndex: 4 })
+    expect(findVisiblePreviewRange({ blockTops: [], totalHeight: 0 }, 0, 100)).toMatchObject({ startIndex: 0, endIndex: 0 })
+  })
+
   it('使用全文块模型持续反推行号，不依赖当前挂载的虚拟块', () => {
     const content = Array.from({ length: 120 }, (_, index) => (
       `## 小节 ${index + 1}\n\n第 ${index + 1} 段第一行。\n第 ${index + 1} 段第二行。`

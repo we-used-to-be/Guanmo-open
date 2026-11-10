@@ -207,6 +207,23 @@ describe('AI 面板视图返回', () => {
     performanceClock.mockRestore()
   })
 
+  it('收起侧栏时暂停最新回复的头像动画，重开后恢复', () => {
+    const previousOpen = useAppStore.getState().aiPanelOpen
+    useAppStore.setState({ aiPanelOpen: true })
+    const view = render(<AiPanel />)
+    const message = view.container.querySelector('[data-chat-message-id="assistant-1"]')
+    try {
+      expect(message?.querySelector('[data-animated="true"]')).toBeTruthy()
+      act(() => useAppStore.getState().closeAiPanel())
+      expect(message?.querySelector('[data-animated="false"]')).toBeTruthy()
+      expect(message?.textContent).toContain('匿名回答')
+      act(() => useAppStore.getState().toggleAiPanel())
+      expect(message?.querySelector('[data-animated="true"]')).toBeTruthy()
+    } finally {
+      act(() => useAppStore.setState({ aiPanelOpen: previousOpen }))
+    }
+  })
+
   it('短回复结束后滚动到底部', () => {
     const frames = new Map<number, FrameRequestCallback>()
     let frameId = 0

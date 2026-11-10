@@ -633,14 +633,11 @@ function collectFootnoteDefinitionDependencies(
  * viewportStart/viewportEnd 使用像素高度；estimateBlockHeight 提供块高估计。
  * overscanBlocks 控制可视区上下额外挂载的块数量，默认 5。
  */
-export function computeVisibleRange(
+export function computePreviewBlockLayout(
   model: MarkdownPreviewModel,
-  viewportStart: number,
-  viewportEnd: number,
   measuredHeights: Map<string, number>,
   estimateBlockHeight: (block: PreviewBlock, index: number) => number,
-  overscanBlocks = 5,
-): { startIndex: number; endIndex: number; blockTops: number[]; totalHeight: number } {
+) {
   const { blocks } = model
   const blockTops: number[] = []
   let cursor = 0
@@ -649,30 +646,54 @@ export function computeVisibleRange(
     const measured = measuredHeights.get(blocks[i].blockId)
     cursor += measured ?? estimateBlockHeight(blocks[i], i)
   }
-  const totalHeight = cursor
+  return { blockTops, totalHeight: cursor }
+}
 
-  let startIndex = 0
-  for (let i = 0; i < blocks.length; i += 1) {
-    const bottom = i + 1 < blocks.length ? blockTops[i + 1] : totalHeight
-    if (bottom >= viewportStart) {
-      startIndex = i
-      break
-    }
-    if (i === blocks.length - 1) startIndex = i
+export function findVisiblePreviewRange(
+  { blockTops, totalHeight }: ReturnType<typeof computePreviewBlockLayout>,
+  viewportStart: number,
+  viewportEnd: number,
+  overscanBlocks = 5,
+) {
+  const count = blockTops.length
+  let low = 0
+  let high = count
+  while (low < high) {
+    const middle = Math.floor((low + high) / 2)
+    const bottom = blockTops[middle + 1] ?? totalHeight
+    if (bottom >= viewportStart) high = middle
+    else low = middle + 1
   }
-
-  let endIndex = blocks.length
-  for (let i = startIndex; i < blocks.length; i += 1) {
-    const top = blockTops[i]
-    if (top > viewportEnd) {
-      endIndex = i
-      break
-    }
+  const first = Math.min(low, Math.max(0, count - 1))
+  low = first
+  high = count
+  while (low < high) {
+    const middle = Math.floor((low + high) / 2)
+    if (blockTops[middle] > viewportEnd) high = middle
+    else low = middle + 1
   }
+  return {
+    startIndex: Math.max(0, first - overscanBlocks),
+    endIndex: Math.min(count, low + overscanBlocks),
+    blockTops,
+    totalHeight,
+  }
+}
 
-  startIndex = Math.max(0, startIndex - overscanBlocks)
-  endIndex = Math.min(blocks.length, endIndex + overscanBlocks)
-  return { startIndex, endIndex, blockTops, totalHeight }
+export function computeVisibleRange(
+  model: MarkdownPreviewModel,
+  viewportStart: number,
+  viewportEnd: number,
+  measuredHeights: Map<string, number>,
+  estimateBlockHeight: (block: PreviewBlock, index: number) => number,
+  overscanBlocks = 5,
+) {
+  return findVisiblePreviewRange(
+    computePreviewBlockLayout(model, measuredHeights, estimateBlockHeight),
+    viewportStart,
+    viewportEnd,
+    overscanBlocks,
+  )
 }
 
 /** 根据原始 Markdown offset 二分查找所属块索引；未命中返回 -1 */

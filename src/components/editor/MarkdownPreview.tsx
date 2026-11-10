@@ -18,7 +18,7 @@ import { describeFileOperationError } from '@/services/fileOperationErrors'
 import { createHeadingId } from '@/services/markdownToc'
 import { remarkStandaloneDisplayMath } from '@/services/markdownMath'
 import { useSettingsStore } from '@/stores/settingsStore'
-import { createMarkdownPreviewModel, computeVisibleRange, findAnchorTarget, findBlockIndexByLine, findBlockIndexByOffset, getEstimatedPreviewLineForTop, getEstimatedPreviewTopForLine, getSourceOffsetForLine, MARKDOWN_GFM_OPTIONS, searchVisibleText, type FootnoteDefinition, type FootnoteReference, type MarkdownPreviewModel, type PreviewBlock } from '@/services/markdownPreviewModel'
+import { createMarkdownPreviewModel, computePreviewBlockLayout, computeVisibleRange, findAnchorTarget, findBlockIndexByLine, findBlockIndexByOffset, findVisiblePreviewRange, getEstimatedPreviewLineForTop, getEstimatedPreviewTopForLine, getSourceOffsetForLine, MARKDOWN_GFM_OPTIONS, searchVisibleText, type FootnoteDefinition, type FootnoteReference, type MarkdownPreviewModel, type PreviewBlock } from '@/services/markdownPreviewModel'
 import {
   buildDocumentRangeInfo,
   buildDomRangesForSourceRange,
@@ -1884,33 +1884,21 @@ export const MarkdownPreview = memo(forwardRef(function MarkdownPreview({
     return () => onSearchModelChangeRef.current?.(null)
   }, [displayedContent, documentKey, isVisible, setSearchStateImpl])
 
-  // Visible range
+  const measuredHeights = measuredHeightsRef.current
+  const blockLayout = useMemo(
+    () => requiresWholeDocumentRender ? null : computePreviewBlockLayout(model, measuredHeights, estimateBlockHeight),
+    [model, measuredHeights, estimateBlockHeight, requiresWholeDocumentRender],
+  )
   const visible = useMemo(
-    () => requiresWholeDocumentRender
-      ? { startIndex: 0, endIndex: 0, blockTops: [] as number[], totalHeight: 0 }
-      : computeVisibleRange(
-          model, scrollState.scrollTop, scrollState.scrollTop + scrollState.viewportHeight,
-          measuredHeightsRef.current, estimateBlockHeight, overscanBlocks,
-        ),
-    [model, scrollState, estimateBlockHeight, requiresWholeDocumentRender],
+    () => blockLayout
+      ? findVisiblePreviewRange(blockLayout, scrollState.scrollTop, scrollState.scrollTop + scrollState.viewportHeight, overscanBlocks)
+      : { startIndex: 0, endIndex: 0, blockTops: [] as number[], totalHeight: 0 },
+    [blockLayout, scrollState.scrollTop, scrollState.viewportHeight],
   )
 
   // Measure real heights of mounted blocks
   useLayoutEffect(() => {
     const container = scrollContainerRef.current
-    const before = container
-      ? computeVisibleRange(
-          model,
-          container.scrollTop,
-          container.scrollTop + container.clientHeight,
-          measuredHeightsRef.current,
-          estimateBlockHeight,
-          0,
-        )
-      : null
-    const anchorIndex = before?.startIndex ?? visible.startIndex
-    // Compare model coordinates on both sides; DOM coordinates include pane padding and headers.
-    const anchorTopBefore = before?.blockTops[anchorIndex] ?? 0
     const previousHeights = measuredHeightsRef.current
     const nextHeights = new Map(previousHeights)
     const candidateIndices = new Set<number>()
@@ -1937,15 +1925,19 @@ export const MarkdownPreview = memo(forwardRef(function MarkdownPreview({
     })
     if (changedIndices.length === 0) return
     measuredHeightsRef.current = nextHeights
-    if (container && before) {
-      const after = computeVisibleRange(
+    if (container) {
+      const before = computeVisibleRange(
         model,
         container.scrollTop,
         container.scrollTop + container.clientHeight,
-        nextHeights,
+        previousHeights,
         estimateBlockHeight,
         0,
       )
+      const anchorIndex = before.startIndex
+      // Compare model coordinates; DOM coordinates include pane padding and headers.
+      const anchorTopBefore = before.blockTops[anchorIndex] ?? 0
+      const after = computePreviewBlockLayout(model, nextHeights, estimateBlockHeight)
       const anchorDelta = (after.blockTops[anchorIndex] ?? anchorTopBefore) - anchorTopBefore
       const changedBeforeAnchor = changedIndices.some((index) => index < anchorIndex)
       const userScrollingDown = userScrollRef.current.direction === 'down'

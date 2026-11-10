@@ -1068,7 +1068,7 @@ export function AiPanel({ fullscreenDragHandleProps, productTourActive = false }
                 {loadingHistory ? '加载中...' : '加载历史记录'}
               </button>
             )}
-            <AiAvatar size="empty" visualId={assistantVisualId} />
+            <AiAvatar size="empty" animated={aiPanelOpen && panelView === 'chat'} visualId={assistantVisualId} />
             <p className="text-body font-bold text-gm-text mb-1">开始对话</p>
             <p className="text-caption text-gm-text-secondary text-center leading-relaxed">
               选择文档中的文字，或直接提问
@@ -1121,6 +1121,7 @@ export function AiPanel({ fullscreenDragHandleProps, productTourActive = false }
                   role={msg.role}
                   content={msg.displayContent ?? msg.content}
                   isLast={i === visibleMessages.length - 1}
+                  animateAvatar={i === visibleMessages.length - 1 && aiPanelOpen && panelView === 'chat'}
                   streaming={streaming}
                   visualId={assistantVisualId}
                   sources={msg.sources}
@@ -1909,6 +1910,7 @@ export const ChatBubble = memo(function ChatBubble({
   content,
   isLast,
   streaming,
+  animateAvatar = true,
   visualId,
   sources,
   referencedSourceIds,
@@ -1926,6 +1928,7 @@ export const ChatBubble = memo(function ChatBubble({
   content: string
   isLast: boolean
   streaming: boolean
+  animateAvatar?: boolean
   visualId?: string | null
   sources?: ChatMessageSource[]
   referencedSourceIds?: SourceReferenceId[]
@@ -2014,7 +2017,7 @@ export const ChatBubble = memo(function ChatBubble({
       } : undefined}
     >
       {!isUser && (
-        <AiAvatar size="message" animated={isLatestAssistant} streaming={isAssistantStreaming} visualId={visualId} />
+        <AiAvatar size="message" animated={isLatestAssistant && animateAvatar} streaming={isAssistantStreaming} visualId={visualId} />
       )}
       <div className="group relative min-w-0 w-fit max-w-[80%]">
         <div
