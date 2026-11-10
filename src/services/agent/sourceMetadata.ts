@@ -103,14 +103,14 @@ export function resolveAgentAnswerSources(
   }
 }
 
-function hasTruncatedDocumentResult(steps: AgentStep[]): boolean {
+function hasCompleteDocumentResult(steps: AgentStep[]): boolean {
   return steps.some((step) => {
     if (step.type !== 'observation' || step.toolName !== 'read_context_file') return false
     try {
       const parsed = JSON.parse(step.content)
       return isPlainObject(parsed)
         && isPlainObject(parsed.source)
-        && parsed.source.truncated === true
+        && parsed.source.truncated === false
     } catch {
       return false
     }
@@ -121,19 +121,22 @@ export function resolveReadingSourceCoverage(
   readingScope: ReadingScope | undefined,
   steps: AgentStep[],
   sourceCount: number,
+  fileCoverage?: ReadingSourceCoverage,
 ): ReadingSourceCoverage | undefined {
-  if (!readingScope) return undefined
+  if (!readingScope) return fileCoverage
   if (readingScope === 'selection') return sourceCount > 0 ? 'selected_range' : 'none'
   if (readingScope === 'section') return sourceCount > 0 ? 'section_chunks' : 'none'
   if (readingScope === 'workspace') return sourceCount > 0 ? 'workspace_topk' : 'none'
+  if (fileCoverage && fileCoverage !== 'none') return fileCoverage
   if (sourceCount === 0) return 'none'
-  return hasTruncatedDocumentResult(steps) ? 'document_partial' : 'document_full'
+  return hasCompleteDocumentResult(steps) ? 'document_full' : 'document_partial'
 }
 
 export function buildScopedAgentResultPresentation(
   result: AgentResult,
   tagCount: number,
   readingScope?: ReadingScope,
+  fileCoverage?: ReadingSourceCoverage,
 ) {
   const presentation = buildAgentResultPresentation(result, tagCount)
   return {
@@ -141,7 +144,7 @@ export function buildScopedAgentResultPresentation(
     contextMeta: createContextMeta({
       ...presentation.contextMeta,
       readingScope,
-      sourceCoverage: resolveReadingSourceCoverage(readingScope, result.steps, presentation.sources.filter(source => source.kind !== 'memory').length),
+      sourceCoverage: resolveReadingSourceCoverage(readingScope, result.steps, presentation.sources.filter(source => source.kind !== 'memory').length, fileCoverage),
     }),
   }
 }

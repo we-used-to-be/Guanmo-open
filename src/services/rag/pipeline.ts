@@ -616,7 +616,8 @@ export function buildContextResult(
   const referenceIdsBySourceKey = new Map<string, string>()
 
   const getSourceKey = (result: SearchResult): string =>
-    `${normalizeFilePath(result.document.filePath)}:${result.chunk.startLine}:${result.chunk.endLine}`
+    JSON.stringify([normalizeFilePath(result.document.filePath), result.chunk.startLine,
+      result.chunk.endLine, result.chunk.contentHash || null])
 
   const getReferenceId = (result: SearchResult): string | undefined => {
     if (!useReferenceIds) return undefined

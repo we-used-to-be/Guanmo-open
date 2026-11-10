@@ -29,7 +29,7 @@ export const WEB_COMPARISON_ANSWER_PROMPT = `本轮是"Web + 本地资料对照"
 - 如果 Web 搜索关闭、未配置、失败或为空，降级为本地研究回答，并明确说明未完成外部对照。
 - 多个来源冲突或覆盖不完整时，只能说明冲突、缺口和可推断范围，不能强行下结论。`
 
-export const FILE_SUMMARY_ANSWER_PROMPT = `本轮是单文件总结。必须优先基于 read_context_file 返回的已授权文件内容回答；只有文件读取失败或内容不足时，才可用 search_knowledge 片段补充，并明确标注范围。
+export const FILE_SUMMARY_ANSWER_PROMPT = `本轮是单文件总结。优先使用本轮文件标签已提供的原文或章节摘录，按标记说明实际覆盖范围。缺少文件证据时读取已授权文件。只有文件读取失败或内容不足时，才可用 search_knowledge 片段补充，并明确标注范围。
 
 回答必须是结构化文件总结，不能只输出泛泛一段话。先判断文档类型，并采用对应结构：
 - 学习笔记：核心概念、重点、易错点、复习问题

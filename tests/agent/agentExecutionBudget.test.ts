@@ -250,7 +250,8 @@ describe('Agent execution budget', () => {
       filePath: `D:\\anonymous\\source-${index + 1}.md`,
       title: `匿名来源 ${index + 1}`,
       chunkId: `chunk-${index + 1}`,
-      snippet: `匿名证据 ${index + 1}：${'内容'.repeat(100)}`,
+      contentHash: `version-${index + 1}`,
+      snippet: `匿名证据 ${index + 1}：${'内容'.repeat(index === 0 ? 3000 : 100)}`,
       titlePath: [],
       startLine: index * 10 + 1,
       endLine: index * 10 + 9,
@@ -259,7 +260,10 @@ describe('Agent execution budget', () => {
       name: 'search_knowledge',
       description: '匿名知识库检索',
       parameters: [],
-      execute: vi.fn(async () => JSON.stringify({ status: 'ok', resultCount: results.length, results }, null, 2)),
+      execute: vi.fn(async () => JSON.stringify({
+        status: 'ok',
+        results: [results[0], results[1], results[1], ...results.slice(2)],
+      }, null, 2)),
     })
     responseQueue.push(
       [{
@@ -282,6 +286,8 @@ describe('Agent execution budget', () => {
     )
     const includedSources = results.filter((source) => toolMessage?.content.includes(source.filePath.replaceAll('\\', '\\\\')))
     expect(includedSources.length).toBeGreaterThan(0)
+    expect(includedSources[0]).toBe(results[1])
+    expect(toolMessage?.content.match(/匿名证据 2：/g)).toHaveLength(1)
     expect(result.sources).toHaveLength(includedSources.length)
     expect(result.sources.map((source) => source.kind === 'web' ? source.url : source.filePath))
       .toEqual(includedSources.map((source) => source.filePath))

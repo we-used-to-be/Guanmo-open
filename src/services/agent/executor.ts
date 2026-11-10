@@ -180,31 +180,32 @@ function truncate(text: string, maxLen: number): string {
 }
 
 function truncateKnowledgeResult(text: string, maxLen: number): string {
-  if (text.length <= maxLen) return text
   try {
     const parsed = JSON.parse(text)
     if (!isPlainObject(parsed) || !Array.isArray(parsed.results)) return truncate(text, maxLen)
-    const totalResultCount = parsed.results.length
+    const totalResultCount = typeof parsed.totalResultCount === 'number'
+      ? parsed.totalResultCount : parsed.results.length
+    const seen = new Set<string>()
     const included: unknown[] = []
+    const serialize = (results: unknown[]) => JSON.stringify({
+      ...parsed,
+      status: results.length > 0 || totalResultCount === 0 ? parsed.status : 'truncated',
+      resultCount: results.length,
+      totalResultCount,
+      omittedResultCount: totalResultCount - results.length,
+      results,
+    }, null, 2)
+    const withReference = (result: unknown) => isPlainObject(result)
+      ? { ...result, referenceId: '[S999999999]' } : result
     for (const result of parsed.results) {
-      const candidate = JSON.stringify({
-        ...parsed,
-        resultCount: included.length + 1,
-        totalResultCount,
-        omittedResultCount: totalResultCount - included.length - 1,
-        results: [...included, result],
-      }, null, 2)
-      if (candidate.length > maxLen) break
+      const key = isPlainObject(result) && result.chunkId && result.contentHash
+        ? JSON.stringify([result.chunkId, result.contentHash]) : undefined
+      if (key && seen.has(key)) continue
+      if (serialize([...included, result].map(withReference)).length > maxLen) continue
+      if (key) seen.add(key)
       included.push(result)
     }
-    return JSON.stringify({
-      ...parsed,
-      status: included.length > 0 ? parsed.status : 'truncated',
-      resultCount: included.length,
-      totalResultCount,
-      omittedResultCount: totalResultCount - included.length,
-      results: included,
-    }, null, 2)
+    return serialize(included)
   } catch {
     return truncate(text, maxLen)
   }
@@ -405,6 +406,7 @@ function extractKnowledgeSourcesFromResult(result: string): ChatMessageSource[] 
         heading: typeof item.heading === 'string' ? item.heading : undefined,
         startLine: item.startLine,
         endLine: item.endLine,
+        ...(typeof item.contentHash === 'string' && item.contentHash ? { contentHash: item.contentHash } : {}),
       }]
     })
   } catch {
@@ -893,6 +895,7 @@ async function runAgentInternal({
   candidateToolNames,
   hasPrefetchedMemoryLookup = false,
   prefetchedMemory,
+  hasFileReadingEvidence,
   signal,
   temperature,
   onStep,
@@ -1091,6 +1094,7 @@ async function runAgentInternal({
     calledToolNames.push('search_memory')
   }
   if (prefetchedMemory) successfulReadToolNames.push('search_memory')
+  if (isFileSummary && hasFileReadingEvidence) successfulReadToolNames.push('read_context_file')
 
   const pushStep = (step: AgentStep) => {
     steps.push(step)

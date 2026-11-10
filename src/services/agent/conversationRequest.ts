@@ -1,8 +1,8 @@
 import type { ManualCapability } from '@/components/ai/ManualToolToggle'
-import { shouldIncludeFullDocumentContext } from '@/services/agent/intentDetector'
+import { isDocumentRewriteIntent, shouldIncludeFullDocumentContext } from '@/services/agent/intentDetector'
 import { makeRoutingDecision } from '@/services/agent/routingService'
 import type { AgentTaskContext, RoutingDecision } from '@/services/agent/types'
-import type { ChatMessage } from '@/services/ai/types'
+import type { ChatMessage, ReadingSourceCoverage } from '@/services/ai/types'
 import { buildChatMessageTags, createUserChatMessage } from '@/services/aiChatMessages'
 import { buildContextFromTags } from '@/services/contextBuilder'
 import type { ContextTag } from '@/types/contextTag'
@@ -18,23 +18,26 @@ export interface PreparedConversationContext {
   tagContext: string
   tagMetadata: ReturnType<typeof buildChatMessageTags>
   userMessage: ChatMessage
+  fileCoverage?: ReadingSourceCoverage
 }
 
 export async function prepareConversationContext(
   input: ConversationContextPreparationInput,
 ): Promise<PreparedConversationContext> {
   const contextTags = input.contextTags || []
-  const tagContext = contextTags.length > 0
-    ? await buildContextFromTags({
-      tags: contextTags,
-      readFile: input.readFile,
-      maxChars: shouldIncludeFullDocumentContext(input.content) ? 30000 : 8000,
-    })
-    : ''
+  const readingQuery = !contextTags.some(tag => tag.type === 'selection') && !isDocumentRewriteIntent(input.content)
+    ? input.content
+    : undefined
+  const { text: tagContext, fileCoverage } = await buildContextFromTags({
+    tags: contextTags,
+    readFile: input.readFile,
+    readingQuery,
+    maxChars: shouldIncludeFullDocumentContext(input.content) ? 30000 : 8000,
+  })
   const tagMetadata = buildChatMessageTags(contextTags)
   const userMessage = createUserChatMessage(input.content, tagContext, tagMetadata)
 
-  return { tagContext, tagMetadata, userMessage }
+  return { tagContext, tagMetadata, userMessage, fileCoverage }
 }
 
 export interface ConversationRoutingPreparationInput {

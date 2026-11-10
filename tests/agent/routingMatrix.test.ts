@@ -46,6 +46,19 @@ describe('解释性追问', () => {
   })
 })
 
+describe('附件与知识库版本对照', () => {
+  it.each([
+    '比较本轮附件的最后一章第 7 行与知识库中同一文件同一行的索引版本。分别列出两个校验码，明确哪个是当前未保存版本，哪个是索引旧版本；只给知识库证据加对应来源引用。',
+    '请先检索本地知识库里的匿名验收.md，找出索引里的末章校验码并引用来源；然后与本轮附件里的末章校验码对照。如果不同，请分别标明索引和附件的值。',
+  ])('保留本地知识库检索，避免将版本比较路由到联网：%s', (query) => {
+    const decision = makeRoutingDecision(query, { hasContextTags: true, hasOpenFile: true }, { contextTagCount: 1 })
+    expect(decision.isWebComparison).toBe(false)
+    expect(decision.required).not.toContain('web')
+    expect(decision.required).toContain('knowledge')
+    expect(decision.candidateTools).toContain('search_knowledge')
+  })
+})
+
 // --- 案例类型 ---
 
 interface RoutingCase {

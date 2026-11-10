@@ -13,6 +13,7 @@ import { createAgentTaskContext, decodeAgentStepEvent, decodeKnowledgeSearchOutc
 import { createActionProposal } from '@/services/agent/actionProposal'
 import type { ContextTag } from '@/types/contextTag'
 import { readRememberedMarkdownFileForOpen } from '@/services/markdownFileOpenPolicy'
+import { isSameFilePath } from '@/services/pathIdentity'
 import { setAgentScopeContext } from '@/services/aiScope'
 import { resolveDirectRagSources, searchScopedKnowledge, shouldTriggerScopedRag, streamFinalAnswer } from '@/services/aiChatFlow'
 import { buildAgentFinalAnswerMessages, buildChatMessageTags, buildMessagesForModel, buildSupplementalAiContext, countRagSourcesInContext, createContextMeta, createUserChatMessage, resolveAiAnswerMode } from '@/services/aiChatMessages'
@@ -347,7 +348,11 @@ export function useAiChat() {
         preparedContext = await prepareConversationContext({
           content,
           contextTags,
-          readFile: readRememberedMarkdownFileForOpen,
+          readFile: async path => {
+            if (!isCurrentRequest()) throw new DOMException('Cancelled', 'AbortError')
+            const tab = readOpenDocuments().find(document => isSameFilePath(document.filePath, path))
+            return tab?.content ?? readRememberedMarkdownFileForOpen(path)
+          },
         })
       } catch (err) {
         if (isCurrentRequest()) {
@@ -361,7 +366,7 @@ export function useAiChat() {
         }
         return
       }
-      const { tagContext, tagMetadata } = preparedContext
+      const { tagContext, tagMetadata, fileCoverage } = preparedContext
       const userMsg = { ...preparedContext.userMessage, id: initialUserMessage.id, timestamp: initialUserMessage.timestamp }
       const persistAndQueueMemory = async () => {
         if (useChatStore.getState().currentSessionId !== memorySourceSessionId) return
@@ -713,7 +718,11 @@ export function useAiChat() {
 
         try {
           setAgentScopeContext({ contextTags: contextTags || [], editTargets, workspacePath })
-          const result = await runAgent({ ...agentRequest.request, diagnosticRunId: agentDiagnosticRunId })
+          const result = await runAgent({
+            ...agentRequest.request,
+            hasFileReadingEvidence: Boolean(fileCoverage && fileCoverage !== 'none'),
+            diagnosticRunId: agentDiagnosticRunId,
+          })
           diagnosticReason = result.reason
           diagnosticToolCalls = result.toolCalls
           diagnosticStepCount = result.steps.length
@@ -737,6 +746,7 @@ export function useAiChat() {
             result,
             tagMetadata.length,
             routingDecision.readingScope,
+            fileCoverage,
           )
           const updateAgentSourceMetadata = () => {
             if (!isCurrentRequest()) return
@@ -951,6 +961,7 @@ export function useAiChat() {
           routingDecision.readingScope,
           [],
           messageSources.filter(source => source.kind !== 'memory').length,
+          fileCoverage,
         ),
       })
       if (isCurrentRequest()) updateMessageContextMeta(assistantMessageId, contextMeta)
@@ -1010,6 +1021,8 @@ export function useAiChat() {
             updateMessageContextMeta(assistantMessageId, createContextMeta({
               tagCount: tagMetadata.length, ragSourceCount: sources.filter(source => source.kind !== 'memory').length, webSearchUsed: false,
               readingScope: routingDecision.readingScope,
+              sourceCoverage: resolveReadingSourceCoverage(routingDecision.readingScope, [],
+                sources.filter(source => source.kind !== 'memory').length, fileCoverage),
             }))
           },
           onMetric: routerConfig.diagnostics ? recordDirectChatMetric : undefined,

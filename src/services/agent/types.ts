@@ -100,6 +100,7 @@ export interface AgentRunRequest {
   candidateToolNames?: readonly string[]
   hasPrefetchedMemoryLookup?: boolean
   prefetchedMemory?: { query: string; result: string; topK: number; categories?: readonly string[]; sources?: ChatMessageSource[] }
+  hasFileReadingEvidence?: boolean
   signal?: AbortSignal
   temperature?: number
   onStep?: (step: AgentStep) => void

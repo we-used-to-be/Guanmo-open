@@ -120,7 +120,7 @@ function getSourceIdentity(source: ChatMessageSource): string | null {
   if (!filePath || !source.fileName.trim() || !isValidLineRange(source.startLine, source.endLine)) {
     return null
   }
-  return `local:${filePath}:${source.startLine}:${source.endLine}`
+  return JSON.stringify(['local', filePath, source.startLine, source.endLine, source.contentHash || null])
 }
 
 function cloneSource(source: ChatMessageSource): ChatMessageSource {

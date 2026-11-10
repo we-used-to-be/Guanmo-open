@@ -82,6 +82,7 @@ export interface LocalChatMessageSource {
   heading?: string
   startLine: number
   endLine: number
+  contentHash?: string
 }
 
 export interface WebChatMessageSource {

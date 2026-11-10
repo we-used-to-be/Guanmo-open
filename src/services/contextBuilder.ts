@@ -1,9 +1,12 @@
 import type { ContextTag } from '@/types/contextTag'
+import type { ReadingSourceCoverage } from '@/services/ai/types'
+import { buildReadingEvidence } from './readingEvidence'
 
 export interface BuildContextOptions {
   tags: ContextTag[]
   readFile: (path: string) => Promise<string>
   maxChars?: number
+  readingQuery?: string
 }
 
 export const CONTEXT_BLOCK_PREFIX = '【当前文档上下文】'
@@ -82,7 +85,7 @@ function buildTypeLabel(tag: ContextTag): string {
   }
 }
 
-async function resolveTagContent(tag: ContextTag, readFile: (path: string) => Promise<string>): Promise<string> {
+async function resolveTagContent(tag: ContextTag, readFile: (path: string) => Promise<string>): Promise<string | null> {
   if (tag.type === 'selection' || tag.type === 'memory' || tag.type === 'web') {
     return tag.content || ''
   }
@@ -94,25 +97,31 @@ async function resolveTagContent(tag: ContextTag, readFile: (path: string) => Pr
   try {
     return await readFile(tag.filePath)
   } catch {
-    return `[无法读取文件] ${tag.filePath}`
+    return null
   }
 }
 
-export async function buildContextFromTags(options: BuildContextOptions): Promise<string> {
-  const { tags, readFile, maxChars = 8000 } = options
-  if (tags.length === 0) return ''
+export async function buildContextFromTags(options: BuildContextOptions): Promise<{
+  text: string
+  fileCoverage?: ReadingSourceCoverage
+}> {
+  const { tags, readFile, maxChars = 8000, readingQuery } = options
 
   const orderedTags = orderTags(tags)
   const parts: string[] = []
-  let usedChars = 0
+  let usedChars = CONTEXT_BLOCK_PREFIX.length
+  let remainingFiles = orderedTags.filter(({ tag }) => tag.type === 'file').length
+  const fileCount = remainingFiles
+  const fileCoverage: ReadingSourceCoverage[] = []
 
   for (const { tag } of orderedTags) {
-    const resolvedContent = await resolveTagContent(tag, readFile)
-    const rawContent = tag.type === 'selection' ? resolvedContent : resolvedContent.trim()
-    if (!rawContent.trim()) continue
-
     const remaining = maxChars - usedChars
     if (remaining <= 180) break
+    const resolvedContent = await resolveTagContent(tag, readFile)
+    const rawContent = resolvedContent ?? `[无法读取文件] ${tag.filePath}`
+    const tagBudget = tag.type === 'file' && readingQuery ? Math.floor(remaining / remainingFiles) : remaining
+    if (tag.type === 'file') remainingFiles--
+    if (!rawContent.trim()) continue
 
     const locationInfo = tag.type === 'selection' && tag.startLine
       ? `\n行号: ${tag.startLine}${tag.endLine ? `-${tag.endLine}` : ''}`
@@ -123,31 +132,32 @@ export async function buildContextFromTags(options: BuildContextOptions): Promis
       ? `\n字符范围: ${tag.selectionFrom}-${tag.selectionTo}`
       : ''
 
-    const contentBudget = Math.max(
-      120,
-      Math.min(MAX_CHARS_PER_TAG[tag.type], remaining - 120)
-    )
-    const content = clipText(rawContent, contentBudget)
-    const part = [
+    const header = [
       `[上下文: ${tag.title}]（${buildTypeLabel(tag)}）`,
       `文件: ${tag.filePath || tag.folderPath || '未知'}`,
       `${locationInfo}${rangeInfo}`.trim(),
       '---',
-      content,
     ].filter(Boolean).join('\n')
-
-    if (part.length > remaining) {
-      const clippedPart = clipText(part, remaining)
-      if (clippedPart.trim()) {
-        parts.push(clippedPart)
-      }
-      break
-    }
+    const available = tagBudget - header.length - 3
+    if (available < 120) continue
+    const evidence = tag.type === 'file' && readingQuery && resolvedContent !== null
+      ? buildReadingEvidence(rawContent, readingQuery, available)
+      : undefined
+    if (evidence && evidence.coverage !== 'none') fileCoverage.push(evidence.coverage)
+    const content = evidence?.text ?? clipText(tag.type === 'selection' ? rawContent : rawContent.trim(),
+      Math.min(MAX_CHARS_PER_TAG[tag.type], available - 16))
+    const part = `${header}\n${content}`
 
     parts.push(part)
-    usedChars += part.length
+    usedChars += part.length + 2
   }
 
-  if (parts.length === 0) return ''
-  return `${CONTEXT_BLOCK_PREFIX}\n\n${parts.join('\n\n')}`
+  const coverage = fileCoverage.length === fileCount && fileCoverage.every(value => value === 'document_full')
+    ? 'document_full'
+    : fileCoverage.length === 1 && fileCount === 1 ? fileCoverage[0]
+      : fileCoverage.length ? 'document_partial' : 'none'
+  return {
+    text: parts.length ? `${CONTEXT_BLOCK_PREFIX}\n\n${parts.join('\n\n')}` : '',
+    ...(readingQuery && fileCount ? { fileCoverage: coverage } : {}),
+  }
 }

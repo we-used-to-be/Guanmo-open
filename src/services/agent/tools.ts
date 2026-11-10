@@ -278,7 +278,7 @@ async function formatKnowledgeSearchResultsStructured(results: SearchResult[]): 
       score: Number(result.score.toFixed(4)),
       vectorScore: typeof result.vectorScore === 'number' ? Number(result.vectorScore.toFixed(4)) : undefined,
       keywordScore: typeof result.keywordScore === 'number' ? Number(result.keywordScore.toFixed(4)) : undefined,
-      snippet: limitText(result.chunk.content, 800),
+      snippet: result.chunk.content,
       titlePath: result.chunk.titlePath || [],
       heading: result.chunk.heading,
       embeddingStatus: stateByPath.get(result.document.filePath) || (result.chunk.embedding ? 'INDEXED' : 'CHUNKED'),
