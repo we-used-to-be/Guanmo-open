@@ -87,6 +87,7 @@ type AiPanelProps = {
 }
 
 const STREAM_GROWTH_FOLLOW_PX = 240
+const COMPACT_STREAM_GROWTH_FOLLOW_PX = 120
 const STREAM_BOTTOM_GAP_PX = 96
 const STREAM_FOLLOW_INTERVAL_MS = 3000
 const STREAM_SCROLL_DURATION_MS = 600
@@ -460,8 +461,10 @@ export function AiPanel({ fullscreenDragHandleProps, productTourActive = false }
     if (!container) return
     if (streaming && pendingOutgoingMessageCountRef.current !== null) {
       if (visibleMessages.length <= pendingOutgoingMessageCountRef.current) return
+      const isFirstMessage = pendingOutgoingMessageCountRef.current === 0
       pendingOutgoingMessageCountRef.current = null
       streamingMessageIdRef.current = null
+      if (isFirstMessage) return
       // 用户刚发送消息，直接跳转到底部，后续流式更新按现有规则跟随
       programmaticScrollUntilRef.current = Date.now() + 120
       container.scrollTo({ top: container.scrollHeight })
@@ -488,20 +491,21 @@ export function AiPanel({ fullscreenDragHandleProps, productTourActive = false }
           lastStreamScrollAtRef.current = 0
         }
         const bottomGap = container.scrollHeight - container.scrollTop - container.clientHeight
-        if (bottomGap < STREAM_BOTTOM_GAP_PX + STREAM_GROWTH_FOLLOW_PX
+        const followDistance = fullscreenDragHandleProps ? COMPACT_STREAM_GROWTH_FOLLOW_PX : STREAM_GROWTH_FOLLOW_PX
+        if (bottomGap < STREAM_BOTTOM_GAP_PX + followDistance
           || (lastStreamScrollAtRef.current && Date.now() - lastStreamScrollAtRef.current < STREAM_FOLLOW_INTERVAL_MS)) return
 
         lastStreamScrollAtRef.current = Date.now()
         const startTop = container.scrollTop
         programmaticScrollUntilRef.current = Date.now() + STREAM_SCROLL_DURATION_MS + 120
         if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
-          container.scrollTo({ top: startTop + STREAM_GROWTH_FOLLOW_PX })
+          container.scrollTo({ top: startTop + followDistance })
           return
         }
         const startTime = performance.now()
         const animateScroll = (time: number) => {
           const progress = Math.min(1, (time - startTime) / STREAM_SCROLL_DURATION_MS)
-          container.scrollTop = startTop + STREAM_GROWTH_FOLLOW_PX * (1 - (1 - progress) ** 3)
+          container.scrollTop = startTop + followDistance * (1 - (1 - progress) ** 3)
           streamAnimationFrameRef.current = progress < 1 ? requestAnimationFrame(animateScroll) : null
         }
         streamAnimationFrameRef.current = requestAnimationFrame(animateScroll)
@@ -525,7 +529,7 @@ export function AiPanel({ fullscreenDragHandleProps, productTourActive = false }
         scrollFrameRef.current = null
       }
     }
-  }, [visibleMessages, streaming])
+  }, [visibleMessages, streaming, fullscreenDragHandleProps])
 
   // 发送后的自动滚动完成后，再测量气泡并启动形变。
   useEffect(() => {

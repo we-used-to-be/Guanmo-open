@@ -138,6 +138,33 @@ describe('AI 面板视图返回', () => {
     delete (HTMLElement.prototype as { scrollTo?: unknown }).scrollTo
   })
 
+  it('空会话发送首条长消息时不主动滚到底部', () => {
+    useChatStore.getState().clearMessages()
+    aiChat.messages = []
+    useChatStore.getState().setDraftInput('长消息'.repeat(500))
+    const view = render(<AiPanel />)
+    fireEvent.click(screen.getByRole('button', { name: '发送' }))
+    scrollTo.mockClear()
+    aiChat.streaming = true
+    aiChat.messages = [{ id: 'first', role: 'user', content: '长消息'.repeat(500), timestamp: 1 }]
+    view.rerender(<AiPanel />)
+    expect(scrollTo).not.toHaveBeenCalled()
+  })
+
+  it('小窗流式回复使用较短的滚动步长', () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: true, addListener: vi.fn(), removeListener: vi.fn() }))
+    const props = { onPointerDown: vi.fn(), onPointerMove: vi.fn(), onPointerUp: vi.fn(), onPointerCancel: vi.fn() }
+    const view = render(<AiPanel fullscreenDragHandleProps={props} />)
+    const container = document.querySelector<HTMLElement>('[data-chat-message-id="assistant-1"]')!.parentElement!.parentElement!
+    Object.defineProperty(container, 'clientHeight', { configurable: true, value: 200 })
+    Object.defineProperty(container, 'scrollHeight', { configurable: true, value: 800 })
+    scrollTo.mockClear()
+    aiChat.streaming = true
+    aiChat.messages = [...aiChat.messages.slice(0, 1), { ...aiChat.messages[1], content: '流式内容' }]
+    view.rerender(<AiPanel fullscreenDragHandleProps={props} />)
+    expect(scrollTo).toHaveBeenCalledWith({ top: 120 })
+  })
+
   it('流式输出按间隔分段滚动，手动离开后暂停并可在底部恢复', () => {
     let now = Date.now()
     const clock = vi.spyOn(Date, 'now').mockImplementation(() => now)
