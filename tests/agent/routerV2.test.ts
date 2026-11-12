@@ -6,6 +6,7 @@ import { CAPABILITY_TOOLS, isWriteTool } from '@/services/agent/toolSelector'
 import { registerTool } from '@/services/agent/toolRegistry'
 import { qualifyCandidates, qualifyExternalTool, qualifyTool, type ToolEligibilityContext } from '@/services/agent/toolEligibility'
 import { getRoutingMetrics, recordRoutingMetric, summarizeRoutingEvaluation } from '@/services/agent/routingDiagnostics'
+import { getDirectChatMetrics, recordDirectChatMetric } from '@/services/agent/directChat'
 
 const config = resolveRouterConfig()
 const qualifyContext: ToolEligibilityContext = {
@@ -198,6 +199,20 @@ describe('Independent qualification', () => {
 })
 
 describe('Compatibility and anonymous diagnostics', () => {
+  it('does not record diagnostics in production', () => {
+    const routingBefore = getRoutingMetrics().length
+    const chatBefore = getDirectChatMetrics().length
+    vi.stubEnv('DEV', false)
+    try {
+      recordRoutingMetric({ source: 'rules', mode: 'direct', durationMs: 1, candidateCount: 0 })
+      recordDirectChatMetric({ durationMs: 1, schemaEstimatedTokens: 0, modelRequests: 0, executedTools: 0,
+        reusedTools: 0, failedTools: 0, deniedTools: 0, toolDurationMs: 0, fallback: false, status: 'completed' })
+      expect(getRoutingMetrics()).toHaveLength(routingBefore)
+      expect(getDirectChatMetrics()).toHaveLength(chatBefore)
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
   it('normalizes old or malformed settings without clearing them', () => {
     expect(resolveRouterConfig()).toEqual(DEFAULT_ROUTER_CONFIG)
     expect(resolveRouterConfig({ timeoutMs: NaN, conflictMargin: 50, enabled: false })).toMatchObject({ timeoutMs: 1200, conflictMargin: 3, enabled: false })

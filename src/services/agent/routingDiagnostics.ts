@@ -12,6 +12,7 @@ interface RoutingMetric {
 /** In-memory, opt-in and bounded. No text, paths, model responses or credentials. */
 const records: RoutingMetric[] = []
 export function recordRoutingMetric(metric: RoutingMetric) {
+  if (!import.meta.env.DEV) return
   records.push({ ...metric, trigger: metric.trigger ? [...metric.trigger] : undefined })
   if (records.length > 200) records.shift()
 }

@@ -1037,9 +1037,9 @@ function AiSettings({ onOpenKnowledgeManager }: { onOpenKnowledgeManager: () => 
         <SettingField label="普通聊天核心检索" description="允许模型按需检索长期记忆和知识库；关闭后恢复原有普通聊天流程">
           <Switch checked={routing.coreToolsEnabled} onChange={(coreToolsEnabled) => updateAiConfig({ routing: { ...routing, coreToolsEnabled } })} />
         </SettingField>
-        <SettingField label="匿名路由诊断" description="仅在本次运行内保留耗时、触发原因和候选数量，不记录对话或文档内容">
+        {import.meta.env.DEV && <SettingField label="匿名路由诊断" description="仅在本次运行内保留耗时、触发原因和候选数量，不记录对话或文档内容">
           <Switch checked={routing.diagnostics} onChange={(diagnostics) => updateAiConfig({ routing: { ...routing, diagnostics } })} />
-        </SettingField>
+        </SettingField>}
       </>}
       <SettingField label="用户偏好提示词" description="只影响回答风格和偏好，不覆盖安全、工具、记忆和文件确认规则">
         <textarea

@@ -28,6 +28,7 @@ export interface DirectChatMetric {
 
 const metrics: DirectChatMetric[] = []
 export function recordDirectChatMetric(metric: DirectChatMetric): void {
+  if (!import.meta.env.DEV) return
   metrics.push(metric)
   if (metrics.length > 200) metrics.shift()
 }
