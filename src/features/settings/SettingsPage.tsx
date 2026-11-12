@@ -1,3 +1,4 @@
+import { StatusDisplaySettings } from './StatusDisplaySettings'
 import { DesktopApiKeyControl } from './DesktopApiKeyControl'
 import { MemoryExtractionStatus } from './MemoryExtractionStatus'
 import { MemoryExtractionSimulator } from './MemoryExtractionSimulator'
@@ -1729,6 +1730,7 @@ function GeneralSettings() {
           }}
         />
       </SettingField>
+      <StatusDisplaySettings />
       <SectionTitle>动效</SectionTitle>
       <SettingField label="全屏过渡动画" description="用轻微失焦遮盖全屏尺寸切换；系统启用减少动态效果时会自动跳过">
         <Switch checked={appearance.fullscreenTransitionEnabled} onChange={(v) => updateAppearanceSettings({ fullscreenTransitionEnabled: v })} />

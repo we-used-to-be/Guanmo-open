@@ -1,3 +1,4 @@
+import { DEFAULT_STATUS_DISPLAY, normalizeStatusDisplay, type StatusDisplay } from '@/services/statusQuotes'
 import { pendingLegacyCredentials } from '@/services/legacyApiCredentials'
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
@@ -81,6 +82,8 @@ interface UsageTrackingSettings {
 }
 
 interface SettingsState {
+  statusDisplay: StatusDisplay
+  updateStatusDisplay: (settings: Partial<StatusDisplay>) => void
   ai: AiConfig
   editor: EditorSettings
   appearance: AppearanceSettings
@@ -213,6 +216,8 @@ export function syncDocumentTheme(themeId: ThemeId) {
 export const useSettingsStore = create<SettingsState>()(
   persist(
     (set) => ({
+      statusDisplay: DEFAULT_STATUS_DISPLAY,
+      updateStatusDisplay: (settings) => set((state) => ({ statusDisplay: normalizeStatusDisplay({ ...state.statusDisplay, ...settings }) })),
       ai: DEFAULT_AI_CONFIG,
       editor: DEFAULT_EDITOR_SETTINGS,
       appearance: DEFAULT_APPEARANCE_SETTINGS,
@@ -494,6 +499,7 @@ export const useSettingsStore = create<SettingsState>()(
         return {
           ...current,
           ...saved,
+          statusDisplay: normalizeStatusDisplay(saved.statusDisplay),
           ai: patchedAi || current.ai,
           customChatPresets: patchedChatPresets.length > 0 ? patchedChatPresets : current.customChatPresets,
           customEmbeddingPresets: patchedEmbPresets.length > 0 ? patchedEmbPresets : current.customEmbeddingPresets,

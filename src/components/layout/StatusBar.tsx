@@ -1,4 +1,6 @@
-import { useMemo } from 'react'
+import { useEffect, useMemo, useState } from 'react'
+import { useSettingsStore } from '@/stores/settingsStore'
+import { getStatusQuotes, randomQuoteIndex } from '@/services/statusQuotes'
 import { Bell, BookOpen } from 'lucide-react'
 import { useEditorStore } from '@/stores/editorStore'
 import { useAppStore } from '@/stores/appStore'
@@ -26,6 +28,8 @@ const STATUS_MAP: Record<string, { label: string; color: string }> = {
 }
 
 export function StatusBar() {
+  const statusDisplay = useSettingsStore((s) => s.statusDisplay)
+  const quotes = useMemo(() => getStatusQuotes(statusDisplay), [statusDisplay])
   const tabs = useEditorStore((s) => s.tabs)
   const activeTabId = useEditorStore((s) => s.activeTabId)
   const aiStatus = useAppStore((s) => s.aiStatus)
@@ -48,11 +52,12 @@ export function StatusBar() {
   return (
     <div className="h-8 flex items-center px-4 bg-gm-surface border-t border-gm-border-subtle text-caption text-gm-text-secondary gap-4">
       {/* Left */}
-      <StatusItem>
-        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+      <StatusItem className={`min-w-0 max-w-[55%] ${statusDisplay.mode === 'quotes' ? '-ml-1' : ''}`}>
+        {statusDisplay.mode === 'file' && <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
           <path d="M22 19a2 2 0 01-2 2H4a2 2 0 01-2-2V5a2 2 0 012-2h5l2 3h9a2 2 0 012 2z" />
-        </svg>
-        <span>{activeTab?.filePath ? activeTab.title : '未打开文件'}</span>
+        </svg>}
+        {statusDisplay.mode === 'quotes' && <span aria-hidden="true">-</span>}
+        <span className="truncate">{statusDisplay.mode === 'quotes' ? (quotes.length ? <RotatingQuote key={JSON.stringify(quotes)} quotes={quotes} /> : '请先导入自定义名言') : activeTab?.filePath ? activeTab.title : '未打开文件'}</span>
       </StatusItem>
 
       <div className="flex-1" />
@@ -129,6 +134,15 @@ export function StatusBar() {
       </div>
     </div>
   )
+}
+
+function RotatingQuote({ quotes }: { quotes: string[] }) {
+  const [index, setIndex] = useState(() => randomQuoteIndex(quotes.length))
+  useEffect(() => {
+    const timer = window.setInterval(() => setIndex((previous) => randomQuoteIndex(quotes.length, previous)), 15000)
+    return () => window.clearInterval(timer)
+  }, [quotes.length])
+  return <>{quotes[index]}</>
 }
 
 function StatusAction({
