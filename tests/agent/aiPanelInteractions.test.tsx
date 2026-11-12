@@ -151,18 +151,57 @@ describe('AI 面板视图返回', () => {
     expect(scrollTo).not.toHaveBeenCalled()
   })
 
-  it('小窗流式回复使用较短的滚动步长', () => {
+  it('小窗长回复定位到模糊区域下方一次，后续更新和结束保持位置', () => {
     vi.stubGlobal('matchMedia', () => ({ matches: true, addListener: vi.fn(), removeListener: vi.fn() }))
     const props = { onPointerDown: vi.fn(), onPointerMove: vi.fn(), onPointerUp: vi.fn(), onPointerCancel: vi.fn() }
     const view = render(<AiPanel fullscreenDragHandleProps={props} />)
     const container = document.querySelector<HTMLElement>('[data-chat-message-id="assistant-1"]')!.parentElement!.parentElement!
     Object.defineProperty(container, 'clientHeight', { configurable: true, value: 200 })
     Object.defineProperty(container, 'scrollHeight', { configurable: true, value: 800 })
+    const reply = document.querySelector<HTMLElement>('[data-chat-message-id="assistant-1"]')!
+    vi.spyOn(container, 'getBoundingClientRect').mockReturnValue({ top: 100 } as DOMRect)
+    vi.spyOn(reply, 'getBoundingClientRect').mockReturnValue({ top: 300, height: 150 } as DOMRect)
     scrollTo.mockClear()
     aiChat.streaming = true
     aiChat.messages = [...aiChat.messages.slice(0, 1), { ...aiChat.messages[1], content: '流式内容' }]
     view.rerender(<AiPanel fullscreenDragHandleProps={props} />)
-    expect(scrollTo).toHaveBeenCalledWith({ top: 120 })
+    expect(scrollTo).toHaveBeenCalledWith({ top: 128, behavior: 'instant' })
+    scrollTo.mockClear()
+    aiChat.messages = [...aiChat.messages.slice(0, 1), { ...aiChat.messages[1], content: '继续输出' }]
+    view.rerender(<AiPanel fullscreenDragHandleProps={props} />)
+    aiChat.streaming = false
+    view.rerender(<AiPanel fullscreenDragHandleProps={props} />)
+    expect(scrollTo).not.toHaveBeenCalled()
+  })
+
+  it('小窗短回复只在结束后滚到底部', () => {
+    const props = { onPointerDown: vi.fn(), onPointerMove: vi.fn(), onPointerUp: vi.fn(), onPointerCancel: vi.fn() }
+    const view = render(<AiPanel fullscreenDragHandleProps={props} />)
+    const container = document.querySelector<HTMLElement>('[data-chat-message-id="assistant-1"]')!.parentElement!.parentElement!
+    Object.defineProperty(container, 'clientHeight', { configurable: true, value: 200 })
+    Object.defineProperty(container, 'scrollHeight', { configurable: true, value: 500 })
+    scrollTo.mockClear()
+    aiChat.streaming = true
+    aiChat.messages = [...aiChat.messages.slice(0, 1), { ...aiChat.messages[1], content: '短回复' }]
+    view.rerender(<AiPanel fullscreenDragHandleProps={props} />)
+    expect(scrollTo).not.toHaveBeenCalled()
+    aiChat.streaming = false
+    view.rerender(<AiPanel fullscreenDragHandleProps={props} />)
+    expect(scrollTo).toHaveBeenCalledWith({ top: 500, behavior: 'smooth' })
+  })
+
+  it('小窗流式期间手动滚动后，回复结束不再自动滚动', () => {
+    const props = { onPointerDown: vi.fn(), onPointerMove: vi.fn(), onPointerUp: vi.fn(), onPointerCancel: vi.fn() }
+    const view = render(<AiPanel fullscreenDragHandleProps={props} />)
+    const container = document.querySelector<HTMLElement>('[data-chat-message-id="assistant-1"]')!.parentElement!.parentElement!
+    aiChat.streaming = true
+    aiChat.messages = [...aiChat.messages.slice(0, 1), { ...aiChat.messages[1], content: '短回复' }]
+    view.rerender(<AiPanel fullscreenDragHandleProps={props} />)
+    fireEvent.wheel(container)
+    scrollTo.mockClear()
+    aiChat.streaming = false
+    view.rerender(<AiPanel fullscreenDragHandleProps={props} />)
+    expect(scrollTo).not.toHaveBeenCalled()
   })
 
   it('流式输出按间隔分段滚动，手动离开后暂停并可在底部恢复', () => {
