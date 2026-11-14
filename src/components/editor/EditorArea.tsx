@@ -1587,13 +1587,23 @@ export function EditorArea({ databaseReady = true }: EditorAreaProps) {
         || editorState.viewMode === 'edit'
         || activePreviewPendingRef.current
       ) return
+      if (reveal.match?.content !== undefined && reveal.match.content !== tab.content) {
+        clearPendingReveal()
+        return
+      }
       leftMarkdownPreviewRef.current?.revealSourceLines({
         documentKey: tab.id,
         documentVersion: getContentSignature(tab.content),
         startLine: reveal.startLine,
         endLine: reveal.endLine,
+        match: reveal.match,
         onApplied: () => {
           if (useEditorStore.getState().pendingReveal === reveal) clearPendingReveal()
+        },
+        onUnrenderable: () => {
+          if (useEditorStore.getState().pendingReveal !== reveal) return
+          editorState.setViewMode('edit')
+          editorState.requestReveal(tab.id, reveal.startLine, undefined, 'editor', reveal.match)
         },
       })
     }, 0)

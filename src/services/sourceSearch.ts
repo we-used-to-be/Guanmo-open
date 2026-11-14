@@ -31,12 +31,15 @@ export function findSourceMatches(
   return matches
 }
 
-export function relocateSourceMatch(content: string, original: SourceSearchMatch): SourceSearchMatch | undefined {
+export function relocateSourceMatch(
+  content: string,
+  original: SourceSearchMatch,
+  originalMatches: readonly SourceSearchMatch[] | undefined,
+): SourceSearchMatch | undefined {
+  const sameContext = (match: SourceSearchMatch) => match.before === original.before && match.after === original.after
+  if (!originalMatches || originalMatches.length > MAX_SOURCE_SEARCH_HITS || originalMatches.filter(sameContext).length !== 1) return
   const matches = findSourceMatches(content, original.matched)
   if (matches.length > MAX_SOURCE_SEARCH_HITS) return
-  const contextual = matches.filter((match) =>
-    match.before.endsWith(original.before) && match.after.startsWith(original.after),
-  )
+  const contextual = matches.filter(sameContext)
   if (contextual.length === 1) return contextual[0]
-  if (matches.length === 1) return matches[0]
 }

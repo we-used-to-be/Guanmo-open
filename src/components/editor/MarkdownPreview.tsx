@@ -1656,7 +1656,7 @@ export const MarkdownPreview = memo(forwardRef(function MarkdownPreview({
   const scrollToSourceRangeDirect = useCallback((
     from: number,
     to: number,
-    onApplied?: () => void,
+    options: { kind?: 'search'; onApplied?: () => void } = {},
   ): boolean => {
     const container = scrollContainerRef.current
     if (!container) return false
@@ -1683,9 +1683,15 @@ export const MarkdownPreview = memo(forwardRef(function MarkdownPreview({
       const top = getEstimatedPreviewTopForLine(model, line, estimateBlockHeight, measuredHeightsRef.current)
       return typeof top === 'number' ? Math.max(0, top - 24) : undefined
     }
-    if (typeof getTargetTop() !== 'number') return false
+    const targetTop = getTargetTop()
+    if (typeof targetTop !== 'number') return false
 
     const initiallyMounted = Boolean(blockRefs.current.get(index) || (requiresWholeDocumentRender && rootRef.current))
+    if (options.kind === 'search') {
+      if (!initiallyMounted) pendingSearchCorrectionRef.current = { from, to, blockId: block.blockId, kind: 'search' }
+      container.scrollTo({ top: targetTop })
+      return true
+    }
     let transitionSettled = false
     let correctionReady = initiallyMounted
     let applied = false
@@ -1696,7 +1702,7 @@ export const MarkdownPreview = memo(forwardRef(function MarkdownPreview({
         return
       }
       applied = true
-      onApplied?.()
+      options.onApplied?.()
     }
     if (!initiallyMounted) {
       pendingSearchCorrectionRef.current = {
@@ -1735,11 +1741,29 @@ export const MarkdownPreview = memo(forwardRef(function MarkdownPreview({
     const normalizedEndLine = Math.max(normalizedStartLine, Math.max(startLine, endLine))
     const startBlockIndex = findBlockIndexByLine(currentModel, normalizedStartLine)
     const endBlockIndex = findBlockIndexByLine(currentModel, normalizedEndLine)
-    if (startBlockIndex < 0 || endBlockIndex < 0) return false
-    const from = getSourceOffsetForLine(currentModel, normalizedStartLine)
+    if (request.match && currentModel.rawContent !== content) return false
+    if (startBlockIndex < 0 || endBlockIndex < 0) {
+      if (request.match) request.onUnrenderable?.()
+      return false
+    }
+    let from = getSourceOffsetForLine(currentModel, normalizedStartLine)
       ?? currentModel.blocks[startBlockIndex].startOffset
-    const to = getSourceOffsetForLine(currentModel, normalizedEndLine + 1)
+    let to = getSourceOffsetForLine(currentModel, normalizedEndLine + 1)
       ?? currentModel.blocks[endBlockIndex].endOffset
+    if (request.match) {
+      const { rawContent } = currentModel
+      const lineStart = from === 0 ? 0 : Math.max(rawContent.lastIndexOf('\r', from - 1), rawContent.lastIndexOf('\n', from - 1)) + 1
+      from = lineStart + request.match.column
+      to = from + request.match.text.length
+      if (rawContent.slice(from, to) !== request.match.text) {
+        request.onApplied?.()
+        return false
+      }
+      if (findBlockIndexByOffset(currentModel, from) < 0 || !getTextForSourceRange(currentModel, from, to)) {
+        request.onUnrenderable?.()
+        return false
+      }
+    }
     if (to <= from) return false
 
     const reveal = { from, to }
@@ -1756,13 +1780,13 @@ export const MarkdownPreview = memo(forwardRef(function MarkdownPreview({
       }, SOURCE_REVEAL_DURATION_MS)
       request.onApplied?.()
     }
-    const applied = scrollToSourceRangeDirect(from, to, finishReveal)
+    const applied = scrollToSourceRangeDirect(from, to, { onApplied: finishReveal })
     if (!applied) {
       sourceRevealRangeRef.current = null
       syncAllMountedBlocks({ search: false, selection: false, sourceReveal: true, readingMarks: false })
     }
     return applied
-  }, [documentKey, documentVersion, scrollToSourceRangeDirect, syncAllMountedBlocks])
+  }, [content, documentKey, documentVersion, scrollToSourceRangeDirect, syncAllMountedBlocks])
 
   // Expose scrollToLine for EditorArea to use with TOC jumps
   useImperativeHandle(ref, () => ({
@@ -1808,37 +1832,12 @@ export const MarkdownPreview = memo(forwardRef(function MarkdownPreview({
       return applied
     },
     scrollToOffset(offset: number) {
-      cancelPendingAnchorRestore()
-      cancelProgrammaticScroll()
       const index = findBlockIndexByOffset(model, offset)
       const block = index >= 0 ? model.blocks[index] : undefined
       if (!block) return
-      const container = scrollContainerRef.current
-      if (!container) return
-      onPositionIntent?.()
       const match = searchMatchesByBlockRef.current?.get(block.blockId)?.find((item) => item.from === offset)
       const to = match?.to ?? Math.min(block.endOffset, offset + 1)
-      const element = blockRefs.current.get(index)
-      const rangeElement = element ?? (requiresWholeDocumentRender ? rootRef.current : null)
-      const exactTop = rangeElement
-        ? getMountedSourceRangeTop(rangeElement, container, offset, to)
-        : undefined
-      if (typeof exactTop === 'number') {
-        pendingSearchCorrectionRef.current = null
-        container.scrollTo({ top: Math.max(0, exactTop - 24) })
-        return
-      }
-      if (element) {
-        pendingSearchCorrectionRef.current = null
-        const blockTop = element.getBoundingClientRect().top - container.getBoundingClientRect().top + container.scrollTop
-        container.scrollTo({ top: Math.max(0, blockTop - 24) })
-        return
-      }
-      const localSource = model.rawContent.slice(block.startOffset, Math.max(block.startOffset, offset))
-      const line = block.startLine + (localSource.match(/\r\n|\r|\n/g)?.length ?? 0)
-      pendingSearchCorrectionRef.current = { from: offset, to, blockId: block.blockId, kind: 'search' }
-      const top = getEstimatedPreviewTopForLine(model, line, estimateBlockHeight, measuredHeightsRef.current)
-      if (typeof top === 'number') container.scrollTo({ top: Math.max(0, top - 24) })
+      if (scrollToSourceRangeDirect(offset, to, { kind: 'search' })) onPositionIntent?.()
     },
     setSearchState: setSearchStateImpl,
     searchVisible(query: string) {
@@ -1876,7 +1875,7 @@ export const MarkdownPreview = memo(forwardRef(function MarkdownPreview({
       if (applied) onPositionIntent?.()
       return applied
     },
-  }), [cancelProgrammaticScroll, cancelPendingAnchorRestore, model, estimateBlockHeight, requiresWholeDocumentRender, scrollToLineInternal, revealSourceLinesInternal, setSearchStateImpl, applySelection, navigateToReadingMarkInternal, onPositionIntent])
+  }), [cancelPendingAnchorRestore, estimateBlockHeight, model, revealSourceLinesInternal, scrollToLineInternal, scrollToSourceRangeDirect, setSearchStateImpl, applySelection, navigateToReadingMarkInternal, onPositionIntent])
 
   // 在旧索引清理 effect 与 handle 安装之后通知搜索框；隐藏实例不提供搜索目标。
   useEffect(() => {

@@ -465,7 +465,8 @@ export function CodeMirrorEditor({ content, onChange, onSave, onImageFiles, view
     const from = line.from + (match?.column ?? 0)
     const to = match ? from + match.text.length : view.state.doc.line(endLine).to
     if (match && (
-      startLine !== pendingReveal.startLine || to > line.to || view.state.sliceDoc(from, to) !== match.text
+      (match.content !== undefined && match.content !== content)
+      || startLine !== pendingReveal.startLine || to > line.to || view.state.sliceDoc(from, to) !== match.text
     )) {
       clearPendingReveal()
       return
@@ -476,7 +477,7 @@ export function CodeMirrorEditor({ content, onChange, onSave, onImageFiles, view
     })
     view.focus()
     clearPendingReveal()
-  }, [clearPendingReveal, pendingReveal, tabId, viewRef])
+  }, [clearPendingReveal, content, pendingReveal, tabId, viewRef])
 
   return (
     <div

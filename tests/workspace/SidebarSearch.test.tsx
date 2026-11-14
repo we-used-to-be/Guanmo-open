@@ -18,6 +18,7 @@ vi.mock('@/services/rag/indexer', () => ({ scheduleMarkdownDocumentIndex: vi.fn(
 import { SidebarSearch } from '@/components/file-tree/SidebarSearch'
 import { useAppStore } from '@/stores/appStore'
 import { useEditorStore } from '@/stores/editorStore'
+import { useToastStore } from '@/stores/toastStore'
 
 const root = { id: 'notes', name: '笔记', path: 'D:/notes' }
 const hit = { line: 2, column: 2, before: '😀', matched: '中文', after: '' }
@@ -33,6 +34,8 @@ function pickWorkspace() {
 
 describe('file sidebar search', () => {
   beforeEach(() => {
+    const toastStore = useToastStore.getState()
+    toastStore.toasts.forEach(({ id }) => toastStore.removeToast(id))
     useAppStore.setState({ workspaceRoots: [root] })
     useEditorStore.setState({ tabs: [], activeTabId: null, pendingReveal: null, viewMode: 'preview' })
     searchWorkspace.mockReset()
@@ -89,6 +92,71 @@ describe('file sidebar search', () => {
     expect(signal.aborted).toBe(true)
     await act(async () => finish(results))
     expect(screen.queryByText('note.md')).not.toBeInTheDocument()
+  })
+
+  it.each([
+    ['disk', 'different'], ['draft', 'different'], ['disk', 'identical'], ['draft', 'identical'], ['disk', 'truncated'],
+  ])('rejects a deleted %s hit when a %s hit remains', async (changed, context) => {
+    const identical = context !== 'different'
+    const remaining = identical ? 'alpha 中文 tail' : 'beta 中文 tail'
+    const original = `alpha 中文 tail\n${remaining}`
+    const updated = remaining
+    const first = { line: 1, column: 6, before: 'alpha ', matched: '中文', after: ' tail' }
+    const second = { ...first, line: 2, before: identical ? 'alpha ' : 'beta ', column: identical ? 6 : 5 }
+    searchWorkspace.mockResolvedValue({
+      ...results,
+      resultsLimited: context === 'truncated',
+      files: [{ ...results.files[0], matches: context === 'truncated' ? [first] : [first, second] }],
+    })
+    if (changed === 'draft') {
+      const editor = useEditorStore.getState()
+      editor.addTab('D:/notes/note.md', 'note.md', original)
+      editor.updateTabContent(useEditorStore.getState().activeTabId!, updated)
+    }
+    readWorkspaceSearchMatch.mockResolvedValue({
+      path: 'D:/notes/note.md', content: changed === 'disk' ? updated : original,
+      version: changed === 'disk' ? 'new' : 'old',
+    })
+    render(<SidebarSearch />)
+    pickWorkspace()
+    fireEvent.change(screen.getByRole('textbox', { name: '搜索关键词' }), { target: { value: '中文' } })
+    const staleRow = await screen.findByRole('button', { name: /1.*alpha.*中文/ })
+    fireEvent.click(staleRow)
+    await waitFor(() => expect(useToastStore.getState().toasts).toMatchObject([
+      { type: 'warning', message: '正文已变化，请在搜索框按 Enter 重新搜索。' },
+    ]))
+    expect(staleRow).toHaveClass('ring-gm-error')
+    if (context !== 'truncated') expect(screen.getByRole('button', { name: /2.*中文/ })).not.toHaveClass('ring-gm-error')
+    expect(useEditorStore.getState().pendingReveal).toBeNull()
+    expect(useEditorStore.getState().tabs).toHaveLength(changed === 'draft' ? 1 : 0)
+
+    if (changed === 'draft') return
+    searchWorkspace.mockResolvedValue({ ...results, files: [{ ...results.files[0], version: 'new', matches: [{ ...second, line: 1 }] }] })
+    fireEvent.keyDown(screen.getByRole('textbox', { name: '搜索关键词' }), { key: 'Enter' })
+    const refreshedRow = await screen.findByRole('button', { name: /1.*中文/ })
+    expect(refreshedRow).not.toHaveClass('ring-gm-error')
+    fireEvent.click(refreshedRow)
+    await waitFor(() => expect(useEditorStore.getState().pendingReveal).toMatchObject({ startLine: 1 }))
+    expect(searchWorkspace).toHaveBeenCalledTimes(2)
+  })
+
+  it('marks only the failed row without scrolling back to the top', async () => {
+    const matches = Array.from({ length: 80 }, (_, index) => ({ ...hit, line: index + 1 }))
+    searchWorkspace.mockResolvedValue({ ...results, files: [{ ...results.files[0], matches }] })
+    readWorkspaceSearchMatch.mockRejectedValueOnce(new Error('file removed'))
+    render(<SidebarSearch />)
+    pickWorkspace()
+    fireEvent.change(screen.getByRole('textbox', { name: '搜索关键词' }), { target: { value: '中文' } })
+    const row = await screen.findByRole('button', { name: /^80.*中文/ })
+    const scrollPane = row.closest<HTMLElement>('[aria-busy]')!
+    scrollPane.scrollTop = 2000
+    fireEvent.click(row)
+    await waitFor(() => expect(useToastStore.getState().toasts).toMatchObject([
+      { type: 'error', message: '无法打开目标文件，请在搜索框按 Enter 重新搜索。' },
+    ]))
+    expect(scrollPane.scrollTop).toBe(2000)
+    expect(scrollPane.querySelectorAll('.ring-gm-error')).toHaveLength(1)
+    expect(row).toHaveClass('ring-gm-error')
   })
 
   it.each(['preview', 'edit-preview', 'dual-preview', 'diff-preview'] as const)(

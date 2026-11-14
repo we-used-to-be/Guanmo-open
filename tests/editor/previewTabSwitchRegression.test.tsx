@@ -2,6 +2,7 @@ import { act, fireEvent, render, renderHook, screen } from '@testing-library/rea
 import { EditorView } from '@codemirror/view'
 import { createRef } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { previewHighlightRegistry } from '@/services/previewHighlight'
 
 if (!Range.prototype.getClientRects) {
   Range.prototype.getClientRects = () => [] as unknown as DOMRectList
@@ -514,6 +515,49 @@ describe('Ctrl+滚轮字号锚点', () => {
 })
 
 describe('preview source reveal', () => {
+  it('scrolls to an unmounted sidebar match and highlights only the requested occurrence', async () => {
+    const lines = Array.from({ length: 260 }, (_, index) => `独立段落 ${index + 1}`)
+    lines[248] = '😀 target then target'
+    setupEditor([anonymousTab('tab-a', lines.join('\n\n'))], 'tab-a', 'preview')
+    const { container } = render(<EditorArea />)
+    await settleLazyEditorModules()
+    const preview = getLeftPreviewContainer(container)!
+    expect(preview.textContent).not.toContain('target then target')
+    const syncBlock = vi.spyOn(previewHighlightRegistry, 'syncBlock')
+    act(() => useEditorStore.getState().requestReveal('tab-a', 497, undefined, 'preview', { column: 15, text: 'target' }))
+    act(() => {
+      vi.advanceTimersByTime(0)
+      vi.advanceTimersByTime(100)
+      vi.advanceTimersByTime(0)
+      vi.advanceTimersByTime(0)
+    })
+    act(() => fireEvent.scroll(preview))
+    expect(preview.scrollTop).toBeGreaterThan(0)
+    expect(preview.textContent).toContain('target then target')
+    const ranges = syncBlock.mock.calls.flatMap(([, , value]) => value.sourceReveal ?? [])
+    expect(ranges.map((range) => [range.startOffset, range.toString()])).toContainEqual([15, 'target'])
+    expect(ranges.map((range) => range.toString()).every((text) => text === 'target')).toBe(true)
+    expect(useEditorStore.getState().viewMode).toBe('preview')
+  })
+
+  it.each([
+    ['See [note][ref].\n\n[ref]: https://example.com/target', 3, 27],
+    ['See [note](https://example.com/target).', 1, 31],
+  ] as const)('selects a source-only match in the editor', async (content, line, column) => {
+    setupEditor([anonymousTab('tab-a', content)], 'tab-a', 'preview')
+    const { container } = render(<EditorArea />)
+    await settleLazyEditorModules()
+    act(() => useEditorStore.getState().requestReveal('tab-a', line, undefined, 'preview', { column, text: 'target' }))
+    act(() => vi.advanceTimersByTime(0))
+    await settleLazyEditorModules()
+    expect(useEditorStore.getState().viewMode).toBe('edit')
+    const view = EditorView.findFromDOM(container.querySelector<HTMLElement>('.cm-editor')!)!
+    const selection = view.state.selection.main
+    expect(selection.from).toBe(content.indexOf('target'))
+    expect(view.state.sliceDoc(selection.from, selection.to)).toBe('target')
+    expect(useEditorStore.getState().pendingReveal).toBeNull()
+  })
+
   it('首次从编辑模式切到预览时在阅读位置恢复后消费来源定位', async () => {
     const content = Array.from({ length: 260 }, (_, index) => `第 ${index + 1} 段独立内容`).join('\n\n')
     setupEditor([anonymousTab('tab-a', content)], 'tab-a', 'edit', { modePerformancePolicy: 'memory' })

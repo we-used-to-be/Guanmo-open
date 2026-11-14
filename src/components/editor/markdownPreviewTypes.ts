@@ -37,7 +37,9 @@ export interface MarkdownPreviewSourceRevealRequest {
   documentVersion?: number | string
   startLine: number
   endLine?: number
+  match?: { column: number; text: string }
   onApplied?: () => void
+  onUnrenderable?: () => void
 }
 
 export interface MarkdownPreviewHandle {

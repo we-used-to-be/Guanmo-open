@@ -242,11 +242,21 @@ struct Scan<'a> {
     needle: &'a str,
     result: SearchResult,
     entries: usize,
+    entries_limited: bool,
     bytes: u64,
     hits: usize,
 }
 
 impl Scan<'_> {
+    fn run(mut self) -> SearchResult {
+        self.directory(self.root, 0);
+        self.result.scan_limited |= self.entries_limited;
+        self.result
+            .files
+            .sort_by(|left, right| left.relative_path.cmp(&right.relative_path));
+        self.result
+    }
+
     fn stopped(&self) -> bool {
         self.token.is_cancelled() || self.result.scan_limited || self.result.results_limited
     }
@@ -267,8 +277,8 @@ impl Scan<'_> {
                 return;
             }
             if self.entries == MAX_ENTRIES {
-                self.result.scan_limited = true;
-                return;
+                self.entries_limited = true;
+                break;
             }
             self.entries += 1;
             match entry {
@@ -392,13 +402,11 @@ pub(crate) async fn search_workspace(
             let result = tauri::async_runtime::spawn_blocking(move || {
                 let access = worker_app.state::<FsAccessState>();
                 let root = authorized_root(&access, Path::new(&root_path))?;
-                let mut scan = Scan {
+                let scan = Scan {
                     state: &access, root: &root, token: &worker_token, needle: &needle,
-                    result: SearchResult::default(), entries: 0, bytes: 0, hits: 0,
+                    result: SearchResult::default(), entries: 0, entries_limited: false, bytes: 0, hits: 0,
                 };
-                scan.directory(&root, 0);
-                scan.result.files.sort_by(|left, right| left.relative_path.cmp(&right.relative_path));
-                Ok(scan.result)
+                Ok(scan.run())
             }).await;
             drop(lock);
             result.map_err(|err| err.to_string()).and_then(|result| result)
@@ -537,6 +545,7 @@ mod tests {
             needle: "中",
             result: SearchResult::default(),
             entries: 0,
+            entries_limited: false,
             bytes: 0,
             hits: 0,
         };
@@ -557,10 +566,33 @@ mod tests {
             ),
             (1, 1, 0)
         );
-        for file in [ordinary, malformed, large, exact, ignored, outside] {
+        // Spend the last two entry slots on a directory with three valid hits.
+        // Enumeration order is filesystem-dependent, so each entry must match.
+        for file in [&ordinary, &malformed, &large, &exact, &ignored] {
             fs::remove_file(file).unwrap();
         }
         fs::remove_dir(root.join("node_modules")).unwrap();
+        let capped_files = [
+            root.join("one.md"),
+            root.join("two.md"),
+            root.join("three.md"),
+        ];
+        for file in &capped_files {
+            fs::write(file, "中文").unwrap();
+        }
+        let capped = Scan {
+            entries: MAX_ENTRIES - 2,
+            result: SearchResult::default(),
+            bytes: 0,
+            hits: 0,
+            ..scan
+        };
+        let result = capped.run();
+        assert!(result.scan_limited);
+        assert_eq!(result.files.len(), 2);
+        for file in capped_files.into_iter().chain([outside]) {
+            fs::remove_file(file).unwrap();
+        }
         fs::remove_dir(root).unwrap();
         fs::remove_dir(sibling).unwrap();
         fs::remove_dir(base).unwrap();

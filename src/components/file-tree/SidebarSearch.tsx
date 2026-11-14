@@ -7,6 +7,7 @@ import { isTauri, readWorkspaceSearchMatch, searchWorkspace, type SourceSearchMa
 import { isSameFilePath } from '@/services/pathIdentity'
 import { scheduleMarkdownDocumentIndex } from '@/services/rag/indexer'
 import { findSourceMatches, MAX_SOURCE_QUERY_LENGTH, MAX_SOURCE_SEARCH_HITS, relocateSourceMatch } from '@/services/sourceSearch'
+import { toast } from '@/services/toast'
 import { useAppStore } from '@/stores/appStore'
 import { useEditorStore } from '@/stores/editorStore'
 
@@ -25,7 +26,7 @@ export function SidebarSearch({ onClose }: { onClose?: () => void }) {
   const [menuAnchor, setMenuAnchor] = useState<HTMLButtonElement | null>(null)
   const [workspaceResult, setWorkspaceResult] = useState<{ key: string; result: WorkspaceSearchResult }>()
   const [failedKey, setFailedKey] = useState('')
-  const [navigationError, setNavigationError] = useState('')
+  const [failedMatch, setFailedMatch] = useState<SourceSearchMatch>()
   const navigation = useRef(0)
   const inputRef = useRef<HTMLInputElement>(null)
   const root = roots.find((item) => item.id === scope)
@@ -62,15 +63,16 @@ export function SidebarSearch({ onClose }: { onClose?: () => void }) {
   const result = workspaceResult?.key === key ? workspaceResult.result : undefined
   const visibleMatches = currentMatches.slice(0, MAX_SOURCE_SEARCH_HITS)
 
-  function reveal(tabId: string, match: SourceSearchMatch) {
+  function reveal(tabId: string, match: SourceSearchMatch, content: string) {
     const state = useEditorStore.getState()
     const editing = state.viewMode === 'edit'
+    const target = { column: match.column, text: match.matched, content }
     state.setActiveTab(tabId)
     if (editing) {
-      state.requestReveal(tabId, match.line, undefined, 'editor', { column: match.column, text: match.matched })
+      state.requestReveal(tabId, match.line, undefined, 'editor', target)
     } else {
       if (state.viewMode !== 'preview') state.setViewMode('preview')
-      state.requestReveal(tabId, match.line, undefined, 'preview')
+      state.requestReveal(tabId, match.line, undefined, 'preview', target)
     }
   }
 
@@ -78,16 +80,20 @@ export function SidebarSearch({ onClose }: { onClose?: () => void }) {
     const state = useEditorStore.getState()
     const current = state.tabs.find((item) => item.id === state.activeTabId)
     if (!tab || !current || current.id !== tab.id) return
-    const target = current.content === content ? match : relocateSourceMatch(current.content, match)
+    const target = current.content === content ? match : relocateSourceMatch(current.content, match, currentMatches)
     if (target) {
-      setNavigationError('')
-      reveal(current.id, target)
+      setFailedMatch(undefined)
+      reveal(current.id, target, current.content)
+    } else {
+      setFailedMatch(match)
+      toast.warning('正文已变化，请重新选择匹配结果。')
     }
-    else setNavigationError('正文已变化，请重新选择匹配结果。')
   }
 
-  async function selectWorkspaceMatch(relativePath: string, version: string, match: SourceSearchMatch) {
+  async function selectWorkspaceMatch(fileResult: WorkspaceSearchResult['files'][number], match: SourceSearchMatch) {
     if (!root) return
+    const { relativePath, version, matches } = fileResult
+    const originalMatches = result?.resultsLimited ? undefined : matches
     const id = ++navigation.current
     const activeTabId = useEditorStore.getState().activeTabId
     const stopWatching = useEditorStore.subscribe((state) => {
@@ -95,33 +101,37 @@ export function SidebarSearch({ onClose }: { onClose?: () => void }) {
     })
     const isCurrent = () => id === navigation.current
       && useAppStore.getState().workspaceRoots.some((item) => item.id === root.id && item.path === root.path)
-    setNavigationError('')
+    setFailedMatch(undefined)
     try {
       const file = await readWorkspaceSearchMatch(root.path, relativePath)
       if (!isCurrent()) return
       const state = useEditorStore.getState()
       const existing = state.tabs.find((item) => isSameFilePath(item.filePath, file.path))
-      const diskMatch = version === file.version ? match : relocateSourceMatch(file.content, match)
+      const diskMatch = version === file.version ? match : relocateSourceMatch(file.content, match, originalMatches)
       const target = diskMatch && existing && existing.content !== file.content
-        ? relocateSourceMatch(existing.content, diskMatch)
+        ? relocateSourceMatch(existing.content, diskMatch, originalMatches)
         : diskMatch
       if (!target) {
-        setNavigationError('正文已变化，请按回车重新搜索。')
+        setFailedMatch(match)
+        toast.show({ type: 'warning', message: '正文已变化，请在搜索框按 Enter 重新搜索。', duration: 5000 })
         return
       }
       if (existing) {
-        reveal(existing.id, target)
+        reveal(existing.id, target, existing.content)
         return
       }
       const title = relativePath.slice(relativePath.lastIndexOf('/') + 1)
       state.addTab(file.path, title, file.content)
       const opened = useEditorStore.getState().tabs.find((item) => isSameFilePath(item.filePath, file.path))
       if (opened) {
-        reveal(opened.id, target)
+        reveal(opened.id, target, file.content)
         scheduleMarkdownDocumentIndex(file.path, title, file.content)
       }
     } catch {
-      if (isCurrent()) setNavigationError('无法打开目标文件，请按回车重新搜索。')
+      if (isCurrent()) {
+        setFailedMatch(match)
+        toast.show({ type: 'error', message: '无法打开目标文件，请在搜索框按 Enter 重新搜索。', duration: 5000 })
+      }
     } finally {
       stopWatching()
     }
@@ -131,7 +141,7 @@ export function SidebarSearch({ onClose }: { onClose?: () => void }) {
     navigation.current += 1
     setScope(value)
     setMenuAnchor(null)
-    setNavigationError('')
+    setFailedMatch(undefined)
     setRefresh((previous) => previous + 1)
     inputRef.current?.focus()
   }
@@ -163,15 +173,15 @@ export function SidebarSearch({ onClose }: { onClose?: () => void }) {
             navigation.current += 1
             setQuery(event.target.value)
             setRefresh((previous) => previous + 1)
-            setNavigationError('')
+            setFailedMatch(undefined)
           }}
-          onCompositionStart={() => { navigation.current += 1; setComposing(true) }}
+          onCompositionStart={() => { navigation.current += 1; setComposing(true); setFailedMatch(undefined) }}
           onCompositionEnd={() => setComposing(false)}
           onKeyDown={(event) => {
             if (event.key !== 'Enter' || event.nativeEvent.isComposing || !key) return
             navigation.current += 1
             setRefresh((previous) => previous + 1)
-            setNavigationError('')
+            setFailedMatch(undefined)
           }}
           className="h-8 min-w-0 flex-1 rounded-md border border-gm-border bg-gm-canvas px-2 text-caption text-gm-text outline-none focus:border-gm-primary"
         />
@@ -209,7 +219,6 @@ export function SidebarSearch({ onClose }: { onClose?: () => void }) {
           {Boolean(result?.tooLarge) && <p className="px-2">超过 1.5 MiB 的文件已跳过（{result?.tooLarge}）</p>}
           {Boolean(result?.invalidUtf8) && <p className="px-2">无效 UTF-8 文件已跳过（{result?.invalidUtf8}）</p>}
           {Boolean(result?.unreadable) && <p className="px-2">无法读取的文件或目录（{result?.unreadable}）</p>}
-          {navigationError && <p className="p-2">{navigationError}</p>}
         </div>
         {noResults && (
           <div role="status" className="flex flex-1 flex-col items-center justify-center gap-2 p-4 text-center text-caption text-gm-text-secondary">
@@ -218,7 +227,7 @@ export function SidebarSearch({ onClose }: { onClose?: () => void }) {
           </div>
         )}
         {currentFile && visibleMatches.map((match) => (
-          <MatchRow key={`${match.line}:${match.column}`} match={match} onSelect={() => selectCurrentMatch(match)} />
+          <MatchRow key={`${match.line}:${match.column}`} match={match} failed={failedMatch === match} onSelect={() => selectCurrentMatch(match)} />
         ))}
         {result?.files.map((file) => (
           <div key={file.relativePath}>
@@ -229,7 +238,8 @@ export function SidebarSearch({ onClose }: { onClose?: () => void }) {
               <MatchRow
                 key={`${match.line}:${match.column}`}
                 match={match}
-                onSelect={() => { void selectWorkspaceMatch(file.relativePath, file.version, match) }}
+                failed={failedMatch === match}
+                onSelect={() => { void selectWorkspaceMatch(file, match) }}
               />
             ))}
           </div>
@@ -239,12 +249,12 @@ export function SidebarSearch({ onClose }: { onClose?: () => void }) {
   )
 }
 
-function MatchRow({ match, onSelect }: { match: SourceSearchMatch; onSelect: () => void }) {
+function MatchRow({ match, failed, onSelect }: { match: SourceSearchMatch; failed: boolean; onSelect: () => void }) {
   return (
     <button
       type="button"
       onClick={onSelect}
-      className="flex w-full items-baseline gap-2 rounded-md px-2 py-1.5 text-left text-caption text-gm-text hover:bg-gm-surface-hover focus-visible:outline-gm-primary"
+      className={`flex w-full items-baseline gap-2 rounded-md px-2 py-1.5 text-left text-caption text-gm-text hover:bg-gm-surface-hover focus-visible:outline-gm-primary ${failed ? 'ring-1 ring-inset ring-gm-error' : ''}`}
     >
       <span className="shrink-0 tabular-nums text-gm-text-tertiary">{match.line}</span>
       <span className="min-w-0 whitespace-pre-wrap break-all">
