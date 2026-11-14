@@ -206,6 +206,20 @@ describe('SearchOverlay 生产模式与文档边界', () => {
     })
   }
 
+  it('Ctrl+F toggles lightweight search and ignores key repeats', async () => {
+    setupEditor([anonymousTab('A', '目标')], 'A', 'edit')
+    render(<EditorArea />)
+    await settleSearch()
+    fireEvent.keyDown(window, { key: 'f', ctrlKey: true })
+    const input = screen.getByPlaceholderText('搜索...')
+    fireEvent.keyDown(input, { key: 'f', ctrlKey: true, repeat: true })
+    expect(input).toBeInTheDocument()
+    fireEvent.keyDown(input, { key: 'f', ctrlKey: true })
+    expect(screen.queryByPlaceholderText('搜索...')).not.toBeInTheDocument()
+    fireEvent.keyDown(window, { key: 'f', ctrlKey: true })
+    expect(screen.getByPlaceholderText('搜索...')).toBeInTheDocument()
+  })
+
   it('真实编辑/虚拟预览双向切换与快速切文件保留输入，刷新不滚动', async () => {
     setupEditor([anonymousTab('A', '目标\n\n目标'), anonymousTab('B', '前文\n\n目标'), anonymousTab('C', '没有匹配')], 'A', 'edit')
     const { container } = render(<EditorArea />)

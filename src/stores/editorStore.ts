@@ -66,7 +66,7 @@ interface EditorState {
   recentFiles: RecentFile[]
   favorites: string[]
   readingPositions: Record<string, ReadingPosition>
-  pendingReveal: { tabId: string; startLine: number; endLine?: number; surface: RevealSurface } | null
+  pendingReveal: { tabId: string; startLine: number; endLine?: number; surface: RevealSurface; match?: { column: number; text: string } } | null
   previewSwitchingTabId: string | null
 
   openTab: (tab: Tab) => void
@@ -102,7 +102,7 @@ interface EditorState {
   togglePinTab: (id: string) => void
   renameFilePath: (oldPath: string, newPath: string, newName: string) => void
   saveTabAs: (id: string, filePath: string, title: string, content: string) => void
-  requestReveal: (tabId: string, startLine: number, endLine?: number, surface?: RevealSurface) => void
+  requestReveal: (tabId: string, startLine: number, endLine?: number, surface?: RevealSurface, match?: { column: number; text: string }) => void
   clearPendingReveal: () => void
   flushReadingPositions: (positions: Record<string, ReadingPosition>) => void
 }
@@ -593,8 +593,8 @@ export const useEditorStore = create<EditorState>()(
         get().addRecentFile(filePath, title)
       },
 
-      requestReveal: (tabId, startLine, endLine, surface = 'editor') => set({
-        pendingReveal: { tabId, startLine, endLine, surface },
+      requestReveal: (tabId, startLine, endLine, surface = 'editor', match) => set({
+        pendingReveal: { tabId, startLine, endLine, surface, ...(match && { match }) },
       }),
 
       clearPendingReveal: () => set({ pendingReveal: null }),

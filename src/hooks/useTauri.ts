@@ -55,6 +55,55 @@ export interface ReadFileOptions {
   maxBytes?: number
 }
 
+export interface SourceSearchMatch {
+  line: number
+  column: number
+  before: string
+  matched: string
+  after: string
+}
+
+export interface WorkspaceSearchResult {
+  files: { relativePath: string; version: string; matches: SourceSearchMatch[] }[]
+  tooLarge: number
+  unreadable: number
+  invalidUtf8: number
+  scanLimited: boolean
+  resultsLimited: boolean
+}
+
+async function workspaceSearchInvoke() {
+  if (!isTauri()) {
+    const { UnsupportedCapabilityError } = await import('@/services/externalHttp')
+    throw new UnsupportedCapabilityError('workspace-search')
+  }
+  const { invoke } = await import('@tauri-apps/api/core')
+  return invoke
+}
+
+export async function searchWorkspace(rootPath: string, query: string, requestId: string, signal: AbortSignal) {
+  const invoke = await workspaceSearchInvoke()
+  await waitForFileAccessRestore()
+  signal.throwIfAborted()
+  const cancel = () => { void invoke('cancel_workspace_search', { requestId }).catch(() => {}) }
+  signal.addEventListener('abort', cancel, { once: true })
+  try {
+    return await invoke<WorkspaceSearchResult>('search_workspace', {
+      rootPath: toNativeFilePath(rootPath), query, requestId,
+    })
+  } finally {
+    signal.removeEventListener('abort', cancel)
+  }
+}
+
+export async function readWorkspaceSearchMatch(rootPath: string, relativePath: string) {
+  const invoke = await workspaceSearchInvoke()
+  await waitForFileAccessRestore()
+  return invoke<{ path: string; content: string; version: string }>('read_workspace_search_match', {
+    rootPath: toNativeFilePath(rootPath), relativePath,
+  })
+}
+
 export async function readFile(path: string, options: ReadFileOptions = {}): Promise<string> {
   if (!isTauri()) throw new Error('Not running in Tauri')
   await waitForFileAccessRestore()

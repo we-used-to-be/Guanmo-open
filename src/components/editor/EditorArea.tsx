@@ -17,7 +17,7 @@ import { openFileDialog } from '@/hooks/useTauri'
 import { eventMarker } from '@/services/eventMarker'
 import { markStartupPoint } from '@/services/startupPerformance'
 import { hasBootSnapshotContent } from '@/services/bootSnapshot'
-import { OPEN_EDITOR_SEARCH_EVENT } from '@/services/editorEvents'
+import { EDITOR_SEARCH_OPENED_EVENT, OPEN_EDITOR_SEARCH_EVENT, SIDEBAR_SEARCH_OPENED_EVENT } from '@/services/editorEvents'
 import { startHeadingScroll } from '@/services/headingScroll'
 import { EditorContextMenu } from './EditorContextMenu'
 import { MarkdownToc } from './MarkdownToc'
@@ -1482,15 +1482,27 @@ export function EditorArea({ databaseReady = true }: EditorAreaProps) {
     const handler = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f' && !e.altKey) {
         e.preventDefault()
+        if (e.repeat) return
+        if (searchOpenRef.current) {
+          setSearchRequest(null)
+          return
+        }
+        window.dispatchEvent(new Event(EDITOR_SEARCH_OPENED_EVENT))
         setSearchRequest(createSearchRequest(true))
       }
     }
-    const openSearch = () => setSearchRequest((current) => current ?? createSearchRequest(false))
+    const openSearch = () => {
+      window.dispatchEvent(new Event(EDITOR_SEARCH_OPENED_EVENT))
+      setSearchRequest((current) => current ?? createSearchRequest(false))
+    }
+    const closeSearch = () => setSearchRequest(null)
     window.addEventListener('keydown', handler, true)
     window.addEventListener(OPEN_EDITOR_SEARCH_EVENT, openSearch)
+    window.addEventListener(SIDEBAR_SEARCH_OPENED_EVENT, closeSearch)
     return () => {
       window.removeEventListener('keydown', handler, true)
       window.removeEventListener(OPEN_EDITOR_SEARCH_EVENT, openSearch)
+      window.removeEventListener(SIDEBAR_SEARCH_OPENED_EVENT, closeSearch)
     }
   }, [createSearchRequest])
 

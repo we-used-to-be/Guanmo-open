@@ -777,7 +777,6 @@ export function AppLayout({ databaseReady }: AppLayoutProps) {
             width={sidebarWidth}
             onResizeStart={handleSidebarResizeStart}
             onOpenSettings={openSettings}
-            onOpenSearch={handleOpenSearch}
           />
         )}
 

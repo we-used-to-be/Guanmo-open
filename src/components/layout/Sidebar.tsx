@@ -1,9 +1,11 @@
-import { useState, useCallback } from 'react'
+import { lazy, Suspense, useState, useCallback, useEffect } from 'react'
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { useAppStore } from '@/stores/appStore'
 import { useEditorStore } from '@/stores/editorStore'
 import { isTauri } from '@/hooks/useTauri'
 import { openFile, pickDirectory } from '@/services/fileSystem'
 import { isWorkspaceDisplayFile } from '@/services/fileTree'
+import { EDITOR_SEARCH_OPENED_EVENT, SIDEBAR_SEARCH_OPENED_EVENT } from '@/services/editorEvents'
 import { scheduleMarkdownDocumentIndex, isMarkdownPath } from '@/services/rag/indexer'
 import { addKnowledgeDocument, isKnowledgeDocumentIndexed } from '@/services/rag/knowledgeBase'
 import { isSameFilePath } from '@/services/pathIdentity'
@@ -12,6 +14,7 @@ import { getRuntimeCapabilities } from '@/services/runtimeCapabilities'
 import { Button, Collapse, Divider } from 'animal-island-ui'
 import { RecentFiles } from '@/components/file-tree/FileTree'
 import { WorkspaceRoots } from '@/components/file-tree/WorkspaceRoots'
+import { SidebarSearchSkeleton } from '@/components/file-tree/SidebarSearchSkeleton'
 import { ContextMenu, ContextMenuGroupTitle, ContextMenuItem, ContextMenuSeparator } from '@/components/common/ContextMenu'
 import { addFileContextTag, summarizeFileWithAi } from '@/services/aiContext'
 import { saveExistingFileAs } from '@/services/fileEntryActions'
@@ -20,7 +23,7 @@ import { readRememberedFile } from '@/services/persistedFileAccess'
 import { readMarkdownFileForOpen, readRememberedMarkdownFileForOpen } from '@/services/markdownFileOpenPolicy'
 import { TruncatedText } from '@/components/common/Tooltip'
 import { useFileRename } from '@/hooks/useFileRename'
-import { Settings } from 'lucide-react'
+import { ArrowLeft, ChevronsLeft, Settings } from 'lucide-react'
 import { useSidebarContent } from './useSidebarContent'
 
 interface SidebarProps {
@@ -28,10 +31,25 @@ interface SidebarProps {
   width: number
   onResizeStart: (event: React.MouseEvent) => void
   onOpenSettings: () => void
-  onOpenSearch: () => void
 }
 
-export function Sidebar({ collapsed, width, onResizeStart, onOpenSettings, onOpenSearch }: SidebarProps) {
+const SidebarSearch = lazy(() => import('@/components/file-tree/SidebarSearch').then((module) => ({ default: module.SidebarSearch })))
+
+export function Sidebar({ collapsed, width, onResizeStart, onOpenSettings }: SidebarProps) {
+  const [showSearch, setShowSearch] = useState(false)
+  const reducedMotion = useReducedMotion()
+  useEffect(() => {
+    const closeSearch = () => setShowSearch(false)
+    window.addEventListener(EDITOR_SEARCH_OPENED_EVENT, closeSearch)
+    return () => window.removeEventListener(EDITOR_SEARCH_OPENED_EVENT, closeSearch)
+  }, [])
+  const openSidebarSearch = () => {
+    window.dispatchEvent(new Event(SIDEBAR_SEARCH_OPENED_EVENT))
+    setShowSearch(true)
+  }
+  const setFileListRef = useCallback((node: HTMLDivElement | null) => {
+    if (node) node.inert = showSearch
+  }, [showSearch])
   const { contentRef, present } = useSidebarContent(!collapsed, '[data-product-tour="sidebar-toggle"]', { keepMounted: true })
   const toggleSidebar = useAppStore((s) => s.toggleSidebar)
   const sidebarSectionExpanded = useAppStore((s) => s.sidebarSectionExpanded)
@@ -155,7 +173,7 @@ export function Sidebar({ collapsed, width, onResizeStart, onOpenSettings, onOpe
               <path d="M14 2v6h6" />
             </svg>
           </SidebarIcon>
-          <SidebarIcon label="搜索" onClick={onOpenSearch}>
+          <SidebarIcon label="搜索" onClick={() => { openSidebarSearch(); toggleSidebar() }}>
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
               <circle cx="11" cy="11" r="8" />
               <path d="M21 21l-4.35-4.35" />
@@ -192,26 +210,31 @@ export function Sidebar({ collapsed, width, onResizeStart, onOpenSettings, onOpe
         onMouseDown={onResizeStart}
       />
       {/* Header */}
-      <div className="h-11 flex items-center px-4 border-b border-gm-border-subtle">
-        <span className="text-body font-bold text-gm-text tracking-wide">
-          文件侧边栏
-        </span>
-        <div className="flex-1" />
+      <div className="flex h-11 shrink-0 items-center justify-between border-b border-gm-border-subtle px-2">
+        <div className="flex min-w-0 items-center gap-1.5">
+          {showSearch && (
+            <Button type="text" size="small" title="返回文件列表" aria-label="返回文件列表"
+              className="!size-8 shrink-0 !p-0"
+              onClick={() => setShowSearch(false)} icon={<ArrowLeft size={16} aria-hidden="true" />} />
+          )}
+          <span className={`truncate text-body font-bold text-gm-text tracking-wide ${showSearch ? '' : 'pl-2'}`}>
+            {showSearch ? '搜索' : '文件侧边栏'}
+          </span>
+        </div>
         <Button
           type="text"
           size="small"
+          className="!size-8 shrink-0 !p-0"
           onClick={toggleSidebar}
           title="折叠侧边栏"
-          icon={
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
-              <path d="M11 19l-7-7 7-7M18 19l-7-7 7-7" />
-            </svg>
-          }
+          aria-label="折叠侧边栏"
+          icon={<ChevronsLeft size={16} aria-hidden="true" />}
         />
       </div>
 
       {/* File Sections with Collapse */}
-      <div className="flex-1 overflow-y-auto p-3 pb-16 space-y-2">
+      <div className="relative flex min-h-0 flex-1 flex-col">
+      <div ref={setFileListRef} className="flex-1 overflow-y-auto p-3 pb-16 space-y-2">
         <Collapse
           question="最近文件"
           expanded={sidebarSectionExpanded.recentFiles}
@@ -243,6 +266,23 @@ export function Sidebar({ collapsed, width, onResizeStart, onOpenSettings, onOpe
           }
         />
       </div>
+      <AnimatePresence>
+        {showSearch && !collapsed && (
+          <motion.div
+            key="sidebar-search"
+            initial={{ opacity: reducedMotion ? 1 : 0 }}
+            animate={{ opacity: 1, pointerEvents: 'auto' }}
+            exit={{ opacity: 0, pointerEvents: 'none' }}
+            transition={{ duration: reducedMotion ? 0 : 0.15, ease: 'easeOut' }}
+            className="absolute inset-0 flex flex-col bg-gm-surface"
+          >
+            <Suspense fallback={<div aria-busy="true"><SidebarSearchSkeleton /></div>}>
+              <SidebarSearch onClose={() => setShowSearch(false)} />
+            </Suspense>
+          </motion.div>
+        )}
+      </AnimatePresence>
+      </div>
 
       {/* Bottom Actions */}
       <div className="absolute bottom-0 left-0 right-0 z-20 bg-gm-surface/70 shadow-[0_-8px_24px_0_rgba(61,52,40,0.08)] backdrop-blur-xl">
@@ -257,7 +297,8 @@ export function Sidebar({ collapsed, width, onResizeStart, onOpenSettings, onOpe
               }
             />
           </div>
-          <Button type="text" size="small" title="搜索" onClick={onOpenSearch}
+          <Button type="text" size="small" title="搜索" aria-label="搜索" aria-pressed={showSearch}
+            onClick={() => showSearch ? setShowSearch(false) : openSidebarSearch()}
             icon={
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
                 <circle cx="11" cy="11" r="8" />

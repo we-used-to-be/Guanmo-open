@@ -14,6 +14,11 @@
 - 文件授权恢复专项回归使用 `npm run test:file-access`。
 - 持久授权恢复与旧路径迁移的 `exists/canonicalize` 等阻塞磁盘操作必须通过 `tauri::async_runtime::spawn_blocking` 执行；`setup` 不得同步探测路径，标签页读取仍须等待后台授权恢复完成。
 
+## 工作区全文搜索
+
+- 工作区搜索按需扫描选定的单个已登记根目录。Rust 校验实际打开的文件位于该根内，跳过链接与 Windows 重解析点，并沿用 Markdown 扩展名、目录排除规则及 1.5 MiB 读取上限。结果点击重新校验文件授权和内容版本。
+- 侧栏「当前文件」读取活动 Tab 正文，包含未保存内容。移除工作区时侧栏放弃该根的请求和结果。Web 侧栏提供当前文件搜索，工作区命令在 Web 端返回 `UnsupportedCapabilityError`。
+
 ## Markdown 图片目录
 
 - `prepare_markdown_assets_dir(markdownPath)` 只允许创建并授权真实存在的 Markdown 文件同级 `assets` 目录，用于图片写入和预览。

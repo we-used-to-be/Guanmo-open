@@ -25,6 +25,7 @@ mod rag_index;
 mod reading_reminder_notifications;
 mod startup_metrics;
 mod window_transitions;
+mod workspace_search;
 use api_http::ApiOriginState;
 
 const SECRET_FILE: &str = "secrets.json";
@@ -1741,6 +1742,7 @@ pub fn run() {
     startup_metrics::mark("BUILDER_DEFAULT_DONE");
     builder = builder
         .manage(FsAccessState::default())
+        .manage(workspace_search::WorkspaceSearchState::default())
         .manage(ApiOriginState::default())
         .manage(rag_index::RagIndexService::default())
         .manage(pending_open_files);
@@ -1895,6 +1897,9 @@ pub fn run() {
             create_dir_by_path,
             rename_text_file_by_path,
             read_dir_by_path,
+            workspace_search::search_workspace,
+            workspace_search::cancel_workspace_search,
+            workspace_search::read_workspace_search_match,
             reveal_file_in_folder,
             take_pending_open_files,
             has_pending_open_files,

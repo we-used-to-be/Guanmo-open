@@ -460,8 +460,16 @@ export function CodeMirrorEditor({ content, onChange, onSave, onImageFiles, view
     if (!view || !pendingReveal || pendingReveal.surface !== 'editor' || !tabId || pendingReveal.tabId !== tabId) return
     const startLine = Math.max(1, Math.min(pendingReveal.startLine, view.state.doc.lines))
     const endLine = Math.max(startLine, Math.min(pendingReveal.endLine ?? pendingReveal.startLine, view.state.doc.lines))
-    const from = view.state.doc.line(startLine).from
-    const to = view.state.doc.line(endLine).to
+    const line = view.state.doc.line(startLine)
+    const match = pendingReveal.match
+    const from = line.from + (match?.column ?? 0)
+    const to = match ? from + match.text.length : view.state.doc.line(endLine).to
+    if (match && (
+      startLine !== pendingReveal.startLine || to > line.to || view.state.sliceDoc(from, to) !== match.text
+    )) {
+      clearPendingReveal()
+      return
+    }
     view.dispatch({
       selection: { anchor: from, head: to },
       effects: EditorView.scrollIntoView(from, { y: 'start' }),
