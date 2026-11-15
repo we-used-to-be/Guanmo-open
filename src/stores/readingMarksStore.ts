@@ -33,6 +33,7 @@ interface ReadingMarksState {
   remove: (id: string, documentPath: string) => Promise<void>
   requestNavigation: (markId: string, documentPath: string) => void
   clearNavigation: () => void
+  applyRelink: (oldPath: string, mark: ReadingMark) => void
 }
 
 function replaceMark(list: ReadingMark[], mark: ReadingMark): ReadingMark[] {
@@ -261,5 +262,22 @@ export const useReadingMarksStore = create<ReadingMarksState>((set, get) => ({
   },
   clearNavigation() {
     set({ pendingNavigation: null })
+  },
+  applyRelink(oldPath, mark) {
+    const oldId = readingDocumentId(oldPath)
+    const newId = mark.documentId
+    trackDocumentChange(oldId, mark.id)
+    trackDocumentChange(newId, mark.id)
+    const interrupted = invalidateAllLoad(set, get)
+    set((state) => ({
+      byDocumentId: {
+        ...state.byDocumentId,
+        [oldId]: (state.byDocumentId[oldId] || []).filter((entry) => entry.id !== mark.id),
+        [newId]: replaceMark((state.byDocumentId[newId] || []).filter((entry) => entry.id !== mark.id), mark),
+      },
+      allMarks: replaceMark(state.allMarks, mark),
+      dataRevision: state.dataRevision + 1,
+    }))
+    refreshInterruptedAllCache(get, interrupted)
   },
 }))

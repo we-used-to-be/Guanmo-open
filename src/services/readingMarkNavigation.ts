@@ -38,9 +38,10 @@ export async function navigateToReadingMark(markId: string): Promise<boolean> {
   }
   if (!tabId) return false
   const model = createMarkdownPreviewModel(content)
-  const resolved = resolveReadingMarkAnchor(model, mark) ?? {
-    from: mark.anchor.startOffset,
-    to: mark.anchor.endOffset,
+  const resolved = resolveReadingMarkAnchor(model, mark)
+  if (!resolved) {
+    toast.error('原文位置已失效，无法准确定位')
+    return false
   }
   const startLine = getLineForOffset(content, resolved.from)
   const endLine = getLineForOffset(content, Math.max(resolved.from, resolved.to - 1))

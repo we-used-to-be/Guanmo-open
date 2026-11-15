@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { createMarkdownPreviewModel } from '@/services/markdownPreviewModel'
 import { buildDocumentRangeInfo, getTextForSourceRange } from '@/services/previewHighlight'
-import { buildReadingMarkRangeIndex, createReadingMarkAnchor, findReadingMarkConflict, resolveReadingMarkAnchor, readingDocumentId, type ReadingMark } from '@/services/readingMarks'
+import { buildReadingMarkRangeIndex, createReadingMarkAnchor, findReadingMarkConflict, resolveReadingMarkAnchor, resolveReadingMarkRelinkAnchor, readingDocumentId, type ReadingMark } from '@/services/readingMarks'
 
 describe('ReadingMark source anchor', () => {
   it('uses UTF-16 offsets and preserves emoji/context across blocks', () => {
@@ -26,6 +26,71 @@ describe('ReadingMark source anchor', () => {
 
   it('normalizes document identity without changing persisted path display', () => {
     expect(readingDocumentId('C:\\Docs\\Note.md')).toBe('path:c:/docs/note.md')
+  })
+
+  it('relinks a moved quote without trusting the old offset and rejects ambiguous candidates', () => {
+    const original = createMarkdownPreviewModel('前🙂后\n\n目标文字\n\n结尾')
+    const from = original.rawContent.indexOf('目标文字')
+    const info = buildDocumentRangeInfo(original, from, from + 4)!
+    const mark: ReadingMark = { id: 'm', documentId: 'd', documentPath: 'C:/old.md', type: 'highlight', anchor: createReadingMarkAnchor(original, { range: info.range, from, to: from + 4, text: '目标文字', startLine: 3, endLine: 3 }), color: 'yellow', createdAt: 1, updatedAt: 1 }
+    const moved = createMarkdownPreviewModel('新增\r\n\r\n前🙂后\r\n\r\n目标文字\r\n\r\n结尾')
+    expect(resolveReadingMarkRelinkAnchor(moved, mark)?.startOffset).toBe(moved.rawContent.indexOf('目标文字'))
+    const ambiguous = createMarkdownPreviewModel('目标文字\n\n目标文字')
+    expect(resolveReadingMarkRelinkAnchor(ambiguous, mark)).toBeNull()
+    expect(resolveReadingMarkRelinkAnchor(createMarkdownPreviewModel('内容已删除'), mark)).toBeNull()
+  })
+
+  it('does not highlight a stale offset even if different repeated text now occupies that position', () => {
+    const original = createMarkdownPreviewModel('左侧\n\n目标\n\n右侧')
+    const from = original.rawContent.indexOf('目标')
+    const range = buildDocumentRangeInfo(original, from, from + 2)!.range
+    const mark: ReadingMark = { id: 'm', documentId: 'd', documentPath: 'C:/old.md', type: 'highlight', anchor: createReadingMarkAnchor(original, { range, from, to: from + 2, text: '目标', startLine: 3, endLine: 3 }), color: 'yellow', createdAt: 1, updatedAt: 1 }
+    const changed = createMarkdownPreviewModel('其他\n\n目标\n\n其他\n\n目标')
+    expect(resolveReadingMarkAnchor(changed, mark)).toBeNull()
+    expect(buildReadingMarkRangeIndex(changed, [mark]).byId.has('m')).toBe(false)
+  })
+
+  it('recovers cross-block emoji selections after CRLF conversion and resolves duplicate quotes only with unique context', () => {
+    const original = createMarkdownPreviewModel('起点🙂\n\n终点文字\n\n末尾')
+    const from = original.rawContent.indexOf('🙂')
+    const to = original.rawContent.indexOf('文字') + 2
+    const range = buildDocumentRangeInfo(original, from, to)!.range
+    const mark: ReadingMark = { id: 'm', documentId: 'd', documentPath: 'C:/old.md', type: 'highlight', anchor: createReadingMarkAnchor(original, { range, from, to, text: '', startLine: 1, endLine: 3 }), color: 'yellow', createdAt: 1, updatedAt: 1 }
+    const moved = createMarkdownPreviewModel('新段\r\n\r\n起点🙂\r\n\r\n终点文字\r\n\r\n末尾')
+    const found = resolveReadingMarkRelinkAnchor(moved, mark)
+    expect(found?.quote).toBe(mark.anchor.quote)
+    expect(found?.startOffset).toBe(moved.rawContent.indexOf('🙂'))
+    const duplicateOriginal = createMarkdownPreviewModel('独特前文\n\n相同引文\n\n独特后文')
+    const start = duplicateOriginal.rawContent.indexOf('相同引文')
+    const duplicateRange = buildDocumentRangeInfo(duplicateOriginal, start, start + 4)!.range
+    const duplicate = { ...mark, anchor: createReadingMarkAnchor(duplicateOriginal, { range: duplicateRange, from: start, to: start + 4, text: '相同引文', startLine: 3, endLine: 3 }) }
+    const target = createMarkdownPreviewModel('相同引文\n\n无关\n\n独特前文\n\n相同引文\n\n独特后文')
+    expect(resolveReadingMarkRelinkAnchor(target, duplicate)?.startOffset).toBe(target.rawContent.lastIndexOf('相同引文'))
+  })
+
+  it('批量索引与逐条定位对重叠和共享前缀引文保持一致', () => {
+    const model = createMarkdownPreviewModel('前🙂abababa后\n\n别处🙂aba尾')
+    const ranges = [[1, 3], [3, 6], [4, 8], [5, 10], [model.rawContent.lastIndexOf('🙂'), model.rawContent.lastIndexOf('🙂') + 5]]
+    const marks: ReadingMark[] = ranges.map(([from, to], index) => ({
+      id: String(index), documentId: 'd', documentPath: 'C:/a.md', type: 'highlight', color: 'yellow', createdAt: 1, updatedAt: 1,
+      anchor: createReadingMarkAnchor(model, { range: buildDocumentRangeInfo(model, from, to)!.range, from, to, text: '', startLine: 1, endLine: 1 }),
+    }))
+    const index = buildReadingMarkRangeIndex(model, marks)
+    for (const mark of marks) expect(index.byId.get(mark.id) ?? null).toEqual(resolveReadingMarkAnchor(model, mark))
+  })
+
+  it('转义与实体的可见文本使用源码映射，不把标记语法当作引文', () => {
+    const original = createMarkdownPreviewModel('前 **A &amp; B** 后')
+    const from = original.rawContent.indexOf('A')
+    const to = original.rawContent.indexOf('** 后')
+    const range = buildDocumentRangeInfo(original, from, to)!.range
+    const mark: ReadingMark = { id: 'm', documentId: 'd', documentPath: 'C:/old.md', type: 'highlight', color: 'yellow', createdAt: 1, updatedAt: 1,
+      anchor: createReadingMarkAnchor(original, { range, from, to, text: '', startLine: 1, endLine: 1 }) }
+    expect(mark.anchor.quote).toBe('A & B')
+    const moved = createMarkdownPreviewModel('新段\n\n前 **A &amp; B** 后')
+    const relinked = resolveReadingMarkRelinkAnchor(moved, mark)
+    expect(relinked?.quote).toBe('A & B')
+    expect(getTextForSourceRange(moved, relinked!.startOffset, relinked!.endOffset)).toBe('A & B')
   })
 })
 

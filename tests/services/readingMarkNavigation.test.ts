@@ -71,4 +71,11 @@ describe('navigateToReadingMark', () => {
       surface: 'preview',
     })
   })
+
+  it('正文失配时不使用旧坐标发起跳转', async () => {
+    const tab = useEditorStore.getState().tabs[0]
+    useEditorStore.setState({ tabs: [{ ...tab, content: '# 标题\n\n原文已删除', modified: true }], pendingReveal: null })
+    await expect(navigateToReadingMark(mark.id)).resolves.toBe(false)
+    expect(useEditorStore.getState().pendingReveal).toBeNull()
+  })
 })

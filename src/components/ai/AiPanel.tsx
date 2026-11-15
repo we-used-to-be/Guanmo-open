@@ -47,7 +47,7 @@ import {
 import { applyPendingEditCommand } from '@/services/pendingEditCommand'
 import { saveAssistantMessageAsMarkdown } from '@/services/assistantMessageExport'
 import { ReadingArtifactCenter } from '@/components/reading-artifacts/ReadingArtifactCenter'
-import type { ReadingArtifactDocumentRef, ReadingArtifactLocation } from '@/services/readingArtifactCenter'
+import { resolveRelinkedAiAnchor, type ReadingArtifactDocumentRef, type ReadingArtifactLocation } from '@/services/readingArtifactCenter'
 import { useReadingArtifactsStore, type ReadingArtifactFilter } from '@/stores/readingArtifactsStore'
 import {
   type ReadingArtifact,
@@ -75,6 +75,7 @@ import {
 } from '@/services/readingReminderFeature'
 import { getRuntimeCapabilities } from '@/services/runtimeCapabilities'
 import { createMorphingSurfaceMotion } from '@/components/common/useMorphingMotion'
+import { getEffectiveReadingArtifactSource, getReadingArtifactRelinkProjection } from '@/services/database/readingArtifacts'
 
 type AiPanelProps = {
   productTourActive?: boolean
@@ -807,7 +808,10 @@ export function AiPanel({ fullscreenDragHandleProps, productTourActive = false }
       toast.error('该成果未绑定来源文件')
       return
     }
-    const source = artifact.source
+    const source = getEffectiveReadingArtifactSource(artifact)
+    const proof = getReadingArtifactRelinkProjection(artifact)?.proofs.find((entry) =>
+      isSameFilePath(entry.filePath, documentRef.filePath)
+      && entry.startLine === location?.startLine && entry.endLine === location?.endLine)
     const anchorLines = location?.startLine && location?.endLine
       ? { startLine: location.startLine, endLine: location.endLine }
       : null
@@ -834,7 +838,15 @@ export function AiPanel({ fullscreenDragHandleProps, productTourActive = false }
       // 批注：用当前文档内容解析定位（基于 Markdown model，不遍历 DOM）
       let revealStart = anchorLines?.startLine
       let revealEnd = anchorLines?.endLine
-      if (annotation) {
+      if (proof) {
+        const verified = resolveRelinkedAiAnchor(content, proof)
+        if (!verified) {
+          toast.error('原文位置已失效，无法准确定位')
+          return
+        }
+        revealStart = content.slice(0, verified.startOffset).split(/\r\n|\r|\n/).length
+        revealEnd = content.slice(0, Math.max(verified.startOffset, verified.endOffset - 1)).split(/\r\n|\r|\n/).length
+      } else if (annotation) {
         const position = resolveAnnotationPosition(content, annotation, source)
         if (position) {
           revealStart = position.startLine

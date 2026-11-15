@@ -78,6 +78,26 @@ describe('readingMarksStore unified cache', () => {
     expect(useReadingMarksStore.getState().byDocumentId[baseMark.documentId]).toEqual([])
   })
 
+  it('重新关联后忽略旧、新文档迟到的读取结果', async () => {
+    let finishOld!: (marks: ReadingMark[]) => void
+    let finishNew!: (marks: ReadingMark[]) => void
+    const moved = { ...baseMark, documentId: 'path:c:/anonymous/new.md', documentPath: 'C:/anonymous/new.md' }
+    mocks.load.mockImplementation((path: string) => new Promise<ReadingMark[]>((resolve) => {
+      if (path === baseMark.documentPath) finishOld = resolve
+      else finishNew = resolve
+    }))
+    useReadingMarksStore.setState({ allMarks: [baseMark], byDocumentId: { [baseMark.documentId]: [baseMark] } })
+    const oldLoad = useReadingMarksStore.getState().load(baseMark.documentPath)
+    const newLoad = useReadingMarksStore.getState().load(moved.documentPath)
+    useReadingMarksStore.getState().applyRelink(baseMark.documentPath, moved)
+    finishOld([baseMark])
+    finishNew([])
+    await Promise.all([oldLoad, newLoad])
+    expect(useReadingMarksStore.getState().byDocumentId[baseMark.documentId]).toEqual([])
+    expect(useReadingMarksStore.getState().byDocumentId[moved.documentId]).toEqual([moved])
+    expect(useReadingMarksStore.getState().allMarks).toEqual([moved])
+  })
+
   it('hydrates a document cache before updating a mark opened from the center', async () => {
     mocks.update.mockResolvedValueOnce({ ...baseMark, color: 'blue' })
 

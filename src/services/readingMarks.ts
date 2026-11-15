@@ -1,5 +1,5 @@
 import { normalizeFilePath } from '@/services/pathIdentity'
-import { searchVisibleText, type MarkdownPreviewModel } from '@/services/markdownPreviewModel'
+import { getVisibleTextProjection, type MarkdownPreviewModel } from '@/services/markdownPreviewModel'
 import { getTextForSourceRange, buildDocumentRangeInfo, type DocumentRange } from '@/services/previewHighlight'
 import type { PreviewSelectionSnapshot } from '@/components/editor/markdownPreviewTypes'
 import { isWebRuntime } from '@/services/runtimeCapabilities'
@@ -251,46 +251,133 @@ export async function deleteReadingMark(id: string): Promise<void> {
   await invokeDatabase('delete_reading_mark', { id })
 }
 
-function resolveReadingMarkAnchorWithBlockMap(
-  model: MarkdownPreviewModel,
-  mark: ReadingMark,
-  blockById: Map<string, MarkdownPreviewModel['blocks'][number]>,
-  verifyQuote = true,
-): { from: number; to: number } | null {
-  const anchor = mark.anchor
-  const range = anchor.range
-  const startBlock = blockById.get(range.startBlockId)
-  const endBlock = blockById.get(range.endBlockId)
-  if (startBlock && endBlock) {
-    const from = startBlock.startOffset + range.startOffset
-    const to = endBlock.startOffset + range.endOffset
-    const startLimit = startBlock.endOffset - startBlock.startOffset
-    const endLimit = endBlock.endOffset - endBlock.startOffset
-    if (Number.isInteger(range.startOffset) && Number.isInteger(range.endOffset)
-      && range.startOffset >= 0 && range.startOffset <= startLimit
-      && range.endOffset >= 0 && range.endOffset <= endLimit
-      && to > from
-      && (!verifyQuote || getTextForSourceRange(model, from, to) === anchor.quote)) return { from, to }
+function getMarkVisibleText(model: MarkdownPreviewModel, from: number, to: number): string {
+  let low = 0
+  let high = model.blocks.length
+  while (low < high) {
+    const middle = (low + high) >> 1
+    if (model.blocks[middle].endOffset <= from) low = middle + 1
+    else high = middle
   }
-  if (Number.isInteger(anchor.startOffset) && Number.isInteger(anchor.endOffset)
-    && anchor.startOffset >= 0 && anchor.endOffset <= model.rawContent.length
-    && anchor.endOffset > anchor.startOffset
-    && (!verifyQuote || getTextForSourceRange(model, anchor.startOffset, anchor.endOffset) === anchor.quote)) {
-    return { from: anchor.startOffset, to: anchor.endOffset }
+  const first = low
+  high = model.blocks.length
+  while (low < high) {
+    const middle = (low + high) >> 1
+    if (model.blocks[middle].startOffset < to) low = middle + 1
+    else high = middle
   }
-  if (!verifyQuote) return null
-  const candidates = searchVisibleText(model, anchor.quote)
-  const contextual = candidates.filter((candidate) => {
-    const before = getTextForSourceRange(model, Math.max(0, candidate.from - 512), candidate.from)
-    const after = getTextForSourceRange(model, candidate.to, Math.min(model.rawContent.length, candidate.to + 512))
-    return before.endsWith(anchor.contextBefore) && after.startsWith(anchor.contextAfter)
+  return getTextForSourceRange({ ...model, blocks: model.blocks.slice(first, low) }, from, to)
+}
+
+/** 批量构建引文命中，避免每条标记再次扫描整篇大文档。 */
+function collectReadingMarkQuoteIndices(model: MarkdownPreviewModel, marks: ReadingMark[]): Map<string, number[] | null> {
+  type Node = { next: Map<string, number>; fail: number; output: string | null; outputLink: number }
+  const nodes: Node[] = [{ next: new Map(), fail: 0, output: null, outputLink: 0 }]
+  const matches = new Map<string, number[] | null>()
+  let size = 0
+  for (const { anchor } of marks) {
+    const quote = anchor.quote
+    if (!quote || matches.has(quote)) continue
+    matches.set(quote, [])
+    size += quote.length
+    // 极端长选区回到逐条扫描，避免构造无界前缀树。
+    if (size > 250_000) { matches.set(quote, null); continue }
+    let state = 0
+    for (let index = 0; index < quote.length; index += 1) {
+      const char = quote[index]
+      let next = nodes[state].next.get(char)
+      if (next === undefined) {
+        next = nodes.length
+        nodes[state].next.set(char, next)
+        nodes.push({ next: new Map(), fail: 0, output: null, outputLink: 0 })
+      }
+      state = next
+    }
+    nodes[state].output = quote
+  }
+  if (nodes[0].next.size === 0) return matches
+  const queue = [...nodes[0].next.values()]
+  for (let index = 0; index < queue.length; index += 1) {
+    const state = queue[index]
+    for (const [char, child] of nodes[state].next) {
+      let fallback = nodes[state].fail
+      while (fallback && !nodes[fallback].next.has(char)) fallback = nodes[fallback].fail
+      nodes[child].fail = nodes[fallback].next.get(char) ?? 0
+      const failure = nodes[child].fail
+      nodes[child].outputLink = nodes[failure].output ? failure : nodes[failure].outputLink
+      queue.push(child)
+    }
+  }
+  const text = getVisibleTextProjection(model).text
+  let state = 0
+  for (let index = 0; index < text.length; index += 1) {
+    const char = text[index]
+    while (state && !nodes[state].next.has(char)) state = nodes[state].fail
+    state = nodes[state].next.get(char) ?? 0
+    for (let found = state; found; found = nodes[found].outputLink) {
+      const quote = nodes[found].output
+      if (!quote) continue
+      const positions = matches.get(quote)
+      if (!positions) continue
+      // 高频引文不在内存中累积无界位置；需要时改用逐条扫描。
+      if (positions.length >= 10_000) matches.set(quote, null)
+      else positions.push(index - quote.length + 1)
+    }
+  }
+  return matches
+}
+
+function findReliableReadingMarkQuote(model: MarkdownPreviewModel, mark: ReadingMark, indices?: number[] | null): { from: number; to: number } | null {
+  if (!mark.anchor.quote) return null
+  const projection = getVisibleTextProjection(model)
+  const visible = projection.text
+  const quote = mark.anchor.quote
+  const sourceOffset = (index: number, end: boolean): number | null => {
+    let low = 0
+    let high = projection.parts.length
+    while (low < high) {
+      const middle = (low + high) >> 1
+      if (projection.parts[middle].projFrom <= index) low = middle + 1
+      else high = middle
+    }
+    const part = projection.parts[low - 1]
+    if (!part || index >= part.projFrom + part.text.length) return null
+    const offset = index - part.projFrom + (end ? 1 : 0)
+    return part.sourceBoundaries?.[offset] ?? part.srcFrom + offset
+  }
+  const candidates: { from: number; to: number }[] = []
+  const positions = indices ?? (() => {
+    const found: number[] = []
+    for (let index = visible.indexOf(quote); index !== -1; index = visible.indexOf(quote, index + 1)) found.push(index)
+    return found
+  })()
+  for (const index of positions) {
+    const from = sourceOffset(index, false)
+    const to = sourceOffset(index + quote.length - 1, true)
+    if (from === null || to === null || getMarkVisibleText(model, from, to) !== quote) return null
+    candidates.push({ from, to })
+  }
+  if (candidates.length === 1) return candidates[0]
+  const contextual = candidates.filter(({ from, to }) => {
+    const before = getMarkVisibleText(model, Math.max(0, from - 512), from)
+    const after = getMarkVisibleText(model, to, Math.min(model.rawContent.length, to + 512))
+    return before.endsWith(mark.anchor.contextBefore) && after.startsWith(mark.anchor.contextAfter)
   })
-  if (contextual.length === 1) return { from: contextual[0].from, to: contextual[0].to }
-  return candidates.length === 1 ? { from: candidates[0].from, to: candidates[0].to } : null
+  const candidate = candidates.length === 1 ? candidates[0] : contextual.length === 1 ? contextual[0] : null
+  return candidate ? { from: candidate.from, to: candidate.to } : null
 }
 
 export function resolveReadingMarkAnchor(model: MarkdownPreviewModel, mark: ReadingMark): { from: number; to: number } | null {
-  return resolveReadingMarkAnchorWithBlockMap(model, mark, new Map(model.blocks.map((block) => [block.blockId, block])))
+  return findReliableReadingMarkQuote(model, mark)
+}
+
+/** 新文件的旧坐标不是定位证据；只接受唯一引文或上下文唯一的引文。 */
+export function resolveReadingMarkRelinkAnchor(model: MarkdownPreviewModel, mark: ReadingMark): ReadingMarkAnchor | null {
+  const candidate = findReliableReadingMarkQuote(model, mark)
+  if (!candidate) return null
+  const info = buildDocumentRangeInfo(model, candidate.from, candidate.to)
+  if (!info) return null
+  return createReadingMarkAnchor(model, { range: info.range, from: candidate.from, to: candidate.to, text: mark.anchor.quote, startLine: 1, endLine: 1 })
 }
 
 /** 构建文档级 ReadingMark 索引；DOM 不是索引来源，虚拟块挂载状态不参与计算。 */
@@ -298,13 +385,13 @@ export function buildReadingMarkRangeIndex(model: MarkdownPreviewModel, marks: R
   const byId = new Map<string, { from: number; to: number }>()
   const byBlockId = new Map<string, ResolvedReadingMark[]>()
   const sorted: ResolvedReadingMark[] = []
+  if (!marks.length) return { byId, byBlockId, sorted }
   const blockCount = model.blocks.length
-  const blockById = new Map(model.blocks.map((block) => [block.blockId, block]))
+  const quoteIndices = collectReadingMarkQuoteIndices(model, marks)
 
   for (const mark of marks) {
-    // 冲突判断只依赖持久化的 DocumentRange/全文 offset；避免每条标记
-    // 再遍历整篇模型核对 quote，保证大量标记下索引构建近似 O(n)。
-    const range = resolveReadingMarkAnchorWithBlockMap(model, mark, blockById, false)
+    // 旧坐标只能作为候选，正文变化后必须核对引文，避免错误高亮。
+    const range = findReliableReadingMarkQuote(model, mark, quoteIndices.get(mark.anchor.quote))
     if (!range || range.to <= range.from) continue
     const entry = { mark, from: range.from, to: range.to }
     byId.set(mark.id, range)

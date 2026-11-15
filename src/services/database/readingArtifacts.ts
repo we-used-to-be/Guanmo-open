@@ -220,6 +220,58 @@ export type ReadingArtifactReference =
   | WebReadingArtifactReference
   | MemoryChatMessageSource
 
+/** 可更新的定位投影与原始引用快照分离；旧成果没有该字段。 */
+export interface ReadingArtifactRelinkProof {
+  filePath: string
+  startLine: number
+  endLine: number
+  anchor: import('@/services/readingMarks').ReadingMarkAnchor
+  contentHash: string
+  blockFingerprint?: string
+}
+
+export interface ReadingArtifactRelinkProjection {
+  source: ReadingArtifactSourceAnchor | null
+  references: ReadingArtifactReference[]
+  citedReferences: ReadingArtifactReference[]
+  proofs: ReadingArtifactRelinkProof[]
+}
+
+export function getReadingArtifactRelinkProjection(artifact: ReadingArtifact): ReadingArtifactRelinkProjection | null {
+  if (!isPlainObject(artifact.structuredContent)) return null
+  const value = artifact.structuredContent.sourceRelinkProjection
+  if (value === undefined) return null
+  if (!isPlainObject(value) || !Array.isArray(value.references) || !Array.isArray(value.citedReferences) || !Array.isArray(value.proofs)) throw new Error('阅读成果来源投影无效')
+  if (value.source !== null && (!isPlainObject(value.source) || typeof value.source.filePath !== 'string' || typeof value.source.fileName !== 'string')) throw new Error('阅读成果来源投影无效')
+  const references = value.references.map(decodeReadingArtifactReference)
+  const citedReferences = value.citedReferences.map(decodeReadingArtifactReference)
+  if (references.some((item) => !item) || citedReferences.some((item) => !item)) throw new Error('阅读成果来源投影无效')
+  const proofs: ReadingArtifactRelinkProof[] = []
+  for (const proof of value.proofs) {
+    if (!isPlainObject(proof) || !isNonEmptyString(proof.filePath) || !isValidLineRange(proof.startLine, proof.endLine)
+      || !isNonEmptyString(proof.contentHash) || !isPlainObject(proof.anchor) || !isPlainObject(proof.anchor.range)
+      || !isNonEmptyString(proof.anchor.quote) || typeof proof.anchor.contextBefore !== 'string' || typeof proof.anchor.contextAfter !== 'string'
+      || !Number.isSafeInteger(proof.anchor.startOffset) || !Number.isSafeInteger(proof.anchor.endOffset)
+      || (proof.anchor.startOffset as number) < 0 || (proof.anchor.endOffset as number) <= (proof.anchor.startOffset as number)
+      || typeof proof.anchor.range.startBlockId !== 'string' || typeof proof.anchor.range.endBlockId !== 'string'
+      || !Number.isSafeInteger(proof.anchor.range.startOffset) || !Number.isSafeInteger(proof.anchor.range.endOffset)
+      || (proof.anchor.range.startOffset as number) < 0 || (proof.anchor.range.endOffset as number) < 0
+      || (proof.blockFingerprint !== undefined && !isNonEmptyString(proof.blockFingerprint))) throw new Error('阅读成果来源投影无效')
+    proofs.push(proof as unknown as ReadingArtifactRelinkProof)
+  }
+  return {
+    source: value.source as unknown as ReadingArtifactSourceAnchor | null,
+    references: references as ReadingArtifactReference[],
+    citedReferences: citedReferences as ReadingArtifactReference[],
+    proofs,
+  }
+}
+
+export function getEffectiveReadingArtifactSource(artifact: ReadingArtifact): ReadingArtifactSourceAnchor | null {
+  const projection = getReadingArtifactRelinkProjection(artifact)
+  return projection ? projection.source : artifact.source ?? null
+}
+
 /** 把对应用户提问合并进成果结构化元数据，不改动既有类型专属字段。 */
 export function mergeReadingArtifactQuestionMetadata(
   structuredContent: unknown | null | undefined,
@@ -282,6 +334,8 @@ export function getReadingArtifactReferencedSourceIds(artifact: ReadingArtifact)
 /** 安全读取成果来源；旧成果或损坏项降级为空数组。 */
 export function getReadingArtifactReferences(artifact: ReadingArtifact, citedOnly = false): ReadingArtifactReference[] {
   if (!isPlainObject(artifact.structuredContent)) return []
+  const projection = getReadingArtifactRelinkProjection(artifact)
+  if (projection) return citedOnly ? projection.citedReferences : projection.references
   if (citedOnly && Array.isArray(artifact.structuredContent.sourceCandidates)) {
     const candidates = artifact.structuredContent.sourceCandidates.flatMap(item => {
       const decoded = decodeReadingArtifactReference(item)

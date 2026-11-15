@@ -32,6 +32,35 @@ afterEach(() => sqlite.close())
 
 const options = { view: 'recent' as const, types: ['summary', 'highlight'], limit: 40, offset: 0 }
 describe('阅读成果收藏与分类 SQLite 查询', () => {
+  it('重关联投影用于文档统计和分页筛选，历史选区不会恢复旧来源', async () => {
+    const local = { kind: 'local', filePath: 'C:\\moved.md', fileName: 'moved.md', startLine: 3, endLine: 3 }
+    const structured = {
+      references: [{ ...local, filePath: 'C:/lost.md', fileName: 'lost.md', startLine: 1, endLine: 1 }],
+      originalSelections: [{ title: '选区', text: '匿名', filePath: 'C:/lost.md', startLine: 1, endLine: 1, truncated: false, previewOnly: false }],
+      sourceRelinkProjection: { source: { filePath: local.filePath, fileName: local.fileName, startLine: 3, endLine: 3 }, references: [local], citedReferences: [local], proofs: [] },
+    }
+    sqlite.prepare("UPDATE reading_artifacts SET source_file_path='C:/lost.md', source_file_name='lost.md', structured_content=? WHERE id='a0'").run(JSON.stringify(structured))
+    const newPage = await loadReadingArtifactCenterItemsPage({ ...options, view: 'detail', documentPath: 'c:/moved.md', collection: 'favorites' })
+    expect(newPage.total).toBe(1)
+    expect(newPage.artifacts[0].id).toBe('a0')
+    const oldPage = await loadReadingArtifactCenterItemsPage({ ...options, view: 'detail', documentPath: 'C:/lost.md' })
+    expect(oldPage.total).toBe(0)
+    const summaries = await loadReadingArtifactDocumentSummariesPage({ ...options, collection: 'favorites' })
+    expect(summaries.documents.some((entry) => entry.filePath === 'C:\\moved.md' && entry.total === 1)).toBe(true)
+    expect(summaries.documents.some((entry) => entry.filePath === 'C:/lost.md')).toBe(false)
+  })
+  it('旧成果仅从可解码选区投影文档，并忽略损坏引用', async () => {
+    const metadata = { references: ['损坏', null], originalSelections: [
+      { title: '选区', text: '匿名', filePath: 'C:/selection.md', startLine: 1, endLine: 1, truncated: false, previewOnly: false },
+      { title: '损坏', filePath: 'C:/invalid.md', startLine: 1, endLine: 1 },
+    ] }
+    sqlite.prepare("UPDATE reading_artifacts SET source_file_path=NULL, source_file_name=NULL, structured_content=? WHERE id='a0'").run(JSON.stringify(metadata))
+    expect((await loadReadingArtifactCenterItemsPage({ ...options, view: 'detail', documentPath: 'C:/selection.md' })).total).toBe(1)
+    expect((await loadReadingArtifactCenterItemsPage({ ...options, view: 'detail', documentPath: 'C:/invalid.md' })).total).toBe(0)
+    const summaries = await loadReadingArtifactDocumentSummariesPage(options)
+    expect(summaries.documents.some((entry) => entry.filePath === 'C:/selection.md')).toBe(true)
+    expect(summaries.documents.some((entry) => entry.filePath === 'C:/invalid.md')).toBe(false)
+  })
   it('筛选先于分页，能找到首屏之外的 AI 成果和人工成果', async () => {
     const all = await loadReadingArtifactCenterItemsPage(options)
     expect(all.artifacts.some((artifact) => artifact.id === 'a0')).toBe(false)

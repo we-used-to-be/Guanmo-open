@@ -55,6 +55,24 @@ export interface ReadFileOptions {
   maxBytes?: number
 }
 
+export interface ReadingRelinkCandidate {
+  canonicalPath: string
+  displayPath: string
+  content: string
+  contentHash: string
+}
+
+/** 仅检查系统选择器授权的 Markdown 文件，不打开或修改标签页。 */
+export async function inspectReadingRelinkCandidate(path: string): Promise<ReadingRelinkCandidate> {
+  if (!isTauri()) {
+    const { UnsupportedCapabilityError } = await import('@/services/externalHttp')
+    throw new UnsupportedCapabilityError('文件相关能力')
+  }
+  await waitForFileAccessRestore()
+  const { invoke } = await import('@tauri-apps/api/core')
+  return invoke('inspect_reading_relink_candidate', { path: toNativeFilePath(path) })
+}
+
 export interface SourceSearchMatch {
   line: number
   column: number

@@ -56,6 +56,7 @@ interface ReadingArtifactsState {
   saveArtifactFromMessage: (input: SaveFromMessageInput) => Promise<ReadingArtifact | undefined>
   checkAnchor: (artifact: ReadingArtifact) => Promise<void>
   resetAnchorStatus: (id: string) => void
+  applyRelink: (artifact: ReadingArtifact) => void
 }
 
 export interface SaveFromMessageInput {
@@ -113,6 +114,7 @@ function normalizePage(value: number): number {
 
 let loadRequestSequence = 0
 let loadAllRequestSequence = 0
+const anchorCheckSequences = new Map<string, number>()
 
 function replaceArtifact(list: ReadingArtifact[], artifact: ReadingArtifact): ReadingArtifact[] {
   const index = list.findIndex((item) => item.id === artifact.id)
@@ -254,6 +256,8 @@ export const useReadingArtifactsStore = create<ReadingArtifactsState>((set, get)
   },
 
   checkAnchor: async (artifact) => {
+    const sequence = (anchorCheckSequences.get(artifact.id) ?? 0) + 1
+    anchorCheckSequences.set(artifact.id, sequence)
     if (!artifact.source?.filePath) {
       set((state) => ({
         anchorStatuses: { ...state.anchorStatuses, [artifact.id]: 'missing' },
@@ -261,6 +265,7 @@ export const useReadingArtifactsStore = create<ReadingArtifactsState>((set, get)
       return
     }
     const status = await checkReadingArtifactSourceCommand(artifact.source)
+    if (anchorCheckSequences.get(artifact.id) !== sequence) return
     set((state) => ({
       anchorStatuses: { ...state.anchorStatuses, [artifact.id]: status.status },
     }))
@@ -272,4 +277,20 @@ export const useReadingArtifactsStore = create<ReadingArtifactsState>((set, get)
       delete next[id]
       return { anchorStatuses: next }
     }),
+  applyRelink: (artifact) => {
+    anchorCheckSequences.set(artifact.id, (anchorCheckSequences.get(artifact.id) ?? 0) + 1)
+    loadRequestSequence += 1
+    const interrupted = get().allLoading
+    loadAllRequestSequence += 1
+    set((state) => ({
+      artifacts: state.artifacts.map((item) => item.id === artifact.id ? artifact : item),
+      allArtifacts: state.allArtifacts.map((item) => item.id === artifact.id ? artifact : item),
+      allLoading: false,
+      loading: false,
+      anchorStatuses: Object.fromEntries(Object.entries(state.anchorStatuses).filter(([id]) => id !== artifact.id)),
+      dataRevision: state.dataRevision + 1,
+    }))
+    void get().loadArtifacts()
+    refreshInterruptedAllCache(get, interrupted)
+  },
 }))

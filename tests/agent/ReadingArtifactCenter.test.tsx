@@ -10,11 +10,21 @@ const mocks = vi.hoisted(() => ({
   loadReadingMarksPage: vi.fn(),
   loadReadingArtifactsPage: vi.fn(),
   loadFocusedArtifact: vi.fn(),
+  openFileDialog: vi.fn(),
+  prepareRelink: vi.fn(),
+  commitRelink: vi.fn(),
 }))
 
 vi.mock('@/hooks/useTauri', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/hooks/useTauri')>()),
   fileExists: mocks.fileExists,
+  openFileDialog: mocks.openFileDialog,
+}))
+
+vi.mock('@/services/readingArtifactCenter', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/services/readingArtifactCenter')>()),
+  prepareReadingRelink: mocks.prepareRelink,
+  commitReadingRelink: mocks.commitRelink,
 }))
 
 vi.mock('@/services/persistedFileAccess', async (importOriginal) => ({
@@ -45,6 +55,7 @@ vi.mock('@/services/agent/artifactCommands', async (importOriginal) => ({
 import { ReadingArtifactCenter } from '@/components/reading-artifacts/ReadingArtifactCenter'
 import { useReadingArtifactsStore } from '@/stores/readingArtifactsStore'
 import { useReadingMarksStore } from '@/stores/readingMarksStore'
+import { useEditorStore } from '@/stores/editorStore'
 import { adaptAiReadingArtifact, adaptReadingMark } from '@/services/readingArtifactCenter'
 
 beforeEach(() => {
@@ -121,6 +132,9 @@ describe('ReadingArtifactCenter', () => {
     expect(open).not.toHaveBeenCalled()
   })
   beforeEach(() => {
+    mocks.openFileDialog.mockReset()
+    mocks.prepareRelink.mockReset()
+    mocks.commitRelink.mockReset()
     mocks.fileExists.mockReset().mockImplementation(async (path: string) => path.endsWith('A.md'))
     mocks.readRememberedFile.mockReset().mockResolvedValue('匿名原文\n\n第二段')
     mocks.navigateToReadingMark.mockReset().mockResolvedValue(true)
@@ -152,6 +166,95 @@ describe('ReadingArtifactCenter', () => {
       selectedId: null,
       anchorStatuses: {},
     })
+  })
+
+  it('失效批注需要选择文件并确认，取消不会写入', async () => {
+    mocks.fileExists.mockResolvedValue(false)
+    mocks.openFileDialog.mockResolvedValue('C:/anonymous/new.md')
+    const prepared = { kind: 'mark', id: readingMark.id, oldPath: readingMark.documentPath, expectedSnapshot: 'snapshot', candidatePath: 'C:/anonymous/new.md', candidate: { canonicalPath: 'canonical', displayPath: 'C:/anonymous/new.md', contentHash: 'hash', content: '匿名原文' }, quote: '匿名原文', anchor: readingMark.anchor }
+    mocks.prepareRelink.mockResolvedValue(prepared)
+    render(<ReadingArtifactCenter onOpenAiSource={vi.fn()} />)
+    const button = await screen.findByRole('button', { name: /A\.md · 来源文档不可用 · 重新关联/ })
+    fireEvent.click(button)
+    const dialog = screen.getByRole('dialog', { name: '重新关联来源' })
+    expect(within(dialog).getByRole('button', { name: '确认关联' })).toBeDisabled()
+    fireEvent.click(within(dialog).getByRole('button', { name: '选择 Markdown 文件' }))
+    await waitFor(() => expect(within(dialog).getByText(/原文位置已核验/)).toBeInTheDocument())
+    fireEvent.click(within(dialog).getByRole('button', { name: '取消' }))
+    expect(mocks.commitRelink).not.toHaveBeenCalled()
+    fireEvent.click(button)
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '选择 Markdown 文件' }))
+    await waitFor(() => expect(within(screen.getByRole('dialog')).getByRole('button', { name: '确认关联' })).toBeEnabled())
+    mocks.commitRelink.mockResolvedValue({ kind: 'mark', mark: { ...readingMark, documentPath: 'C:/anonymous/new.md', documentId: 'path:c:/anonymous/new.md' } })
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '确认关联' }))
+    await waitFor(() => expect(mocks.commitRelink).toHaveBeenCalledWith(prepared))
+    expect(useReadingMarksStore.getState().byDocumentId['path:c:/anonymous/new.md'][0].id).toBe(readingMark.id)
+  })
+
+  it('目标存在未保存草稿时拒绝核对，并保留草稿', async () => {
+    mocks.fileExists.mockResolvedValue(false)
+    mocks.openFileDialog.mockResolvedValue('C:/anonymous/new.md')
+    const previousTabs = useEditorStore.getState().tabs
+    const draft = { id: 'draft', title: 'new.md', filePath: 'C:/anonymous/new.md', content: '未保存草稿', savedContent: '磁盘内容', originalContent: '磁盘内容', modified: true, pinned: false }
+    useEditorStore.setState({ tabs: [draft] })
+    try {
+      render(<ReadingArtifactCenter onOpenAiSource={vi.fn()} />)
+      fireEvent.click(await screen.findByRole('button', { name: /A\.md · 来源文档不可用 · 重新关联/ }))
+      fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '选择 Markdown 文件' }))
+      expect(await screen.findByRole('alert')).toHaveTextContent('未保存的草稿')
+      expect(mocks.prepareRelink).not.toHaveBeenCalled()
+      expect(mocks.commitRelink).not.toHaveBeenCalled()
+      expect(useEditorStore.getState().tabs[0].content).toBe('未保存草稿')
+    } finally {
+      useEditorStore.setState({ tabs: previousTabs })
+    }
+  })
+
+  it('切离成果中心后忽略迟到的候选核对结果', async () => {
+    mocks.fileExists.mockResolvedValue(false)
+    mocks.openFileDialog.mockResolvedValue('C:/anonymous/new.md')
+    let finish!: (value: unknown) => void
+    mocks.prepareRelink.mockImplementation(() => new Promise((resolve) => { finish = resolve }))
+    const view = render(<ReadingArtifactCenter active onOpenAiSource={vi.fn()} />)
+    fireEvent.click(await screen.findByRole('button', { name: /A\.md · 来源文档不可用 · 重新关联/ }))
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '选择 Markdown 文件' }))
+    await waitFor(() => expect(mocks.prepareRelink).toHaveBeenCalled())
+    view.rerender(<ReadingArtifactCenter active={false} onOpenAiSource={vi.fn()} />)
+    await act(async () => { finish({ anchor: readingMark.anchor }); await Promise.resolve() })
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(mocks.commitRelink).not.toHaveBeenCalled()
+  })
+
+  it('取消文件选择或读取失败后可以重新选择，未确认时不写入', async () => {
+    mocks.fileExists.mockResolvedValue(false)
+    mocks.openFileDialog.mockResolvedValueOnce(null).mockResolvedValueOnce('C:/anonymous/wrong.md').mockResolvedValueOnce('C:/anonymous/new.md')
+    mocks.prepareRelink.mockRejectedValueOnce(new Error('读取失败')).mockResolvedValueOnce({
+      kind: 'mark', id: readingMark.id, oldPath: readingMark.documentPath, expectedSnapshot: 'snapshot', candidatePath: 'C:/anonymous/new.md',
+      candidate: { canonicalPath: 'canonical', displayPath: 'C:/anonymous/new.md', contentHash: 'hash', content: '匿名原文' }, quote: '匿名原文', anchor: readingMark.anchor,
+    })
+    render(<ReadingArtifactCenter onOpenAiSource={vi.fn()} />)
+    fireEvent.click(await screen.findByRole('button', { name: /A\.md · 来源文档不可用 · 重新关联/ }))
+    const dialog = screen.getByRole('dialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: '选择 Markdown 文件' }))
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: '选择 Markdown 文件' })).toBeEnabled())
+    expect(mocks.prepareRelink).not.toHaveBeenCalled()
+    fireEvent.click(within(dialog).getByRole('button', { name: '选择 Markdown 文件' }))
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('读取失败')
+    fireEvent.click(within(dialog).getByRole('button', { name: '选择 Markdown 文件' }))
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: '确认关联' })).toBeEnabled())
+    expect(mocks.prepareRelink).toHaveBeenLastCalledWith(expect.objectContaining({ id: readingMark.id }), readingMark.documentPath, undefined, 'C:/anonymous/new.md')
+    expect(mocks.commitRelink).not.toHaveBeenCalled()
+  })
+
+  it('选择原路径仅恢复授权，不改写成果', async () => {
+    mocks.fileExists.mockResolvedValue(false)
+    mocks.openFileDialog.mockResolvedValue(readingMark.documentPath)
+    render(<ReadingArtifactCenter onOpenAiSource={vi.fn()} />)
+    fireEvent.click(await screen.findByRole('button', { name: /A\.md · 来源文档不可用 · 重新关联/ }))
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '选择 Markdown 文件' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: /A\.md · 查看原文/ })).toBeEnabled())
+    expect(mocks.prepareRelink).not.toHaveBeenCalled()
+    expect(mocks.commitRelink).not.toHaveBeenCalled()
   })
 
   it('serializes note saves and color changes while a write is pending', async () => {

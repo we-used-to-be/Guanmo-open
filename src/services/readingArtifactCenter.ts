@@ -5,11 +5,26 @@ import {
   getReadingArtifactReferences,
   getReadingArtifactOriginalSelections,
   getReadingArtifactReferencedSourceIds,
+  getEffectiveReadingArtifactSource,
+  getReadingArtifactRelinkProjection,
+  decodeReadingArtifact,
+  type ReadingArtifactRelinkProjection,
+  type ReadingArtifactRelinkProof,
+  type ReadingArtifactRow,
+  computeMarkdownBlockFingerprint,
 } from '@/services/database/readingArtifacts'
 import type { OriginalSelectionSnapshot } from '@/services/originalSelections'
 import type { SourceReferenceId } from '@/services/ai/sourceReferences'
 import { normalizeFilePath } from '@/services/pathIdentity'
 import type { ReadingMark, ReadingMarkAnchor, ReadingMarkColor } from '@/services/readingMarks'
+import { createReadingMarkAnchor, decodeReadingMarkRow, resolveReadingMarkRelinkAnchor } from '@/services/readingMarks'
+import { inspectReadingRelinkCandidate, type ReadingRelinkCandidate } from '@/hooks/useTauri'
+import { createMarkdownPreviewModel, searchVisibleText } from '@/services/markdownPreviewModel'
+import { parseMarkdownBlocks } from '@/services/markdownBlocks'
+import { buildDocumentRangeInfo, getTextForSourceRange } from '@/services/previewHighlight'
+import { isSameFilePath } from '@/services/pathIdentity'
+import { isWebRuntime } from '@/services/runtimeCapabilities'
+import { UnsupportedCapabilityError } from '@/services/externalHttp'
 import { normalizeWorkspacePath, type WorkspaceRoot } from '@/services/workspaceIdentity'
 
 export type ReadingArtifactItemType =
@@ -143,18 +158,146 @@ function buildAiDocumentRefs(
     })
   }
 
-  if (artifact.source?.filePath || artifact.source?.fileName) {
+  const source = getEffectiveReadingArtifactSource(artifact)
+  if (source?.filePath || source?.fileName) {
     const annotation = getAnnotationStructuredContent(artifact)
-    add(artifact.source.filePath || undefined, artifact.source.fileName || undefined, {
-      headingPath: artifact.source.headingPath || undefined,
-      startLine: artifact.source.startLine || undefined,
-      endLine: artifact.source.endLine || undefined,
-      startOffset: annotation?.startOffset ?? undefined,
-      endOffset: annotation?.endOffset ?? undefined,
+    const relocatedSource = getReadingArtifactRelinkProjection(artifact)?.proofs.some((proof) =>
+      isSameFilePath(proof.filePath, source.filePath) && proof.startLine === source.startLine && proof.endLine === source.endLine)
+    add(source.filePath || undefined, source.fileName || undefined, {
+      headingPath: source.headingPath || undefined,
+      startLine: source.startLine || undefined,
+      endLine: source.endLine || undefined,
+      startOffset: relocatedSource ? undefined : annotation?.startOffset ?? undefined,
+      endOffset: relocatedSource ? undefined : annotation?.endOffset ?? undefined,
     })
   }
 
   return [...refs.values()]
+}
+
+export interface PreparedReadingRelink {
+  kind: 'mark' | 'ai'
+  id: string
+  expectedSnapshot: string
+  candidatePath: string
+  candidate: ReadingRelinkCandidate
+  oldPath: string
+  oldStartLine?: number
+  oldEndLine?: number
+  quote: string
+  anchor: ReadingMarkAnchor | null
+  failureReason?: string
+  projection?: ReadingArtifactRelinkProjection
+}
+
+async function relinkInvoke<T>(command: string, payload: Record<string, unknown>): Promise<T> {
+  if (isWebRuntime()) throw new UnsupportedCapabilityError('数据库相关能力')
+  const [{ isDatabaseReady }, { invoke }] = await Promise.all([import('@/services/database/db'), import('@tauri-apps/api/core')])
+  if (!isDatabaseReady()) throw new Error('数据库尚未就绪')
+  return invoke<T>(command, payload)
+}
+
+function lineAt(content: string, offset: number): number {
+  return content.slice(0, offset).split(/\r\n|\r|\n/).length
+}
+
+function anchorByFingerprint(content: string, quote: string, fingerprint: string): ReadingMarkAnchor | null {
+  const model = createMarkdownPreviewModel(content)
+  const blocks = parseMarkdownBlocks(content).filter((block) => computeMarkdownBlockFingerprint(block.rawSource) === fingerprint)
+  if (blocks.length !== 1) return null
+  const block = blocks[0]
+  const visible = getTextForSourceRange(model, block.startOffset, block.endOffset)
+  const first = visible.indexOf(quote)
+  if (first < 0 || visible.indexOf(quote, first + 1) >= 0) return null
+  const matches = searchVisibleText(model, quote).filter((hit) => hit.from >= block.startOffset && hit.to <= block.endOffset && getTextForSourceRange(model, hit.from, hit.to) === quote)
+  const hit = matches.length === 1 ? matches[0] : undefined
+  const info = hit && buildDocumentRangeInfo(model, hit.from, hit.to)
+  return hit && info ? createReadingMarkAnchor(model, { range: info.range, from: hit.from, to: hit.to, text: quote, startLine: block.startLine, endLine: block.endLine }) : null
+}
+
+export function resolveRelinkedAiAnchor(content: string, proof: ReadingArtifactRelinkProof): ReadingMarkAnchor | null {
+  const mark: ReadingMark = { id: '', documentId: '', documentPath: proof.filePath, type: 'highlight', anchor: proof.anchor, color: 'yellow', createdAt: 0, updatedAt: 0 }
+  return resolveReadingMarkRelinkAnchor(createMarkdownPreviewModel(content), mark)
+    ?? (proof.blockFingerprint ? anchorByFingerprint(content, proof.anchor.quote, proof.blockFingerprint) : null)
+}
+
+function sameLocation(path: string | null | undefined, start: number | null | undefined, end: number | null | undefined, oldPath: string, location?: ReadingArtifactLocation): boolean {
+  return isSameFilePath(path, oldPath) && (location?.startLine === undefined
+    ? start == null && end == null
+    : (start ?? undefined) === location.startLine && (end ?? undefined) === location.endLine)
+}
+
+/** 重新读取 SQLite 行和候选文件，核对阶段不修改任何持久数据。 */
+export async function prepareReadingRelink(item: ReadingArtifactItem, oldPath: string, location: ReadingArtifactLocation | undefined, candidatePath: string): Promise<PreparedReadingRelink> {
+  const kind = item.source === 'user' ? 'mark' : 'ai'
+  const [expectedSnapshot, candidate] = await Promise.all([
+    relinkInvoke<string>('read_relink_snapshot', { kind, id: item.id }),
+    inspectReadingRelinkCandidate(candidatePath),
+  ])
+  const row = JSON.parse(expectedSnapshot) as Record<string, unknown>
+  const model = createMarkdownPreviewModel(candidate.content)
+  if (kind === 'mark') {
+    const mark = decodeReadingMarkRow(row)
+    if (!isSameFilePath(mark.documentPath, oldPath)) throw new Error('成果来源已变化，请重新选择')
+    const anchor = resolveReadingMarkRelinkAnchor(model, mark)
+    return { kind, id: item.id, expectedSnapshot, candidatePath, candidate, oldPath, quote: mark.anchor.quote, anchor }
+  }
+  const artifact = decodeReadingArtifact(row as unknown as ReadingArtifactRow)
+  const source = getEffectiveReadingArtifactSource(artifact)
+  const references = getReadingArtifactReferences(artifact)
+  const citedReferences = getReadingArtifactReferences(artifact, true)
+  const matchesReference = (ref: ReadingArtifactReference) => ref.kind === 'local' && sameLocation(ref.filePath, ref.startLine, ref.endLine, oldPath, location)
+  const sourceMatches = source && sameLocation(source.filePath, source.startLine, source.endLine, oldPath, location)
+  if (!sourceMatches && !references.some(matchesReference)) throw new Error('成果来源已变化，请重新选择')
+  const oldProjection = getReadingArtifactRelinkProjection(artifact)
+  const oldProof = oldProjection?.proofs.find((proof) => sameLocation(proof.filePath, proof.startLine, proof.endLine, oldPath, location))
+  const selections = getReadingArtifactOriginalSelections(artifact).filter((entry) => !entry.truncated && !entry.previewOnly
+    && sameLocation(entry.filePath, entry.startLine, entry.endLine, oldPath, location))
+  const annotation = sourceMatches ? getAnnotationStructuredContent(artifact) : null
+  const quotes = [...new Set(selections.map((entry) => entry.text))]
+  // AI 解读的 quote 在旧数据中可能只是标题，不能单独作为真实选区。
+  const fingerprintQuote = !oldProof && quotes.length === 0 && annotation?.contextFingerprint ? annotation.quote : ''
+  const quote = oldProof?.anchor.quote ?? (quotes.length === 1 ? quotes[0] : fingerprintQuote)
+  const blankAnchor: ReadingMarkAnchor = { range: { startBlockId: '', startOffset: 0, endBlockId: '', endOffset: 0 }, startOffset: 0, endOffset: 0, quote, contextBefore: '', contextAfter: '' }
+  const mark: ReadingMark = { id: artifact.id, documentId: '', documentPath: oldPath, type: 'highlight', anchor: oldProof?.anchor ?? blankAnchor, color: 'yellow', createdAt: 0, updatedAt: 0 }
+  const fingerprint = oldProof?.blockFingerprint ?? (fingerprintQuote ? annotation?.contextFingerprint ?? undefined : undefined)
+  const anchor = (quote && !fingerprintQuote ? resolveReadingMarkRelinkAnchor(model, mark) : null)
+    ?? (quote && fingerprint ? anchorByFingerprint(candidate.content, quote, fingerprint) : null)
+  if (!anchor) return { kind, id: item.id, expectedSnapshot, candidatePath, candidate, oldPath, oldStartLine: location?.startLine, oldEndLine: location?.endLine, quote, anchor }
+  const startLine = lineAt(candidate.content, anchor.startOffset)
+  const endLine = lineAt(candidate.content, Math.max(anchor.startOffset, anchor.endOffset - 1))
+  const filePath = candidate.displayPath
+  const fileName = filePath.split(/[/\\]/).pop() || filePath
+  const collidesWithOtherSource = references.some((ref) => ref.kind === 'local' && !matchesReference(ref)
+    && isSameFilePath(ref.filePath, filePath) && ref.startLine === startLine && ref.endLine === endLine)
+    || Boolean(source && !sourceMatches && isSameFilePath(source.filePath, filePath) && source.startLine === startLine && source.endLine === endLine)
+  if (collidesWithOtherSource) return { kind, id: item.id, expectedSnapshot, candidatePath, candidate, oldPath, oldStartLine: location?.startLine, oldEndLine: location?.endLine, quote, anchor: null, failureReason: '候选位置与该成果的其他来源重叠，无法区分' }
+  const verifiedBlock = fingerprint ? parseMarkdownBlocks(candidate.content).find((block) => block.startOffset <= anchor.startOffset && block.endOffset >= anchor.endOffset) : undefined
+  const verifiedFingerprint = verifiedBlock ? computeMarkdownBlockFingerprint(verifiedBlock.rawSource) : undefined
+  const replaceReference = (ref: ReadingArtifactReference): ReadingArtifactReference => matchesReference(ref) && ref.kind === 'local'
+    ? { ...ref, filePath, fileName, startLine, endLine, titlePath: undefined, heading: undefined } : ref
+  const projection: ReadingArtifactRelinkProjection = {
+    source: sourceMatches && source ? { ...source, filePath, fileName, startLine, endLine, headingPath: null, contentHash: null } : source,
+    references: references.map(replaceReference),
+    citedReferences: citedReferences.map(replaceReference),
+    proofs: [...(oldProjection?.proofs ?? []).filter((proof) => !sameLocation(proof.filePath, proof.startLine, proof.endLine, oldPath, location)), { filePath, startLine, endLine, anchor, contentHash: candidate.contentHash, ...(verifiedFingerprint ? { blockFingerprint: verifiedFingerprint } : {}) }],
+  }
+  return { kind, id: item.id, expectedSnapshot, candidatePath, candidate, oldPath, oldStartLine: location?.startLine, oldEndLine: location?.endLine, quote, anchor, projection }
+}
+
+export async function commitReadingRelink(prepared: PreparedReadingRelink): Promise<{ kind: 'mark'; mark: ReadingMark } | { kind: 'ai'; artifact: ReadingArtifact }> {
+  if (!prepared.anchor) throw new Error('未找到可靠的原文位置')
+  const snapshot = await relinkInvoke<string>('commit_reading_relink', { request: {
+    kind: prepared.kind, id: prepared.id, expectedSnapshot: prepared.expectedSnapshot,
+    oldPath: prepared.oldPath, oldStartLine: prepared.oldStartLine ?? null, oldEndLine: prepared.oldEndLine ?? null,
+    candidatePath: prepared.candidatePath, canonicalPath: prepared.candidate.canonicalPath,
+    contentHash: prepared.candidate.contentHash, anchor: prepared.kind === 'mark' ? prepared.anchor : null,
+    projection: prepared.projection ?? null,
+  } })
+  const row = JSON.parse(snapshot) as Record<string, unknown>
+  return prepared.kind === 'mark'
+    ? { kind: 'mark', mark: decodeReadingMarkRow(row) }
+    : { kind: 'ai', artifact: decodeReadingArtifact(row as unknown as ReadingArtifactRow) }
 }
 
 export function adaptReadingMark(

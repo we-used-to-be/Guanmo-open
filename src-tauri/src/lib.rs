@@ -1092,6 +1092,102 @@ fn read_text_file_with_limit(path: &Path, max_bytes: Option<u64>) -> Result<Stri
     String::from_utf8(bytes).map_err(|err| err.to_string())
 }
 
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RelinkCandidate {
+    canonical_path: String,
+    display_path: String,
+    content: String,
+    content_hash: String,
+}
+
+fn open_relink_read_guard(path: &Path) -> Result<fs::File, String> {
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // 不允许新的写入或重命名句柄，直到成果事务结束。
+        options.share_mode(1); // FILE_SHARE_READ
+    }
+    options.open(path).map_err(|error| error.to_string())
+}
+
+#[cfg(windows)]
+fn relink_path_from_handle(file: &fs::File) -> Result<PathBuf, String> {
+    use std::os::windows::{ffi::OsStringExt, io::AsRawHandle};
+    use windows_sys::Win32::Storage::FileSystem::GetFinalPathNameByHandleW;
+    let handle = file.as_raw_handle();
+    let length = unsafe { GetFinalPathNameByHandleW(handle, std::ptr::null_mut(), 0, 0) };
+    if length == 0 {
+        return Err(std::io::Error::last_os_error().to_string());
+    }
+    let mut buffer = vec![0u16; length as usize + 1];
+    let written =
+        unsafe { GetFinalPathNameByHandleW(handle, buffer.as_mut_ptr(), buffer.len() as u32, 0) };
+    if written == 0 || written as usize >= buffer.len() {
+        return Err("无法核对候选文件的实际路径".into());
+    }
+    Ok(PathBuf::from(OsString::from_wide(
+        &buffer[..written as usize],
+    )))
+}
+
+fn open_relink_candidate(
+    app: &tauri::AppHandle,
+    path: &str,
+) -> Result<(RelinkCandidate, fs::File), String> {
+    use sha2::{Digest, Sha256};
+    let state = app.state::<FsAccessState>();
+    wait_for_file_access_restore_state(state.inner());
+    let requested = PathBuf::from(path);
+    if !is_markdown_file_path(&requested) {
+        return Err("候选文件不是 Markdown 文件".into());
+    }
+    let canonical = ensure_allowed_existing_text_file(&state, &requested, FileAction::ReadText)?;
+    if !is_markdown_file_path(&canonical) {
+        return Err("候选文件不是 Markdown 文件".into());
+    }
+    let mut guard = open_relink_read_guard(&canonical)?;
+    #[cfg(windows)]
+    {
+        let actual = relink_path_from_handle(&guard)?;
+        if !actual
+            .to_string_lossy()
+            .eq_ignore_ascii_case(&canonical.to_string_lossy())
+            || !is_markdown_file_path(&actual)
+            || !is_authorized_for_action(&state, &actual, FileAction::ReadText)?
+        {
+            return Err("候选文件的实际路径已变化或未授权，请重新选择".into());
+        }
+    }
+    let content = String::from_utf8(read_bytes_with_limit(&mut guard, 1536 * 1024)?)
+        .map_err(|error| error.to_string())?;
+    let canonical_path = canonical.to_string_lossy().into_owned();
+    let display_path = canonical_path
+        .strip_prefix(r"\\?\UNC\")
+        .map(|path| format!(r"\\{path}"))
+        .or_else(|| canonical_path.strip_prefix(r"\\?\").map(str::to_owned))
+        .unwrap_or_else(|| canonical_path.clone());
+    Ok((
+        RelinkCandidate {
+            canonical_path,
+            display_path,
+            content_hash: format!("{:x}", Sha256::digest(content.as_bytes())),
+            content,
+        },
+        guard,
+    ))
+}
+
+#[tauri::command]
+fn inspect_reading_relink_candidate(
+    app: tauri::AppHandle,
+    path: String,
+) -> Result<RelinkCandidate, String> {
+    open_relink_candidate(&app, &path).map(|(candidate, _guard)| candidate)
+}
+
 #[tauri::command]
 fn read_text_file_by_path(
     app: tauri::AppHandle,
@@ -1314,6 +1410,32 @@ mod tests {
     use std::path::{Path, PathBuf};
     use std::sync::{mpsc, Arc};
     use std::thread;
+
+    #[cfg(windows)]
+    #[test]
+    fn reading_relink_guard_blocks_writes_and_renames() {
+        let file = std::env::temp_dir().join(format!(
+            "guanmo-relink-lock-{}-{}.md",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let renamed = file.with_extension("moved.md");
+        std::fs::write(&file, "匿名原文").unwrap();
+        let guard = super::open_relink_read_guard(&file).unwrap();
+        let actual = super::relink_path_from_handle(&guard).unwrap();
+        assert!(actual
+            .to_string_lossy()
+            .eq_ignore_ascii_case(&file.canonicalize().unwrap().to_string_lossy()));
+        assert!(std::fs::write(&file, "不应写入").is_err());
+        assert!(std::fs::rename(&file, &renamed).is_err());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "匿名原文");
+        drop(guard);
+        std::fs::write(&file, "锁已释放").unwrap();
+        std::fs::remove_file(&file).unwrap();
+    }
 
     #[test]
     fn markdown_preview_image_is_available_without_picker_and_does_not_grant_file_actions() {
@@ -1923,6 +2045,9 @@ pub fn run() {
             database_transactions::load_reading_marks,
             database_transactions::load_reading_marks_page,
             database_transactions::delete_reading_mark,
+            inspect_reading_relink_candidate,
+            database_transactions::read_relink_snapshot,
+            database_transactions::commit_reading_relink,
             database_transactions::set_reading_artifact_organization,
             database_transactions::save_reading_artifact_category,
             database_transactions::delete_reading_artifact_category,

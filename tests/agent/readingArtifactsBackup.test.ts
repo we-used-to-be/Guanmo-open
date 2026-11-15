@@ -10,7 +10,7 @@ vi.mock('@/services/database/db', () => ({
   getDatabase: () => database,
 }))
 
-import { getReadingArtifactOriginalSelections, getReadingArtifactReferences, getReadingArtifactReferencedSourceIds, loadReadingArtifacts, loadReadingArtifactsForBackup } from '@/services/database/readingArtifacts'
+import { decodeReadingArtifact, getEffectiveReadingArtifactSource, getReadingArtifactOriginalSelections, getReadingArtifactReferences, getReadingArtifactReferencedSourceIds, loadReadingArtifacts, loadReadingArtifactsForBackup } from '@/services/database/readingArtifacts'
 
 describe('阅读成果来源数据库与备份读取', () => {
   beforeEach(() => {
@@ -97,5 +97,21 @@ describe('阅读成果来源数据库与备份读取', () => {
     expect(JSON.parse(backup.structuredContent!)).toEqual(metadata)
     // 读取成果只查询成果表，不需要原聊天存在。
     expect(database.select.mock.calls.every(([query]) => !String(query).includes('chat_messages'))).toBe(true)
+  })
+
+  it('备份往返保留有效来源投影和原始历史快照', async () => {
+    const [fixture] = await database.select()
+    const reference = { kind: 'local', filePath: 'C:/anonymous/moved.md', fileName: 'moved.md', startLine: 3, endLine: 3 }
+    const metadata = { ...JSON.parse(fixture.structured_content), sourceRelinkProjection: {
+      source: { filePath: reference.filePath, fileName: reference.fileName, startLine: 3, endLine: 3 }, references: [reference], citedReferences: [reference],
+      proofs: [{ filePath: reference.filePath, startLine: 3, endLine: 3, contentHash: 'hash', anchor: { range: { startBlockId: 'p', startOffset: 0, endBlockId: 'p', endOffset: 2 }, startOffset: 0, endOffset: 2, quote: '原文', contextBefore: '', contextAfter: '' } }],
+    } }
+    database.select.mockResolvedValue([{ ...fixture, structured_content: JSON.stringify(metadata) }])
+    const [backup] = await loadReadingArtifactsForBackup()
+    expect(JSON.parse(backup.structuredContent!)).toEqual(metadata)
+    const restored = decodeReadingArtifact({ ...fixture, structured_content: backup.structuredContent })
+    expect(getEffectiveReadingArtifactSource(restored)?.filePath).toBe(reference.filePath)
+    expect(getReadingArtifactReferences(restored)).toEqual([reference])
+    expect(restored.source?.filePath).toBe('C:/anonymous/note.md')
   })
 })
