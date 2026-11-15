@@ -2867,7 +2867,7 @@ export const MarkdownPreview = memo(forwardRef(function MarkdownPreview({
               )
             }
             return (
-              <code className="px-2 py-0.5 rounded-lg bg-gm-surface-elevated text-gm-accent font-mono" style={{ fontSize: '0.9em' }}>
+              <code className="text-gm-accent" style={{ fontSize: 'inherit', lineHeight: 'inherit', fontFamily: 'inherit' }}>
                 {children}
               </code>
             )
