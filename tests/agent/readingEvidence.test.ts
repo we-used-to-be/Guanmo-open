@@ -21,6 +21,35 @@ const markdown = [
 ].join('\n\n')
 
 describe('reading evidence in the conversation request', () => {
+  it('locates an abbreviated numbered heading and includes all of its subsections', async () => {
+    const result = await prepareConversationContext({
+      content: '文章末尾的 L131 有三种解法，解释它们', contextTags: [file],
+      readFile: async () => `${'前文'.repeat(5000)}\n\n## L131. 示例\n### 一\n代码一\n### 二\n代码二\n### 三\n代码三`,
+    })
+    expect(result.tagContext).toContain('代码一')
+    expect(result.tagContext).toContain('代码二')
+    expect(result.tagContext).toContain('代码三')
+    expect(result.fileCoverage).toBe('section_chunks')
+  })
+
+  it('does not choose between duplicate abbreviated headings', async () => {
+    const result = await prepareConversationContext({
+      content: '解释 L131', contextTags: [file],
+      readFile: async () => '## L131. 甲\n内容甲\n## L131. 乙\n内容乙',
+    })
+    expect(result.tagContext).toContain('指定标题不唯一')
+    expect(result.fileCoverage).toBe('none')
+  })
+
+  it('reports the target line range when a chapter exceeds the evidence budget', async () => {
+    const result = await prepareConversationContext({
+      content: '解释 L131', contextTags: [file],
+      readFile: async () => `## L131. 示例\n${'很长的正文\n'.repeat(3000)}## 下一个标题\n不属于目标`,
+    })
+    expect(result.tagContext).toContain('指定章节部分覆盖')
+    expect(result.tagContext).toContain('目标范围：第 1–3001 行')
+    expect(result.tagContext).not.toContain('不属于目标')
+  })
   it.each([
     '总结最后一章',
     '请总结最后一章，写出校验码和回滚步骤，并给出依据行号。',

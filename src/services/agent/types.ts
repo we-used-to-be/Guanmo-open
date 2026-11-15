@@ -53,6 +53,7 @@ export interface AgentStep {
   toolArgs?: Record<string, unknown>
   /** 模型为用户提供的、尚未执行的行动说明；仅用于过程展示。 */
   actionMessage?: string
+  reused?: boolean
   timestamp: number
   progressStage?: AgentProgressStage
 }
@@ -101,6 +102,7 @@ export interface AgentRunRequest {
   hasPrefetchedMemoryLookup?: boolean
   prefetchedMemory?: { query: string; result: string; topK: number; categories?: readonly string[]; sources?: ChatMessageSource[] }
   hasFileReadingEvidence?: boolean
+  preferFileEvidence?: boolean
   signal?: AbortSignal
   temperature?: number
   onStep?: (step: AgentStep) => void
@@ -127,6 +129,7 @@ export type RoutingReasonCode =
   | 'regex_match'
   | 'classifier'
   | 'context_signal'
+  | 'attachment_context_sufficient'
   | 'manual_override'
   | 'continuation'
   | 'weak_combo'

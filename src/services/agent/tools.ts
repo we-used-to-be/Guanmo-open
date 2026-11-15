@@ -31,6 +31,8 @@ import {
 import { loadReadingArtifactItemsPageCommand, loadReadingArtifactItemByKeyCommand } from './artifactCommands'
 import { toReadingArtifactMessageReference } from './readingArtifactReferences'
 import type { ReadingArtifactItemType } from '@/services/readingArtifactCenter'
+import { buildSemanticDocumentStructure } from '@/services/rag/semanticChunker'
+import { createExactContentHash } from '@/services/rag/contentHash'
 
 function validateString(value: unknown, name: string): string | null {
   if (!value || typeof value !== 'string') {
@@ -167,6 +169,15 @@ function getOpenTabByPath(path: string) {
   return useEditorStore.getState().tabs.find(
     (tab) => tab.filePath && normalizeFilePath(tab.filePath) === normalizeFilePath(path)
   )
+}
+
+export async function attachmentVersionMatches(path: unknown, version: unknown): Promise<boolean> {
+  if (typeof path !== 'string' || typeof version !== 'string' || !getAgentScopeContext()?.contextTags.some(tag =>
+    tag.type === 'file' && tag.filePath && normalizeFilePath(tag.filePath) === normalizeFilePath(path))) return false
+  try {
+    const content = getOpenTabByPath(path)?.content ?? await readRememberedMarkdownFileForOpen(path)
+    return await createExactContentHash(content) === version
+  } catch { return false }
 }
 
 function getLatestEditForTab(tabId: string) {
@@ -500,11 +511,82 @@ export function registerBuiltinTools() {
   })
 
   registerTool({
+    name: 'read_attachment',
+    description: '只读本轮作为文件标签添加的附件；不接受选区、文件夹或未授权路径，不能修改文件。先用 outline 查看 Markdown 标题，再选择 section 读章节；无标题或读取标题前正文时用 range。无法按标题名称自动消除歧义，重名标题须按目录行号区分。结果可能截断，未读内容不能当作原文。',
+    parameters: [
+      { name: 'path', type: 'string', description: '本轮文件附件的绝对路径；选区、文件夹和其他路径不接受', required: true },
+      { name: 'mode', type: 'string', description: '只接受 outline（目录）、section（章节）或 range（按行读取）', required: true },
+      { name: 'cursor', type: 'number', description: 'outline 续页使用上次 nextCursor，必须为非负整数并同时提供 version；首页省略', required: false },
+      { name: 'headingLine', type: 'number', description: 'section 必填：目录返回的标题起始行；不能以标题名称替代', required: false },
+      { name: 'version', type: 'string', description: 'section、range 和目录续页必填：同一文件最近目录返回的版本；文件变化后须重新读取目录', required: false },
+      { name: 'startOffset', type: 'number', description: 'section 或 range 续读时使用上次 nextOffset；必须为整数且位于原章节或行范围内', required: false },
+      { name: 'startLine', type: 'number', description: 'range 必填：从 1 开始的正整数起始行，不得超出文件；续读保持相同范围', required: false },
+      { name: 'endLine', type: 'number', description: 'range 可选：不小于 startLine 的整数，包含该行；省略时读取至文件末尾，续读保持不变', required: false },
+    ],
+    execute: async (args) => {
+      const path = args.path
+      if (typeof path !== 'string' || !getAgentScopeContext()?.contextTags.some(tag =>
+        tag.type === 'file' && tag.filePath && normalizeFilePath(tag.filePath) === normalizeFilePath(path))) {
+        return '读取被拒绝：本轮没有授权该文件附件。'
+      }
+      if (args.mode !== 'outline' && args.mode !== 'section' && args.mode !== 'range') return '读取失败：mode 必须为 outline、section 或 range。'
+      try {
+        const tab = getOpenTabByPath(path)
+        const content = tab?.content ?? await readRememberedMarkdownFileForOpen(path)
+        const version = await createExactContentHash(content)
+        const { headings } = buildSemanticDocumentStructure(content)
+        if (args.mode === 'outline') {
+          if (args.cursor !== undefined && (typeof args.cursor !== 'number' || !Number.isInteger(args.cursor) || args.cursor < 0)) return '读取失败：目录游标无效。'
+          if (args.cursor !== undefined && args.version !== version) return '读取失败：文件已变化，请重新读取标题目录。'
+          const cursor = Math.min(typeof args.cursor === 'number' ? args.cursor : 0, headings.length)
+          const page: Array<{ title: string; depth: number; line: number; titleTruncated: boolean }> = []
+          for (const item of headings.slice(cursor, cursor + 40)) {
+            const entry = { title: item.text.slice(0, 120), depth: item.depth, line: item.startLine, titleTruncated: item.text.length > 120 }
+            if (JSON.stringify([...page, entry]).length > 2800) break
+            page.push(entry)
+          }
+          return JSON.stringify({ version, status: headings.length ? 'ok' : 'no_headings',
+            preambleEndLine: headings.length && headings[0].start > 0 ? headings[0].startLine - 1 : null,
+            headings: page, nextCursor: cursor + page.length < headings.length ? cursor + page.length : null })
+        }
+        if (args.version !== version) return '读取失败：文件版本不匹配，请重新读取标题目录。'
+        const heading = args.mode === 'section' ? headings.find(item => item.startLine === args.headingLine) : undefined
+        if (args.mode === 'section' && !heading) return '读取失败：标题行不存在，请重新读取标题目录。'
+        if (args.mode === 'range' && (typeof args.startLine !== 'number' || !Number.isInteger(args.startLine) || args.startLine < 1
+          || (args.endLine !== undefined && (typeof args.endLine !== 'number' || !Number.isInteger(args.endLine) || args.endLine < args.startLine)))) return '读取失败：正文行范围无效。'
+        const lines = content.split(/(?<=\n)/)
+        if (args.mode === 'range' && (args.startLine as number) > lines.length) return '读取失败：起始行超出文件。'
+        const rangeStart = heading?.start ?? lines.slice(0, (args.startLine as number) - 1).join('').length
+        const sectionEnd = heading ? headings.find(item => item.start > heading.start && item.depth <= heading.depth)?.start ?? content.length
+          : typeof args.endLine === 'number' ? lines.slice(0, args.endLine).join('').length : content.length
+        const start = args.startOffset === undefined ? rangeStart : args.startOffset
+        if (typeof start !== 'number' || !Number.isInteger(start) || start < rangeStart || start >= sectionEnd) return '读取失败：续读偏移不在指定范围内。'
+        const startLine = countLines(content.slice(0, start))
+        let end = Math.min(sectionEnd, start + 1200)
+        let result = ''
+        while (end > start) {
+          const part = content.slice(start, end)
+          result = JSON.stringify({ version, headingLine: heading?.startLine, nextOffset: end < sectionEnd ? end : null,
+            source: { kind: 'context_file', filePath: path, fileName: fileNameFromPath(path), title: (heading?.text ?? tab?.title ?? fileNameFromPath(path)).slice(0, 120),
+              contentHash: version, startLine, endLine: startLine + countLines(part.replace(/(?:\r\n|\r|\n)$/, '')) - 1, truncated: end < sectionEnd }, content: part })
+          if (result.length <= 3500 || end - start <= 1) break
+          end = start + Math.max(1, Math.floor((end - start) / 2))
+        }
+        return result
+      } catch (err) {
+        return `读取文件失败: ${err instanceof Error ? err.message : String(err)}`
+      }
+    },
+  })
+
+  registerTool({
     name: 'read_context_file',
     description: '按精确路径读取用户本轮或最近一次添加到聊天框的文件内容。若文件已在标签页打开，返回编辑器中的最新内容（包含尚未保存但已确认应用的修改）。用于总结、归纳或继续编辑已授权文件。',
     parameters: [
       { name: 'path', type: 'string', description: '要读取的文件绝对路径，必须是已添加到聊天框的文件，或位于已添加文件夹内', required: true },
       { name: 'maxLength', type: 'number', description: '最大返回字符数（1000-30000），默认 12000', required: false },
+      { name: 'startOffset', type: 'number', description: '从文件的 UTF-16 字符偏移开始读取；传 0 开始分段，续读使用上次返回的 nextOffset', required: false },
+      { name: 'startLine', type: 'number', description: '从指定的 1 起始行号开始分段读取；续读使用 nextOffset', required: false },
     ],
     execute: async (args) => {
       const err = validateString(args.path, 'path')
@@ -519,7 +601,30 @@ export function registerBuiltinTools() {
       }
 
       const openTab = getOpenTabByPath(path)
+      const rangeResult = (content: string, title: string, origin: string) => {
+        const lines = content.split(/(?<=\n)/)
+        const lineOffset = typeof args.startLine === 'number'
+          ? lines.slice(0, args.startLine - 1).join('').length : 0
+        const start = clampNumber(args.startOffset, 0, content.length, lineOffset)
+        const end = Math.min(content.length, start + Math.min(maxLength, 1200))
+        const part = content.slice(start, end)
+        const startLine = countLines(content.slice(0, start))
+        return JSON.stringify({
+          source: { kind: 'context_file', filePath: path, fileName: fileNameFromPath(path), title,
+            startLine, endLine: startLine + countLines(part) - 1, truncated: end < content.length,
+            totalLines: countLines(content) },
+          startOffset: start, nextOffset: end < content.length ? end : null,
+          origin, content: part,
+        })
+      }
+      if (args.startOffset !== undefined && (typeof args.startOffset !== 'number' || !Number.isInteger(args.startOffset) || args.startOffset < 0)) {
+        return '读取失败：startOffset 必须是非负整数。'
+      }
+      if (args.startLine !== undefined && (typeof args.startLine !== 'number' || !Number.isInteger(args.startLine) || args.startLine < 1 || args.startOffset !== undefined)) {
+        return '读取失败：startLine 必须是正整数，且不能与 startOffset 同时使用。'
+      }
       if (openTab) {
+        if (args.startOffset !== undefined || args.startLine !== undefined) return rangeResult(openTab.content, openTab.title, '当前打开标签页的最新编辑内容')
         const returnedContent = openTab.content.slice(0, maxLength)
         const truncated = openTab.content.length > maxLength
         return JSON.stringify({
@@ -539,6 +644,7 @@ export function registerBuiltinTools() {
 
       try {
         const content = await readRememberedMarkdownFileForOpen(path)
+        if (args.startOffset !== undefined || args.startLine !== undefined) return rangeResult(content, fileNameFromPath(path), '磁盘文件内容')
         const returnedContent = content.slice(0, maxLength)
         const truncated = content.length > maxLength
         return JSON.stringify({

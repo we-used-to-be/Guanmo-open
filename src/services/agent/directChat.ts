@@ -38,6 +38,7 @@ interface DirectChatOptions extends StreamAnswerOptions {
   startedAt?: number
   query: string
   enabled: boolean
+  preferFileEvidence?: boolean
   workspacePath: string | null
   prefetchedMemory?: AgentRunRequest['prefetchedMemory']
   sourceRegistry?: SourceReferenceRegistry
@@ -83,7 +84,7 @@ export async function streamDirectChat(options: DirectChatOptions): Promise<void
     if (cancelled()) return
     if (options.enabled && !unsupportedClients.has(options.client)) initAgent()
     const names = options.enabled && !unsupportedClients.has(options.client)
-      ? qualifyCoreReadTools(options.query, eligibility()) : []
+      ? qualifyCoreReadTools(options.query, eligibility()).filter(name => !options.preferFileEvidence || name !== 'search_knowledge') : []
     const tools = getToolsForLLM(names).map(tool => ({ ...tool, function: { ...tool.function,
       description: tool.function.name === 'search_memory'
         ? '检索已确认的个人或当前项目长期记忆。个人或项目事实、偏好或选择缺少依据时优先使用；个人建议或计划可按需使用。纯知识问答无需检索。'

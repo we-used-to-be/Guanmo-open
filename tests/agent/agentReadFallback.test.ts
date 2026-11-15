@@ -5,7 +5,10 @@ import { resolveRouterConfig } from '@/services/agent/routerConfig'
 import { semanticRoutingTriggers } from '@/services/agent/semanticRouter'
 import { setAgentScopeContext } from '@/services/aiScope'
 import * as executor from '@/services/agent/executor'
-import { registerTool } from '@/services/agent/toolRegistry'
+import { getTool, registerTool } from '@/services/agent/toolRegistry'
+import { registerBuiltinTools } from '@/services/agent/tools'
+import { createExactContentHash } from '@/services/rag/contentHash'
+import { useEditorStore } from '@/stores/editorStore'
 
 const mocks = vi.hoisted(() => ({
   chat: vi.fn<(request: ChatRequest) => Promise<ChatResponse>>(), database: true,
@@ -40,6 +43,88 @@ describe('read routing and bounded Agent fallback', () => {
     expect(decision.candidateTools).toContain('search_knowledge')
     expect(decision.candidateTools).not.toContain('read_context_file')
     expect(semanticRoutingTriggers(query, decision, {}, resolveRouterConfig())).toEqual([])
+  })
+
+  it('continues from an attachment outline to a cited section', async () => {
+    const path = 'C:/Temp/anonymous.md'
+    setAgentScopeContext({ contextTags: [{ id: 'file', type: 'file', title: '匿名', filePath: path, content: null, preview: '' }] })
+    registerTool({ name: 'read_attachment', description: 'anonymous', parameters: [
+      { name: 'path', type: 'string', description: 'path', required: true },
+      { name: 'mode', type: 'string', description: 'mode', required: true },
+      { name: 'headingLine', type: 'number', description: 'heading', required: false },
+      { name: 'version', type: 'string', description: 'version', required: false },
+    ], execute: async args => args.mode === 'outline'
+      ? JSON.stringify({ version: 'v', headings: [{ title: '目标', line: 20 }], nextCursor: null })
+      : JSON.stringify({ version: 'v', source: { filePath: path, fileName: 'anonymous.md', startLine: 20, endLine: 21, contentHash: 'v' }, content: '目标正文', nextOffset: null }) })
+    mocks.chat.mockResolvedValueOnce({ ...response('查看目录'), toolCalls: [{ id: 'a', name: 'read_attachment', args: { path, mode: 'outline' } }] })
+      .mockResolvedValueOnce({ ...response('读取章节'), toolCalls: [{ id: 'b', name: 'read_attachment', args: { path, mode: 'section', headingLine: 20, version: 'v' } }] })
+      .mockResolvedValueOnce(response('依据目标正文回答 [S1]'))
+    const decision = { ...makeRoutingDecision('解释附件', { hasOpenFile: true, hasFileAttachment: true }), mode: 'agent' as const,
+      candidateTools: ['read_attachment' as const], required: [] }
+    const result = await executor.runAgent({ query: '解释附件', routingDecision: decision, streamEnabled: false })
+    expect(result.steps.filter(step => step.type === 'observation' && step.toolName === 'read_attachment')).toHaveLength(2)
+    expect(result.answer).toContain('目标正文')
+    expect(result.sources?.some(source => source.startLine === 20)).toBe(true)
+  })
+
+  it('executes the real attachment tool, reuses a versioned result, and rejects it after an edit', async () => {
+    registerBuiltinTools()
+    const path = 'C:/Temp/anonymous.md', content = '## 目标\n匿名正文\n## 其他\n无关内容'
+    const version = await createExactContentHash(content)
+    const state = useEditorStore.getState()
+    const tab = { filePath: path, title: '匿名', content } as typeof state.tabs[number]
+    const getState = vi.spyOn(useEditorStore, 'getState').mockReturnValue({ ...state, tabs: [tab] })
+    setAgentScopeContext({ contextTags: [{ id: 'file', type: 'file', title: '匿名', filePath: path, content: null, preview: '' }] })
+    const registered = getTool('read_attachment')!
+    const execute = vi.fn(registered.execute)
+    registerTool({ ...registered, execute })
+    const section = { path, mode: 'section', headingLine: 1, version }
+    mocks.chat.mockResolvedValueOnce({ ...response('目录'), toolCalls: [{ id: 'a', name: 'read_attachment', args: { path, mode: 'outline' } }] })
+      .mockResolvedValueOnce({ ...response('章节'), toolCalls: [{ id: 'b', name: 'read_attachment', args: section }] })
+      .mockImplementationOnce(async () => ({ ...response('复用'), toolCalls: [{ id: 'c', name: 'read_attachment', args: section }] }))
+      .mockImplementationOnce(async () => {
+        getState.mockReturnValue({ ...state, tabs: [{ ...tab, content: `${content}已修改` }] })
+        return { ...response('文件已变'), toolCalls: [{ id: 'd', name: 'read_attachment', args: section }] }
+      }).mockResolvedValueOnce(response('仅依据已读取的原文回答 [S1]'))
+    const decision = { ...makeRoutingDecision('解释附件', { hasOpenFile: true, hasFileAttachment: true }), mode: 'agent' as const,
+      candidateTools: ['read_attachment' as const], required: [] }
+    try {
+      const result = await executor.runAgent({ query: '解释附件', routingDecision: decision, streamEnabled: false })
+      const observations = result.steps.filter(step => step.type === 'observation' && step.toolName === 'read_attachment')
+      expect(observations).toHaveLength(4)
+      expect(observations[1].content).toContain('匿名正文')
+      expect(observations[1].content).not.toContain('无关内容')
+      expect(observations[2].reused).toBe(true)
+      expect(observations[3].content).toContain('版本不匹配')
+      expect(execute).toHaveBeenCalledTimes(3)
+      expect(result.sources?.some(source => source.startLine === 1)).toBe(true)
+    } finally { getState.mockRestore() }
+  })
+
+  it('does not execute a late attachment call after cancellation', async () => {
+    registerBuiltinTools()
+    const path = 'C:/Temp/anonymous.md', content = '## 目标\n匿名正文'
+    const version = await createExactContentHash(content)
+    const state = useEditorStore.getState()
+    const getState = vi.spyOn(useEditorStore, 'getState').mockReturnValue({ ...state, tabs: [{ filePath: path, title: '匿名', content } as typeof state.tabs[number]] })
+    setAgentScopeContext({ contextTags: [{ id: 'file', type: 'file', title: '匿名', filePath: path, content: null, preview: '' }] })
+    const registered = getTool('read_attachment')!
+    const execute = vi.fn(registered.execute)
+    registerTool({ ...registered, execute })
+    const controller = new AbortController()
+    mocks.chat.mockResolvedValueOnce({ ...response('目录'), toolCalls: [{ id: 'a', name: 'read_attachment', args: { path, mode: 'outline' } }] })
+      .mockImplementationOnce(async () => {
+        controller.abort()
+        return { ...response('迟到章节'), toolCalls: [{ id: 'b', name: 'read_attachment', args: { path, mode: 'section', headingLine: 1, version } }] }
+      })
+    const decision = { ...makeRoutingDecision('解释附件', { hasOpenFile: true, hasFileAttachment: true }), mode: 'agent' as const,
+      candidateTools: ['read_attachment' as const], required: [] }
+    try {
+      const result = await executor.runAgent({ query: '解释附件', routingDecision: decision, streamEnabled: false, signal: controller.signal })
+      expect(execute).toHaveBeenCalledTimes(1)
+      const observations = result.steps.filter(step => step.type === 'observation' && step.toolName === 'read_attachment')
+      expect(observations.slice(1).every(step => !step.content.includes('匿名正文'))).toBe(true)
+    } finally { getState.mockRestore() }
   })
 
   it('does not mistake library lookup plus translation for selection-only translation', () => {

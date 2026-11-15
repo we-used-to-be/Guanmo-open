@@ -29,6 +29,7 @@ export function currentToolEligibilityContext(query: string, scope: {
     writeAllowed: true, // The existing per-tool scope and confirmation remain mandatory.
     hasSelection: tags.some(tag => tag.type === 'selection' && Boolean(tag.filePath)),
     hasReadableContext: tags.some(tag => Boolean(tag.filePath || tag.folderPath)),
+    hasFileAttachment: tags.some(tag => tag.type === 'file' && Boolean(tag.filePath)),
     hasEditTarget,
     memoryWriteRequested: shouldAllowMemoryWrite(query),
     webEnabled: useSettingsStore.getState().ai.webSearchEnabled,

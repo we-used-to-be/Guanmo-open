@@ -282,7 +282,7 @@ export function makeRoutingDecision(
   }
   const hasWeakCombo = weakKeywords.size >= 2 && weakCapabilities.size >= 2
 
-  const { mode, reasonCodes } = computeAgentMode(
+  const computedMode = computeAgentMode(
     mergedCandidates,
     mergedRequired,
     hasManualOverride,
@@ -291,6 +291,15 @@ export function makeRoutingDecision(
     hasCancelEdit,
     hasWeakCombo,
   )
+  let mode = computedMode.mode
+  let reasonCodes = computedMode.reasonCodes
+  if (appContext.hasFileAttachment && appContext.fileEvidenceComplete && !appContext.hasSelection
+    && !isDocRewrite && !isWebComp && !isLocalRes && !hasManualOverride && !hasContinuation
+    && !/(知识库|笔记库|文档库|资料库|库里|库中|库里面|本地资料|检索|搜索|查找|对照其他|对比其他)/.test(content)
+    && mergedRequired.every(capability => capability === 'file_read' || capability === 'knowledge')) {
+    mode = 'direct'
+    reasonCodes = ['attachment_context_sufficient']
+  }
 
   // 显式记忆写入添加到原因码
   if (explicitMemoryWriteIntent) {

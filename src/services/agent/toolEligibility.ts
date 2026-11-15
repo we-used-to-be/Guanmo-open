@@ -10,6 +10,7 @@ export interface ToolEligibilityContext {
   writeAllowed: boolean
   hasSelection: boolean
   hasReadableContext: boolean
+  hasFileAttachment?: boolean
   hasEditTarget: boolean
   memoryWriteRequested: boolean
   webEnabled: boolean
@@ -50,6 +51,7 @@ export function qualifyTool(name: string, context: ToolEligibilityContext): Tool
   if (name === 'save_memory' && !context.memoryWriteRequested) return 'blocked'
   if (name === 'read_selection_context' && !context.hasSelection) return 'needs_input'
   if (name === 'read_context_file' && !context.hasReadableContext) return 'needs_input'
+  if (name === 'read_attachment' && !context.hasFileAttachment) return 'needs_input'
   if (name === 'replace_current_tab_text' && !context.hasEditTarget) return 'needs_input'
   return 'available'
 }

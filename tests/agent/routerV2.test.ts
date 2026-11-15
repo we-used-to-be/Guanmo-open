@@ -27,6 +27,28 @@ beforeAll(() => {
 afterEach(() => vi.useRealTimers())
 
 describe('Router V2 uncertainty gate', () => {
+  it('offers attachment reading to the semantic route only for an ambiguous incomplete attachment', () => {
+    const context = { hasFileAttachment: true, hasOpenFile: true, hasContextTags: true, fileEvidenceComplete: false }
+    const decision = makeRoutingDecision('其中是什么意思？', context)
+    expect(semanticRoutingTriggers('其中是什么意思？', decision, context, config)).toContain('implicit_attachment')
+    const selectedFile = applySemanticRoute(decision, { intent: 'tools', toolCategories: ['file_read'], needsMemory: false, confidence: 0.8 })
+    expect(selectedFile.candidateTools).toContain('read_attachment')
+    expect(semanticRoutingTriggers('其中是什么意思？', decision, { ...context, fileEvidenceComplete: true }, config)).not.toContain('implicit_attachment')
+    expect(qualifyTool('read_attachment', { ...qualifyContext, hasFileAttachment: false })).toBe('needs_input')
+    expect(qualifyTool('read_attachment', { ...qualifyContext, hasFileAttachment: true })).toBe('available')
+  })
+  it('does not classify a mixed selection as an implicit file attachment request', () => {
+    const context = { hasFileAttachment: true, hasOpenFile: true, hasContextTags: true, hasSelection: true, fileEvidenceComplete: false }
+    const decision = makeRoutingDecision('其中是什么意思？', context)
+    expect(semanticRoutingTriggers('其中是什么意思？', decision, context, config)).not.toContain('implicit_attachment')
+  })
+  it('answers directly from complete attachment evidence while preserving explicit library lookup', () => {
+    const context = { hasFileAttachment: true, hasOpenFile: true, hasContextTags: true, fileEvidenceComplete: true }
+    expect(makeRoutingDecision('总结这个文件', context).mode).toBe('direct')
+    const library = makeRoutingDecision('搜索知识库并对照这个文件', context)
+    expect(library.mode).toBe('agent')
+    expect(library.candidateTools).toContain('search_knowledge')
+  })
   it.each(['你好', '什么是闭包？', '什么是记忆？', '解释一下证据的出处', '写一首春天的诗'])('does not send ordinary QA to a classifier: %s', query => {
     expect(semanticRoutingTriggers(query, makeRoutingDecision(query, {}), {}, config)).toEqual([])
   })
@@ -70,6 +92,21 @@ describe('Router V2 uncertainty gate', () => {
 })
 
 describe('One semantic result, no rule competition', () => {
+  it('respects a no-tool result for ambiguous attachment intent', async () => {
+    const context = { hasFileAttachment: true, hasOpenFile: true, hasContextTags: true, fileEvidenceComplete: false }
+    const rules = makeRoutingDecision('其中是什么意思？', context)
+    const result = await resolveSemanticRouting({ query: '其中是什么意思？', original: rules, context, config,
+      chat: vi.fn().mockResolvedValue(response({ intent: 'no_tool', toolCategories: [], needsMemory: false, confidence: 0.8 })) })
+    expect(result).toMatchObject({ status: 'no_tool', decision: { mode: 'direct', candidateTools: [] } })
+  })
+  it('preserves the attachment rule decision when semantic routing times out', async () => {
+    vi.useFakeTimers()
+    const context = { hasFileAttachment: true, hasOpenFile: true, hasContextTags: true, fileEvidenceComplete: false }
+    const rules = makeRoutingDecision('其中是什么意思？', context)
+    const pending = resolveSemanticRouting({ query: '其中是什么意思？', original: rules, context, config, chat: () => new Promise(() => {}) })
+    await vi.advanceTimersByTimeAsync(config.timeoutMs)
+    expect(await pending).toEqual({ decision: rules, status: 'timeout' })
+  })
   it('adopts selected categories directly, ignores self-reported confidence as authority', async () => {
     const rules = { ...original(), candidates: ['web' as const], required: ['web' as const], candidateTools: ['web_search' as const] }
     const chat = vi.fn().mockResolvedValue(response({ ...selected, confidence: 0.01 }))

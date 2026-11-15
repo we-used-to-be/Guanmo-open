@@ -111,6 +111,8 @@ describe('AI chat orchestration helpers', () => {
     expect(buildRoutingAppContext([selectionTag], true)).toEqual({
       hasRecentEdit: true,
       hasOpenFile: false,
+      hasFileAttachment: false,
+      fileEvidenceComplete: false,
       hasSelection: true,
       hasContextTags: true,
     })

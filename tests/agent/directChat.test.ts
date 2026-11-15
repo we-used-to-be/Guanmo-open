@@ -50,6 +50,12 @@ function setup(responses: Array<Partial<ChatResponse> | Error>) {
 const memoryCall = (args: Record<string, unknown> = { query: '安排' }) => ({ id: 'call-1', name: 'search_memory', args })
 
 describe('bounded Direct core tools', () => {
+  it('does not offer knowledge search when complete attachment evidence is preferred', async () => {
+    const s = setup([{ content: '基于附件回答' }])
+    await streamDirectChat({ ...s.options, preferFileEvidence: true })
+    expect(s.requests[0].tools?.map(tool => tool.function.name)).toEqual(['search_memory'])
+  })
+
   it('keeps ordinary answers to one request and a compact two-tool schema', async () => {
     const s = setup([{ content: '直接回答', usage: { promptTokens: 100, completionTokens: 5, totalTokens: 105 } }])
     await streamDirectChat(s.options)

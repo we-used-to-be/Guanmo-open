@@ -48,13 +48,15 @@ export interface ConversationRoutingPreparationInput {
   agentTaskContext?: AgentTaskContext | null
   hasRecentEditContext: boolean
   messages: ChatMessage[]
+  fileCoverage?: ReadingSourceCoverage
 }
 
 export function prepareConversationRouting(
   input: ConversationRoutingPreparationInput,
 ): RoutingDecision {
   const contextTags = input.contextTags || []
-  const appContext = buildRoutingAppContext(contextTags, input.hasRecentEditContext)
+  const appContext = buildRoutingAppContext(contextTags, input.hasRecentEditContext,
+    input.fileCoverage === 'document_full' || input.fileCoverage === 'section_chunks')
 
   return makeRoutingDecision(input.content.trim(), appContext, {
     forceAgent: input.forceAgent,

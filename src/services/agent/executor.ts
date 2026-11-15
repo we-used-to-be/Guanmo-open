@@ -2,7 +2,7 @@ import type { AgentConfig, AgentProgressStage, AgentStep, AgentResult, AgentRunR
 import type { ChatMessageSource, ModelMessage, ReadingArtifactMessageReference } from '@/services/ai/types'
 import { getAiClient, isAiReady } from '@/services/ai/aiClient'
 import { getAllTools, getTool, getToolDescriptions, getToolsForLLM } from './toolRegistry'
-import { registerBuiltinTools } from './tools'
+import { attachmentVersionMatches, registerBuiltinTools } from './tools'
 import { allowsCoreReadQuery, qualifyAgentCoreReadTools, qualifyCandidates, qualifyTool } from './toolEligibility'
 import { currentToolEligibilityContext } from './toolEligibilityContext'
 import { normalizeActionMessage, parseToolCall, stripToolCallJson } from './toolCallParser'
@@ -138,6 +138,8 @@ actionMessage 必须是简短的单行行动说明，只描述接下来要做的
 1. search_knowledge 可以检索本地知识库中已索引的文档，即使目标文件当前未打开、未添加到聊天框上下文，也可以调用它查询和回答。
 2. 不得仅因为用户没有添加文件 tag、文件未打开或当前上下文没有正文，就声称无法查询知识库；应先调用 search_knowledge 获取已索引片段。
 3. read_context_file 用于读取用户已添加到聊天框上下文的精确文件内容；文件未打开但已添加为上下文时，仍可以调用 read_context_file 读取磁盘内容。
+对于附件中的指定章节，优先使用已有原文；内容不完整时从已知行号 startLine 分段读取，并使用 nextOffset 续读。只根据实际读到的内容分析，区分推断和原文；不同版本的知识库片段不能冒充附件原文。
+附件目标不明确时，优先调用 read_attachment 的 outline 查看标题，再以 section 读取用户意图对应的标题；存在歧义时说明并询问，不要猜测。优先使用附件原文，不要仅因内容尚未定位而搜索知识库。
 4. 只有需要精确读取整份未授权文件、或需要修改文件时，才要求用户添加目标文件上下文；修改文件还必须目标文件已打开。
 5. 如果 search_knowledge 只返回片段而不足以完整总结整篇文章，应基于片段说明当前结论范围，并提示用户添加目标文件以读取完整原文。
 6. 用户询问具体日期、编号或名称时，先检查本轮已返回的全部知识库片段，定位直接包含目标条目的正文或表格行；不得仅按相关度顺序采用背景块，也不得用周目标、概述或验收替代具体条目。
@@ -465,6 +467,7 @@ function extractContextFileSourcesFromResult(result: string): ChatMessageSource[
       heading: typeof source.title === 'string' ? source.title : undefined,
       startLine: source.startLine,
       endLine: source.endLine,
+      ...(typeof source.contentHash === 'string' ? { contentHash: source.contentHash } : {}),
     }]
   } catch {
     return []
@@ -507,7 +510,7 @@ function extractSourcesFromToolResult(toolName: string, result: string): ChatMes
   }
   if (toolName === 'search_knowledge') return extractKnowledgeSourcesFromResult(result)
   if (toolName === 'read_selection_context') return extractSelectionContextSourcesFromResult(result)
-  if (toolName === 'read_context_file') return extractContextFileSourcesFromResult(result)
+  if (toolName === 'read_context_file' || toolName === 'read_attachment') return extractContextFileSourcesFromResult(result)
   if (toolName === 'web_search') return extractWebSourcesFromResult(result)
   return []
 }
@@ -523,7 +526,7 @@ function findSourceReferenceIdForToolPayload(
 ): string | undefined {
   const parsed = toolName === 'read_selection_context'
     ? { source: payload.source, chunks: [payload.chunk] }
-    : toolName === 'read_context_file'
+    : toolName === 'read_context_file' || toolName === 'read_attachment'
       ? { source: payload.source }
       : { results: [payload] }
   const source = extractSourcesFromToolResult(toolName, JSON.stringify(parsed))[0]
@@ -535,7 +538,7 @@ function annotateToolResultWithSourceReferences(
   result: string,
   registry: SourceReferenceRegistry,
 ): string {
-  if (!['search_memory', 'search_knowledge', 'read_selection_context', 'read_context_file', 'web_search'].includes(toolName)) {
+  if (!['search_memory', 'search_knowledge', 'read_selection_context', 'read_context_file', 'read_attachment', 'web_search'].includes(toolName)) {
     return result
   }
 
@@ -573,7 +576,7 @@ function annotateToolResultWithSourceReferences(
       }, null, 2)
     }
 
-    if (toolName === 'read_context_file' && isPlainObject(parsed.source)) {
+    if ((toolName === 'read_context_file' || toolName === 'read_attachment') && isPlainObject(parsed.source)) {
       const id = findSourceReferenceIdForToolPayload(toolName, parsed, registry)
       return JSON.stringify({
         ...parsed,
@@ -758,9 +761,9 @@ async function executeToolCalls(
     const readResults = await Promise.allSettled(
       regularReadCalls.map(async tc => {
         const cacheKey = buildToolCallKey(tc.name, tc.args)
-        const cached = qualifyTool(tc.name, currentToolEligibilityContext(userIntent)) === 'available'
-          ? readResultCache?.get(cacheKey) : undefined
-        if (cached) {
+        const available = qualifyTool(tc.name, currentToolEligibilityContext(userIntent)) === 'available'
+        const cached = available ? readResultCache?.get(cacheKey) : undefined
+        if (cached && (tc.name !== 'read_attachment' || await attachmentVersionMatches(tc.args.path, tc.args.version)) && !signal?.aborted) {
           const reused = await cached
           return {
             name: tc.name,
@@ -896,6 +899,7 @@ async function runAgentInternal({
   hasPrefetchedMemoryLookup = false,
   prefetchedMemory,
   hasFileReadingEvidence,
+  preferFileEvidence,
   signal,
   temperature,
   onStep,
@@ -982,7 +986,7 @@ async function runAgentInternal({
 
   const eligibilityContext = currentToolEligibilityContext(userIntent)
   const coreFallback = qualifyAgentCoreReadTools(rd, userIntent, eligibilityContext)
-  const qualified = qualifyCandidates([...selectedTools, ...coreFallback], eligibilityContext)
+  const qualified = qualifyCandidates([...selectedTools, ...coreFallback].filter(name => !preferFileEvidence || name !== 'search_knowledge'), eligibilityContext)
   const candidateTools = qualified.available
   const needsInput = [...new Set([...(rd?.needsInputTools || []), ...qualified.needsInput])]
   const hasBlockedTools = Boolean(rd?.blockedTools?.length || qualified.blocked.length)
@@ -1046,6 +1050,11 @@ async function runAgentInternal({
   const requiresKnowledgeSearch = requiredReadCapabilities.includes('knowledge') && Boolean(rd?.ruleScores?.some(score =>
     score.capability === 'knowledge' && score.signals.includes('classifier:knowledge_lookup')))
   const countsAsReadEvidence = (name: string) => !requiresKnowledgeSearch || name !== 'list_database_contents'
+  const hasReadEvidence = (name: string, result: string) => {
+    if (name !== 'read_attachment') return true
+    try { const value: unknown = JSON.parse(result); return isPlainObject(value) && isPlainObject(value.source) && typeof value.content === 'string' }
+    catch { return false }
+  }
   const unmetReadCapabilities = () => checkRequiredCapabilities(requiredReadCapabilities, successfulReadToolNames.filter(countsAsReadEvidence))
   let readRepairAttempted = false
   const selectionContextReadLevels = new Map<string, 1 | 2>()
@@ -1211,7 +1220,9 @@ async function runAgentInternal({
     if (remainingDeadlineMs() <= 0 || readRepairAttempted) return false
     const unmetCapabilities = unmetReadCapabilities()
     const repairTools = getRepairTools(unmetCapabilities)
-      .filter((name) => candidateTools.includes(name) && countsAsReadEvidence(name))
+      .filter((name) => name !== 'read_attachment'
+        && !(name === 'read_context_file' && calledToolNames.includes('read_attachment'))
+        && candidateTools.includes(name) && countsAsReadEvidence(name))
     // Repair retrieval with the search itself, not the neighboring inventory tool.
     const retrievalRepairTools = repairTools.filter(name =>
       !(name === 'list_memories' && repairTools.includes('search_memory'))
@@ -1270,7 +1281,7 @@ async function runAgentInternal({
 
     for (const { name, result, rawResult, executed, status } of repairResults) {
       rememberArtifactReferences(name, rawResult || result)
-      if (status === 'success' && isReadTool(name)) successfulReadToolNames.push(name)
+      if (status === 'success' && isReadTool(name) && hasReadEvidence(name, result)) successfulReadToolNames.push(name)
       if (executed !== false) {
         calledToolNames.push(name)
         toolCalls++
@@ -1493,6 +1504,7 @@ async function runAgentInternal({
 
     if (parsedToolCalls.some(({ name }) => (
       name === 'read_context_file'
+      || name === 'read_attachment'
       || name === 'read_selection_context'
       || name === 'replace_current_tab_text'
     ))) {
@@ -1515,7 +1527,7 @@ async function runAgentInternal({
     // 记录调用的工具
     for (const toolResult of toolResults) {
       const { name } = toolResult
-      if (toolResult.status === 'success' && isReadTool(name)) successfulReadToolNames.push(name)
+      if (toolResult.status === 'success' && isReadTool(name) && hasReadEvidence(name, toolResult.result)) successfulReadToolNames.push(name)
       const executed = toolResult.executed !== false
       if (executed) {
         calledToolNames.push(name)
@@ -1560,6 +1572,7 @@ async function runAgentInternal({
       rememberArtifactReferences(name, rawResult || result)
       pushStep({
         type: 'observation',
+        reused,
         content: result,
         toolName: name,
         timestamp: Date.now(),

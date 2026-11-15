@@ -87,6 +87,8 @@ export function getAgentProgressText(step: AgentStep, knowledgeActionMessage?: s
       return '正在写入长期记忆...'
     case 'read_context_file':
       return '正在读取上下文...'
+    case 'read_attachment':
+      return '正在读取附件标题或章节...'
     case 'read_selection_context':
       return '正在读取选区上下文...'
     case 'get_recent_context_tag':
@@ -125,6 +127,7 @@ export function getAgentToolLabel(toolName: string): string {
     web_search: '联网搜索',
     save_memory: '长期记忆写入',
     read_context_file: '上下文读取',
+    read_attachment: '附件标题或章节读取',
     read_selection_context: '选区上下文读取',
     get_recent_context_tag: '最近上下文标签读取',
     knowledge_stats: '知识库统计读取',
@@ -327,7 +330,7 @@ export function useAiChat() {
         }
       }
       if (contextTags && contextTags.length > 0) {
-        addTimelineItem({ type: 'local_search_start', label: '正在读取上下文' })
+        addTimelineItem({ type: 'local_search_start', label: '正在准备附件上下文' })
       }
       try {
         await persistAcceptedGlobalMessage()
@@ -367,6 +370,9 @@ export function useAiChat() {
         return
       }
       const { tagContext, tagMetadata, fileCoverage } = preparedContext
+      const preferFileEvidence = (fileCoverage === 'document_full' || fileCoverage === 'section_chunks')
+        && !/(知识库|笔记库|文档库|资料库|库里|库中|库里面|本地资料|检索|搜索|查找|对照其他|对比其他)/.test(content)
+        && !manualCapabilities?.includes('knowledge')
       const userMsg = { ...preparedContext.userMessage, id: initialUserMessage.id, timestamp: initialUserMessage.timestamp }
       const persistAndQueueMemory = async () => {
         if (useChatStore.getState().currentSessionId !== memorySourceSessionId) return
@@ -417,9 +423,11 @@ export function useAiChat() {
         agentTaskContext,
         hasRecentEditContext,
         messages,
+        fileCoverage,
       })
 
-      const routingContext = buildRoutingAppContext(contextTags, hasRecentEditContext)
+      const routingContext = buildRoutingAppContext(contextTags, hasRecentEditContext,
+        fileCoverage === 'document_full' || fileCoverage === 'section_chunks')
       const triggers = semanticRoutingTriggers(content, routingDecision, routingContext, routerConfig,
         messages.some(message => !message.hidden && message.role !== 'system'))
       let semanticStatus: Awaited<ReturnType<typeof resolveSemanticRouting>>['status'] | undefined
@@ -441,8 +449,8 @@ export function useAiChat() {
           contextTags: contextTags || [], editTargets: buildEditTargets(contextTags),
         })
         const qualified = qualifyCandidates([
-          ...routingDecision.candidateTools,
-          ...qualifyAgentCoreReadTools(routingDecision, content, qualificationContext),
+          ...routingDecision.candidateTools.filter(name => !preferFileEvidence || name !== 'search_knowledge'),
+          ...qualifyAgentCoreReadTools(routingDecision, content, qualificationContext).filter(name => !preferFileEvidence || name !== 'search_knowledge'),
         ], qualificationContext)
         routingDecision = {
           ...routingDecision, candidateTools: qualified.available, needsInputTools: qualified.needsInput, blockedTools: qualified.blocked,
@@ -623,6 +631,8 @@ export function useAiChat() {
             } else {
               setRagStatus('searching')
             }
+          } else if (event.type === 'observation' && step.reused) {
+            addTimelineItem({ type: 'local_search_found', label: `复用本轮${getAgentToolLabel(step.toolName || '')}结果` })
           } else if (knowledgeOutcome) {
             setRagStatus(knowledgeOutcome)
             if (knowledgeOutcome === 'found') {
@@ -637,7 +647,9 @@ export function useAiChat() {
           } else if (event.type === 'action' && event.toolName === 'read_selection_context') {
             addTimelineItem({ type: 'local_search_start', label: '正在读取选区上下文' })
           } else if (event.type === 'action' && event.toolName === 'read_context_file') {
-            addTimelineItem({ type: 'local_search_start', label: '正在读取上下文' })
+            addTimelineItem({ type: 'local_search_start', label: '正在读取附件文件' })
+          } else if (event.type === 'action' && event.toolName === 'read_attachment') {
+            addTimelineItem({ type: 'local_search_start', label: step.toolArgs?.mode === 'outline' ? '正在查看附件标题' : step.toolArgs?.mode === 'range' ? '正在读取附件正文范围' : '正在读取附件章节' })
           } else if (event.type === 'action' && event.toolName === 'replace_current_tab_text') {
             addTimelineItem({ type: 'local_search_start', label: '正在调用文档修改工具' })
           } else if (event.type === 'action' && event.toolName === 'web_search') {
@@ -720,7 +732,8 @@ export function useAiChat() {
           setAgentScopeContext({ contextTags: contextTags || [], editTargets, workspacePath })
           const result = await runAgent({
             ...agentRequest.request,
-            hasFileReadingEvidence: Boolean(fileCoverage && fileCoverage !== 'none'),
+            hasFileReadingEvidence: fileCoverage === 'document_full' || fileCoverage === 'section_chunks',
+            preferFileEvidence,
             diagnosticRunId: agentDiagnosticRunId,
           })
           diagnosticReason = result.reason
@@ -861,9 +874,9 @@ export function useAiChat() {
       let directKnowledgeChunks: Array<{ id: string; contentHash?: string | null }> = []
 
       // --- 轻量 RAG：仅在规则放行时检索已添加的 ContextTag 文件 ---
-      const shouldRag = routingDecision.selectionSource === 'semantic'
+      const shouldRag = !preferFileEvidence && (routingDecision.selectionSource === 'semantic'
         ? routingDecision.shouldLookupKnowledge
-        : shouldTriggerScopedRag(content.trim(), contextTags || [])
+        : shouldTriggerScopedRag(content.trim(), contextTags || []))
 
       if (shouldRag) {
         updateRequestMessage('正在检索本地知识库...')
@@ -986,6 +999,7 @@ export function useAiChat() {
           client,
           messages: finalMessages,
           query: content.trim(),
+          preferFileEvidence,
           startedAt: requestStartedAt,
           enabled: routerConfig.coreToolsEnabled && selectionRequestKind !== 'fast',
           workspacePath: workspacePath || null,

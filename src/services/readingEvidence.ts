@@ -14,7 +14,15 @@ export function buildReadingEvidence(markdown: string, query: string, budget: nu
   const { headings, chunks } = buildSemanticDocumentStructure(markdown)
   const normalizedQuery = query.toLowerCase()
   const namedHeadings = headings.filter(({ text }) => text.length >= 2 && normalizedQuery.includes(text.toLowerCase()))
-  const lastSection = /(?:最后一节|末节)/.test(query)
+  const identifiers = Array.from(query.matchAll(/\b([a-z]+\d+)\b/gi), match => match[1].toLowerCase())
+  const identifierHeadings = headings.filter(({ text }) => {
+    const id = text.match(/^([a-z]+\d+)(?=$|[\s.、:：-])/i)?.[1].toLowerCase()
+    return id && identifiers.includes(id)
+  })
+  if (!namedHeadings.length && identifierHeadings.length > 1) {
+    return { text: `【指定标题不唯一】请确认：${identifierHeadings.map(heading => `${heading.text}（第 ${heading.startLine} 行）`).join('；')}`, coverage: 'none' }
+  }
+  const lastSection = /(?:最后一节|末节|最后一个标题)/.test(query)
   const lastChapter = /(?:最后一章|末章)/.test(query)
   const topDepth = headings.reduce((depth, heading) => Math.min(depth, heading.depth), 6)
   const topHeadings = headings.filter(heading => heading.depth === topDepth)
@@ -24,7 +32,8 @@ export function buildReadingEvidence(markdown: string, query: string, budget: nu
   const chapters = chapterDepth === Infinity ? topHeadings : headings.filter(heading => heading.depth === chapterDepth)
   const ordinal = query.match(/第\s*([1-9]\d*)\s*章/)
   const targets = explicitWhole ? []
-    : lastSection ? headings.slice(-1)
+    : identifierHeadings.length && !namedHeadings.length ? identifierHeadings
+      : lastSection ? headings.slice(-1)
       : lastChapter ? chapters.slice(-1)
         : ordinal ? chapters.slice(Number(ordinal[1]) - 1, Number(ordinal[1])) : namedHeadings
   if (!explicitWhole && (ordinal || lastChapter || lastSection) && !targets.length) {
@@ -81,6 +90,7 @@ export function buildReadingEvidence(markdown: string, query: string, budget: nu
   return {
     text: [
       `【${scope}部分覆盖】已提供 ${covered.length}/${candidates.length} 个章节的摘录或标题。请仅依据下列材料作答，并说明覆盖限制。`,
+      ...(ranges.length === 1 ? [`目标范围：第 ${targets[0].startLine}–${markdown.slice(0, ranges[0].to).split('\n').length - (ranges[0].to < markdown.length ? 1 : 0)} 行。`] : []),
       ...covered.flat(),
     ].join('\n\n'),
     coverage: covered.length ? 'document_partial' : 'none',

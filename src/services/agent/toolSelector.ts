@@ -25,6 +25,7 @@ export type AgentToolName =
   | 'propose_create_markdown_note'
   | 'propose_create_reading_reminder'
   | 'read_context_file'
+  | 'read_attachment'
   | 'web_search'
   | 'get_current_time'
 
@@ -34,7 +35,7 @@ export const CAPABILITY_TOOLS: Readonly<Record<Capability, readonly AgentToolNam
   knowledge: ['search_knowledge', 'list_database_contents'],
   artifact_read: ['search_reading_artifacts', 'get_reading_artifact'],
   selection_context: ['read_selection_context'],
-  file_read: ['read_context_file'],
+  file_read: ['read_context_file', 'read_attachment'],
   file_write: ['list_current_edit_targets', 'replace_current_tab_text'],
   action: ['propose_save_reading_artifact', 'propose_create_markdown_note', 'propose_create_reading_reminder'],
   web: ['web_search'],
@@ -61,6 +62,7 @@ const READ_TOOLS: AgentToolName[] = [
   'read_selection_context',
   'list_current_edit_targets',
   'read_context_file',
+  'read_attachment',
   'web_search',
   'get_current_time',
 ]
@@ -171,6 +173,7 @@ export function getToolTokenBudget(toolName: string): number {
     read_selection_context: 1400,
     list_current_edit_targets: 1000,
     read_context_file: 4000,
+    read_attachment: 4000,
     web_search: 3000,
     get_current_time: 1000,
     save_memory: 1000,

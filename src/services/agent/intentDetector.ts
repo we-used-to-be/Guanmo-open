@@ -44,6 +44,8 @@ export interface AppContext {
   hasOpenFile?: boolean
   hasSelection?: boolean
   hasContextTags?: boolean
+  hasFileAttachment?: boolean
+  fileEvidenceComplete?: boolean
   hasRecentEdit?: boolean
   currentFilePath?: string
 }
@@ -327,7 +329,7 @@ function scoreCapability(
     score += 1
     signals.push('context:open_file')
   }
-  if (capability === 'file_read' && context.hasContextTags && !context.hasSelection && /(总结|解释|分析|概述|归纳|这篇|这个文件|文章|全文|内容)/.test(query)) {
+  if (capability === 'file_read' && context.hasFileAttachment && !context.hasSelection && !context.fileEvidenceComplete && /(总结|解释|分析|概述|归纳|这篇|这个文件|文章|全文|内容|附件|章节|标题)/.test(query)) {
     score += 2
     signals.push('context:tagged_file_read')
   }
