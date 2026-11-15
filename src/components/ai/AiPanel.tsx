@@ -398,12 +398,32 @@ export function AiPanel({ fullscreenDragHandleProps, productTourActive = false }
     return el.scrollHeight - el.scrollTop - el.clientHeight < 50
   }, [])
 
+  const scrollCompactReply = useCallback((container: HTMLElement, top: number) => {
+    if (streamAnimationFrameRef.current !== null) cancelAnimationFrame(streamAnimationFrameRef.current)
+    programmaticScrollUntilRef.current = Date.now() + STREAM_SCROLL_DURATION_MS + 120
+    if (prefersReducedMotion()) {
+      streamAnimationFrameRef.current = null
+      container.scrollTo({ top, behavior: 'instant' })
+      return
+    }
+    const startTop = container.scrollTop
+    const startTime = performance.now()
+    const animate = (time: number) => {
+      const progress = Math.max(0, Math.min(1, (time - startTime) / STREAM_SCROLL_DURATION_MS))
+      container.scrollTop = startTop + (top - startTop) * (1 - (1 - progress) ** 3)
+      streamAnimationFrameRef.current = progress < 1 ? requestAnimationFrame(animate) : null
+    }
+    streamAnimationFrameRef.current = requestAnimationFrame(animate)
+  }, [])
+
   useEffect(() => {
     streamingRef.current = streaming
     if (!streaming) {
       if (!fullscreenDragHandleProps) streamScrollInterruptedRef.current = false
-      if (streamAnimationFrameRef.current !== null) cancelAnimationFrame(streamAnimationFrameRef.current)
-      streamAnimationFrameRef.current = null
+      if (!fullscreenDragHandleProps && streamAnimationFrameRef.current !== null) {
+        cancelAnimationFrame(streamAnimationFrameRef.current)
+        streamAnimationFrameRef.current = null
+      }
     }
   }, [streaming, fullscreenDragHandleProps])
 
@@ -420,7 +440,7 @@ export function AiPanel({ fullscreenDragHandleProps, productTourActive = false }
         && (sendAnimationRef.current.phase !== 'waiting' || Date.now() >= programmaticScrollUntilRef.current)) {
         finishSendAnimation('cancelled')
       }
-      if (!streamingRef.current) return
+      if (!streamingRef.current && streamAnimationFrameRef.current === null) return
       if (streamAnimationFrameRef.current !== null) {
         cancelAnimationFrame(streamAnimationFrameRef.current)
         streamAnimationFrameRef.current = null
@@ -492,16 +512,21 @@ export function AiPanel({ fullscreenDragHandleProps, productTourActive = false }
           if (!compactReplyAnchoredRef.current && reply.getBoundingClientRect().height > container.clientHeight - COMPACT_REPLY_TOP_INSET_PX) {
             compactReplyAnchoredRef.current = true
             const top = Math.max(0, container.scrollTop + reply.getBoundingClientRect().top - container.getBoundingClientRect().top - container.clientTop - COMPACT_REPLY_TOP_INSET_PX)
-            programmaticScrollUntilRef.current = Date.now() + STREAM_SCROLL_DURATION_MS + 120
-            container.scrollTo({ top, behavior: prefersReducedMotion() ? 'instant' : 'smooth' })
+            scrollCompactReply(container, top)
           }
           return
         }
         if (streamingMessageIdRef.current !== null) {
           if (compactReplyAnchoredRef.current && streamingMessageIdRef.current === lastMessageKey) return
-          streamingMessageIdRef.current = null
-          programmaticScrollUntilRef.current = Date.now() + STREAM_SCROLL_DURATION_MS + 120
-          container.scrollTo({ top: container.scrollHeight, behavior: prefersReducedMotion() ? 'instant' : 'smooth' })
+          const reply = Array.from(container.querySelectorAll<HTMLElement>('[data-chat-message-id]'))
+            .find((element) => element.dataset.chatMessageId === streamingMessageIdRef.current)
+          const bottom = Math.max(0, container.scrollHeight - container.clientHeight)
+          const replyTop = reply
+            ? Math.max(0, container.scrollTop + reply.getBoundingClientRect().top - container.getBoundingClientRect().top - container.clientTop - COMPACT_REPLY_TOP_INSET_PX)
+            : bottom
+          compactReplyAnchoredRef.current = replyTop < bottom
+          if (!compactReplyAnchoredRef.current) streamingMessageIdRef.current = null
+          scrollCompactReply(container, Math.min(bottom, replyTop))
           return
         }
       }
@@ -555,7 +580,7 @@ export function AiPanel({ fullscreenDragHandleProps, productTourActive = false }
         scrollFrameRef.current = null
       }
     }
-  }, [visibleMessages, streaming, fullscreenDragHandleProps])
+  }, [visibleMessages, streaming, fullscreenDragHandleProps, scrollCompactReply])
 
   // 发送后的自动滚动完成后，再测量气泡并启动形变。
   useEffect(() => {
@@ -645,6 +670,10 @@ export function AiPanel({ fullscreenDragHandleProps, productTourActive = false }
     const currentDraft = chatState.draftInput
     const currentContextTags = chatState.contextTags
     if ((!currentDraft.trim() && currentContextTags.length === 0) || chatState.streaming) return
+    if (fullscreenDragHandleProps && streamAnimationFrameRef.current !== null) {
+      cancelAnimationFrame(streamAnimationFrameRef.current)
+      streamAnimationFrameRef.current = null
+    }
     if (source && sendMessageAnimationEnabled && !prefersReducedMotion()) {
       const sourceRect = source.getBoundingClientRect()
       const sourceX = sourceRect.left + sourceRect.width / 2
@@ -686,7 +715,7 @@ export function AiPanel({ fullscreenDragHandleProps, productTourActive = false }
     // 重置深度思考开关
     setReasoningMode('off')
     setResetManualToggle((prev) => prev + 1)
-  }, [clearSendAnimation, reasoningMode, sendMessage, sendMessageAnimationEnabled, setDraftInput, updateSendAnimation, visibleMessages.length])
+  }, [clearSendAnimation, fullscreenDragHandleProps, reasoningMode, sendMessage, sendMessageAnimationEnabled, setDraftInput, updateSendAnimation, visibleMessages.length])
 
   useEffect(() => {
     const handleShortcutSubmit = () => {

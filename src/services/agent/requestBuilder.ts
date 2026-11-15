@@ -15,6 +15,7 @@ export function buildRoutingAppContext(
     hasRecentEdit: hasRecentEditContext,
     hasOpenFile: contextTags.some((tag) => tag.type === 'file'),
     hasFileAttachment: contextTags.some((tag) => tag.type === 'file' && Boolean(tag.filePath)),
+    hasFolderAttachment: contextTags.some((tag) => tag.type === 'folder' && Boolean(tag.folderPath)),
     fileEvidenceComplete,
     hasSelection: contextTags.some((tag) => tag.type === 'selection'),
     hasContextTags: contextTags.length > 0,

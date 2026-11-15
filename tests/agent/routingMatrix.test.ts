@@ -1326,7 +1326,7 @@ describe('buildCandidateTools 工具映射', () => {
   })
 
   it('file_read 映射到文件和附件读取工具', () => {
-    expect(buildCandidateTools(['file_read'])).toEqual(['read_context_file', 'read_attachment'])
+    expect(buildCandidateTools(['file_read'])).toEqual(['read_context_file'])
   })
 
   it('selection_context 映射到 read_selection_context', () => {

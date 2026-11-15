@@ -43,6 +43,26 @@ function resultWithSteps(steps: AgentResult['steps'], sourceCount = 0): AgentRes
   }
 }
 
+function fullReadStep(startOffset: number, endOffset: number, totalLength: number, options: {
+  path?: string
+  version?: string
+  mode?: string
+} = {}): AgentResult['steps'][number] {
+  const path = options.path || 'C:\\Temp\\anonymous.md'
+  const version = options.version || 'version-1'
+  const mode = options.mode || 'full'
+  const content = 'x'.repeat(endOffset - startOffset)
+  return {
+    type: 'observation',
+    toolName: 'read_context_file',
+    content: JSON.stringify({
+      mode, version, totalLength, startOffset, endOffset, content,
+      source: { mode, filePath: path, version, contentHash: version, totalLength, startOffset, endOffset, startLine: 1, endLine: 1 },
+    }),
+    timestamp: startOffset + 1,
+  }
+}
+
 describe('阅读范围路由', () => {
   it('选区解释保持直答且不读取未授权文件', () => {
     const decision = makeRoutingDecision('解释这段内容', selectionContext)
@@ -97,6 +117,27 @@ describe('来源覆盖元数据', () => {
     }], 1)
     const presentation = buildScopedAgentResultPresentation(result, 1, 'document')
     expect(presentation.contextMeta.sourceCoverage).toBe('document_partial')
+  })
+
+  it('last page alone cannot claim full coverage; contiguous pages of one version can', () => {
+    const lastPage = resultWithSteps([fullReadStep(4, 8, 8)], 1)
+    expect(buildScopedAgentResultPresentation(lastPage, 1, 'document').contextMeta.sourceCoverage).toBe('document_partial')
+
+    const complete = resultWithSteps([fullReadStep(0, 4, 8), fullReadStep(4, 8, 8)], 1)
+    expect(buildScopedAgentResultPresentation(complete, 1, 'document').contextMeta.sourceCoverage).toBe('document_full')
+  })
+
+  it('gaps, mixed paths or versions, and section reads stay partial', () => {
+    const cases = [
+      [fullReadStep(0, 3, 8), fullReadStep(4, 8, 8)],
+      [fullReadStep(0, 4, 8), fullReadStep(4, 8, 8, { version: 'version-2' })],
+      [fullReadStep(0, 4, 8), fullReadStep(4, 8, 8, { path: 'C:\\Temp\\other.md' })],
+      [fullReadStep(0, 8, 8, { mode: 'section' })],
+    ]
+    for (const steps of cases) {
+      const result = resultWithSteps(steps, 1)
+      expect(buildScopedAgentResultPresentation(result, 1, 'document').contextMeta.sourceCoverage).toBe('document_partial')
+    }
   })
 
   it('工作区弱相关或空结果明确记录无来源', () => {

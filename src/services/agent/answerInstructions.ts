@@ -42,7 +42,7 @@ export const FILE_SUMMARY_ANSWER_PROMPT = `本轮是单文件总结。优先使�
 2. 信息缺口：内容不足、读取失败、截断、缺少负责人/接口/结论等都要明确说明。
 3. 后续操作建议：只给可追问或可继续阅读的建议，不要自动写回文档、保存记忆或更新知识库。
 
-如果 read_context_file 返回内容被截断，不得声称已覆盖全文；必须说明“当前总结基于已读取范围”。`
+只有 full 模式在同一路径、同一版本下从 UTF-16 偏移 0 连续读到 totalLength，且最后一页 nextOffset=null，才算覆盖全文；本轮标签上下文明示【全文原文覆盖】且文本未截断时也可视为完整。source.truncated 描述单页是否只含文件一部分；单页为 true 不代表累计分页仍不完整。存在缺页、版本不一致、只读 section/range 或 nextOffset 仍有值时，不得声称已覆盖全文，必须说明“当前总结基于已读取范围”。`
 
 export const SECTION_READING_ANSWER_PROMPT = `本轮要求阅读当前标题对应的章节。必须调用 read_selection_context，并以 Markdown heading/source offset 确定范围；优先使用 direction=after 的 Level 1，只有信息不足时才读取 Level 2。
 

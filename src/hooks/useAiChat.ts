@@ -15,6 +15,7 @@ import type { ContextTag } from '@/types/contextTag'
 import { readRememberedMarkdownFileForOpen } from '@/services/markdownFileOpenPolicy'
 import { isSameFilePath } from '@/services/pathIdentity'
 import { setAgentScopeContext } from '@/services/aiScope'
+import { isExplicitFullFileReadIntent } from '@/services/agent/intentDetector'
 import { resolveDirectRagSources, searchScopedKnowledge, shouldTriggerScopedRag, streamFinalAnswer } from '@/services/aiChatFlow'
 import { buildAgentFinalAnswerMessages, buildChatMessageTags, buildMessagesForModel, buildSupplementalAiContext, countRagSourcesInContext, createContextMeta, createUserChatMessage, resolveAiAnswerMode } from '@/services/aiChatMessages'
 import { prepareCompressedChatHistory } from '@/services/aiChatSummary'
@@ -49,6 +50,14 @@ import {
 } from '@/services/agent/sourceMetadata'
 import { READING_REMINDER_FEATURE_AVAILABLE } from '@/services/readingReminderFeature'
 import { finishAgentTrace, finishAgentTraceSpan, startAgentTrace, startAgentTraceSpan, type AgentTraceStatus } from '@/services/devAgentDiagnostics'
+
+function getContextFileReadLabel(mode: unknown): string {
+  if (mode === 'outline') return '查看文件标题目录'
+  if (mode === 'section') return '读取文件章节'
+  if (mode === 'range') return '读取文件行范围'
+  if (mode === 'full') return '读取文件全文'
+  return '读取文件内容'
+}
 
 export function getAgentProgressText(step: AgentStep, knowledgeActionMessage?: string): string {
   if (step.type === 'progress') {
@@ -86,7 +95,7 @@ export function getAgentProgressText(step: AgentStep, knowledgeActionMessage?: s
     case 'save_memory':
       return '正在写入长期记忆...'
     case 'read_context_file':
-      return '正在读取上下文...'
+      return `正在${getContextFileReadLabel(step.toolArgs?.mode)}...`
     case 'read_attachment':
       return '正在读取附件标题或章节...'
     case 'read_selection_context':
@@ -126,7 +135,7 @@ export function getAgentToolLabel(toolName: string): string {
     list_memories: '记忆库概览读取',
     web_search: '联网搜索',
     save_memory: '长期记忆写入',
-    read_context_file: '上下文读取',
+    read_context_file: '文件内容读取',
     read_attachment: '附件标题或章节读取',
     read_selection_context: '选区上下文读取',
     get_recent_context_tag: '最近上下文标签读取',
@@ -143,10 +152,17 @@ export function getAgentToolLabel(toolName: string): string {
   }[toolName] || `工具 ${toolName}`
 }
 
+function getFullReadSelectionPath(tags: ContextTag[], query: string, isDocumentRewrite: boolean): string | undefined {
+  if (isDocumentRewrite || !isExplicitFullFileReadIntent(query)
+    || tags.some((tag) => tag.type === 'file' || tag.type === 'folder')) return undefined
+  const selections = tags.filter((tag) => tag.type === 'selection' && typeof tag.filePath === 'string')
+  return selections.length === 1 ? selections[0].filePath || undefined : undefined
+}
+
 export function useAiChat() {
   const messages = useChatStore((s) => s.messages)
-  const streaming = useChatStore((s) => s.streaming)
   const summaryCache = useRef<Parameters<typeof prepareCompressedChatHistory>[0]['cache']['current']>(null)
+  const streaming = useChatStore((s) => s.streaming)
   const error = useChatStore((s) => s.error)
   const agentMode = useChatStore((s) => s.agentMode)
   const ragStatus = useChatStore((s) => s.ragStatus)
@@ -273,8 +289,8 @@ export function useAiChat() {
       const requestController = new AbortController()
       const requestSessionId = useChatStore.getState().currentSessionId
       const requestWorkspaceKey = normalizeMemoryScopeKey('project', workspacePath)
-      activeRequestRef.current = { id: requestId, assistantMessageId, cancelled: false }
       const readOpenDocuments = () => useEditorStore.getState().tabs
+      activeRequestRef.current = { id: requestId, assistantMessageId, cancelled: false }
       const isCurrentRequest = () => activeRequestRef.current?.id === requestId && !activeRequestRef.current.cancelled
         && useChatStore.getState().currentSessionId === requestSessionId
         && normalizeMemoryScopeKey('project', selectPrimaryWorkspacePath(useAppStore.getState())) === requestWorkspaceKey
@@ -445,8 +461,12 @@ export function useAiChat() {
       }
       if (routingDecision.mode === 'agent' || routingDecision.shouldLookupMemory) {
         initAgent()
+        const fullReadSelectionPath = getFullReadSelectionPath(
+          contextTags || [], routingDecision.inheritedOriginalRequest || content, routingDecision.isDocumentRewrite,
+        )
         const qualificationContext = currentToolEligibilityContext(content, {
           contextTags: contextTags || [], editTargets: buildEditTargets(contextTags),
+          fullReadSelectionPath,
         })
         const qualified = qualifyCandidates([
           ...routingDecision.candidateTools.filter(name => !preferFileEvidence || name !== 'search_knowledge'),
@@ -647,7 +667,7 @@ export function useAiChat() {
           } else if (event.type === 'action' && event.toolName === 'read_selection_context') {
             addTimelineItem({ type: 'local_search_start', label: '正在读取选区上下文' })
           } else if (event.type === 'action' && event.toolName === 'read_context_file') {
-            addTimelineItem({ type: 'local_search_start', label: '正在读取附件文件' })
+            addTimelineItem({ type: 'local_search_start', label: `正在${getContextFileReadLabel(step.toolArgs?.mode)}` })
           } else if (event.type === 'action' && event.toolName === 'read_attachment') {
             addTimelineItem({ type: 'local_search_start', label: step.toolArgs?.mode === 'outline' ? '正在查看附件标题' : step.toolArgs?.mode === 'range' ? '正在读取附件正文范围' : '正在读取附件章节' })
           } else if (event.type === 'action' && event.toolName === 'replace_current_tab_text') {
@@ -729,7 +749,10 @@ export function useAiChat() {
         const { editTargets, originalRequest: contextOriginalRequest } = agentRequest
 
         try {
-          setAgentScopeContext({ contextTags: contextTags || [], editTargets, workspacePath })
+          const fullReadSelectionPath = getFullReadSelectionPath(
+            contextTags || [], routingDecision.inheritedOriginalRequest || content, routingDecision.isDocumentRewrite,
+          )
+          setAgentScopeContext({ contextTags: contextTags || [], editTargets, workspacePath, fullReadSelectionPath })
           const result = await runAgent({
             ...agentRequest.request,
             hasFileReadingEvidence: fileCoverage === 'document_full' || fileCoverage === 'section_chunks',

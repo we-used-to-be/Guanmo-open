@@ -110,6 +110,17 @@ describe('Agent 短期任务上下文', () => {
     expect(continuation?.toolNames).toEqual(['web_search'])
   })
 
+  it('normalizes a historical file tool candidate before current-round requalification', () => {
+    const legacy = webSearchContext({
+      intent: ['file_read'],
+      requiredCapabilities: ['file_read'],
+      candidateToolNames: ['read_attachment'] as unknown as AgentTaskContext['candidateToolNames'],
+      usedToolNames: ['read_attachment'] as unknown as AgentTaskContext['usedToolNames'],
+      originalRequest: '读取匿名文件',
+    })
+    expect(resolveAgentContextContinuation('继续', legacy)?.toolNames).toEqual(['read_context_file'])
+  })
+
   it('工具返回失败结果时记录失败状态', () => {
     const context = createAgentTaskContext({
       originalRequest: '搜索 React 19 新特性',

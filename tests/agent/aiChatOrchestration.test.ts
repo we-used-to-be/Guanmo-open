@@ -86,7 +86,9 @@ describe('AI chat orchestration helpers', () => {
       selection.registry,
       'read_context_file',
       JSON.stringify({
-        source: { filePath: 'C:\\Temp\\anonymous.md', fileName: 'anonymous.md', startLine: 1, endLine: 20 },
+        mode: 'full', version: 'v', totalLength: 20, startOffset: 0, endOffset: 20, content: 'x'.repeat(20),
+        source: { mode: 'full', version: 'v', filePath: 'C:\\Temp\\anonymous.md', fileName: 'anonymous.md', startLine: 1, endLine: 20,
+          totalLength: 20, startOffset: 0, endOffset: 20 },
       }),
     )
 
@@ -112,6 +114,7 @@ describe('AI chat orchestration helpers', () => {
       hasRecentEdit: true,
       hasOpenFile: false,
       hasFileAttachment: false,
+      hasFolderAttachment: false,
       fileEvidenceComplete: false,
       hasSelection: true,
       hasContextTags: true,

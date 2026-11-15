@@ -1,7 +1,7 @@
 import type { ActionProposal, EditConfirmation } from '@/services/ai/types'
 import { decodePendingAction } from './actionProposal'
 import type { Capability } from './intentDetector'
-import type { AgentToolName } from './toolSelector'
+import { normalizeAgentToolName, normalizeAgentToolNames, type AgentToolName } from './toolSelector'
 import type { AgentProgressStage, AgentResult, AgentStep, AgentTaskContext } from './types'
 
 type PendingEditPayload = Omit<EditConfirmation, 'id' | 'messageId' | 'status'>
@@ -39,12 +39,14 @@ function normalizeContinuationQuery(query: string): string {
 }
 
 function uniqueToolNames(steps: AgentStep[], candidateToolNames: readonly AgentToolName[]): AgentToolName[] {
-  const candidates = new Set<string>(candidateToolNames)
-  return Array.from(new Set(
-    steps
-      .map((step) => step.toolName)
-      .filter((name): name is AgentToolName => Boolean(name && candidates.has(name))),
-  ))
+  const candidates = new Set(normalizeAgentToolNames(candidateToolNames))
+  return normalizeAgentToolNames(steps
+    .map((step) => step.toolName)
+    .filter((name): name is string => Boolean(name))
+    .filter((name) => {
+      const normalized = normalizeAgentToolName(name)
+      return Boolean(normalized && candidates.has(normalized))
+    }))
 }
 
 function summarizeAgentResult(result: AgentResult): string | undefined {
@@ -72,9 +74,9 @@ export function resolveAgentContextContinuation(
     return null
   }
 
-  const toolNames = context.usedToolNames.length > 0
+  const toolNames = normalizeAgentToolNames(context.usedToolNames.length > 0
     ? context.usedToolNames
-    : context.candidateToolNames
+    : context.candidateToolNames)
   if (context.intent.length === 0 || toolNames.length === 0) return null
 
   return {

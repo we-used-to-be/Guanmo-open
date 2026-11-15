@@ -15,6 +15,7 @@ interface AgentScopeContext {
   contextTags: ContextTag[]
   editTargets?: AgentEditTarget[]
   workspacePath?: string | null
+  fullReadSelectionPath?: string
 }
 
 let activeAgentScopeContext: AgentScopeContext | null = null

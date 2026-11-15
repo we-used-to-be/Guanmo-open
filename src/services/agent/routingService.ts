@@ -19,6 +19,7 @@ import {
   isLocalResearchIntent,
   isWebComparisonIntent,
   isFileSummaryIntent,
+  isExplicitFullFileReadIntent,
   isSectionReadingIntent,
   isDocumentRewriteIntent,
   isReminderCreationIntent,
@@ -147,10 +148,18 @@ export function makeRoutingDecision(
   // 意图检测
   const intentResult = detectIntentScores(content, appContext)
   const inheritedAgentContext = resolveAgentContextContinuation(content, agentTaskContext)
-  const selectionRequestKind = classifySelectionRequest(content, appContext)
+  const selectionOnly = Boolean(appContext.hasSelection && !appContext.hasFileAttachment && !appContext.hasFolderAttachment)
+  const selectionFullRead = selectionOnly
+    && !isDocumentRewriteIntent(content)
+    && isExplicitFullFileReadIntent(content)
+    && !isSectionReadingIntent(content, appContext)
+  const selectionRequestKind = selectionFullRead ? 'explicit_lookup' : classifySelectionRequest(content, appContext)
 
   // 分类器
   const isDocRewrite = isDocumentRewriteIntent(content)
+  const attachmentRoute = Boolean((appContext.hasFileAttachment || appContext.hasFolderAttachment) && !(appContext.hasSelection
+    && selectionRequestKind === 'fast' && /翻译/.test(content) && !isDocRewrite
+    && !/(并且|同时|然后|以及|还要|再.{0,4}(解释|分析|总结|对照|查|搜))/.test(content)))
   const isWebComp = isWebComparisonIntent(content)
   const isLocalRes = !isWebComp && isLocalResearchIntent(content)
   const isFileSum = !isWebComp && isFileSummaryIntent(content, appContext)
@@ -194,6 +203,10 @@ export function makeRoutingDecision(
     mergedCandidates = mergedCandidates.filter(capability => capability !== 'memory')
     mergedRequired = mergedRequired.filter(capability => capability !== 'memory')
   }
+  if (selectionFullRead) {
+    if (!mergedCandidates.includes('file_read')) mergedCandidates.push('file_read')
+    if (!mergedRequired.includes('file_read')) mergedRequired.push('file_read')
+  }
   if (isSectionReading) {
     mergedCandidates = mergedCandidates.filter((capability) => capability !== 'knowledge' && capability !== 'file_read')
     mergedRequired = mergedRequired.filter((capability) => capability !== 'knowledge' && capability !== 'file_read')
@@ -201,6 +214,8 @@ export function makeRoutingDecision(
   const scopedShouldLookupKnowledge = shouldLookupKnowledge && !isSectionReading
   const readingScope = isSectionReading
     ? 'section'
+    : selectionFullRead
+      ? 'document'
     : appContext.hasSelection
       ? 'selection'
       : isFileSum
@@ -213,6 +228,7 @@ export function makeRoutingDecision(
   let candidateTools = inheritedAgentContext
     ? [...inheritedAgentContext.toolNames]
     : buildCandidateTools(mergedCandidates)
+  if (attachmentRoute || selectionFullRead) candidateTools.push('read_context_file')
 
   // 工具列表调整
   if (contextTagCount > 0 && candidateTools.includes('replace_current_tab_text')) {
@@ -293,12 +309,12 @@ export function makeRoutingDecision(
   )
   let mode = computedMode.mode
   let reasonCodes = computedMode.reasonCodes
-  if (appContext.hasFileAttachment && appContext.fileEvidenceComplete && !appContext.hasSelection
-    && !isDocRewrite && !isWebComp && !isLocalRes && !hasManualOverride && !hasContinuation
-    && !/(知识库|笔记库|文档库|资料库|库里|库中|库里面|本地资料|检索|搜索|查找|对照其他|对比其他)/.test(content)
-    && mergedRequired.every(capability => capability === 'file_read' || capability === 'knowledge')) {
-    mode = 'direct'
-    reasonCodes = ['attachment_context_sufficient']
+  if (attachmentRoute || selectionFullRead) {
+    mode = 'agent'
+    reasonCodes = [...reasonCodes,
+      ...(attachmentRoute ? [appContext.hasFileAttachment ? 'attachment_file' as const : 'attachment_folder' as const] : []),
+      ...(selectionFullRead ? ['selection_full_file_read' as const] : []),
+    ]
   }
 
   // 显式记忆写入添加到原因码

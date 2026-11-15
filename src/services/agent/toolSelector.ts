@@ -25,7 +25,6 @@ export type AgentToolName =
   | 'propose_create_markdown_note'
   | 'propose_create_reading_reminder'
   | 'read_context_file'
-  | 'read_attachment'
   | 'web_search'
   | 'get_current_time'
 
@@ -35,11 +34,29 @@ export const CAPABILITY_TOOLS: Readonly<Record<Capability, readonly AgentToolNam
   knowledge: ['search_knowledge', 'list_database_contents'],
   artifact_read: ['search_reading_artifacts', 'get_reading_artifact'],
   selection_context: ['read_selection_context'],
-  file_read: ['read_context_file', 'read_attachment'],
+  file_read: ['read_context_file'],
   file_write: ['list_current_edit_targets', 'replace_current_tab_text'],
   action: ['propose_save_reading_artifact', 'propose_create_markdown_note', 'propose_create_reading_reminder'],
   web: ['web_search'],
   time: ['get_current_time'],
+}
+
+const CURRENT_TOOL_NAMES = new Set<AgentToolName>([
+  ...Object.values(CAPABILITY_TOOLS).flat(),
+  'save_memory',
+])
+
+/** Normalize tool names stored by older in-memory Agent tasks before requalification. */
+export function normalizeAgentToolName(name: string): AgentToolName | undefined {
+  const normalized = name === 'read_attachment' ? 'read_context_file' : name
+  return CURRENT_TOOL_NAMES.has(normalized as AgentToolName) ? normalized as AgentToolName : undefined
+}
+
+export function normalizeAgentToolNames(names: readonly string[]): AgentToolName[] {
+  return Array.from(new Set(names.flatMap((name) => {
+    const normalized = normalizeAgentToolName(name)
+    return normalized ? [normalized] : []
+  })))
 }
 
 // 写入类工具（需要确认）
@@ -62,7 +79,6 @@ const READ_TOOLS: AgentToolName[] = [
   'read_selection_context',
   'list_current_edit_targets',
   'read_context_file',
-  'read_attachment',
   'web_search',
   'get_current_time',
 ]
@@ -173,7 +189,6 @@ export function getToolTokenBudget(toolName: string): number {
     read_selection_context: 1400,
     list_current_edit_targets: 1000,
     read_context_file: 4000,
-    read_attachment: 4000,
     web_search: 3000,
     get_current_time: 1000,
     save_memory: 1000,

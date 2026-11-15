@@ -14,6 +14,7 @@ import { isDatabaseReady } from '@/services/database/db'
 export function currentToolEligibilityContext(query: string, scope: {
   contextTags: ContextTag[]
   editTargets?: AgentEditTarget[]
+  fullReadSelectionPath?: string
 } | null = getAgentScopeContext()): ToolEligibilityContext {
   const tags = scope?.contextTags || []
   const tabs = useEditorStore.getState().tabs
@@ -28,7 +29,9 @@ export function currentToolEligibilityContext(query: string, scope: {
     readAllowed: true,
     writeAllowed: true, // The existing per-tool scope and confirmation remain mandatory.
     hasSelection: tags.some(tag => tag.type === 'selection' && Boolean(tag.filePath)),
-    hasReadableContext: tags.some(tag => Boolean(tag.filePath || tag.folderPath)),
+    hasReadableContext: tags.some(tag => (tag.type === 'file' && Boolean(tag.filePath))
+      || (tag.type === 'folder' && Boolean(tag.folderPath)))
+      || Boolean(scope?.fullReadSelectionPath),
     hasFileAttachment: tags.some(tag => tag.type === 'file' && Boolean(tag.filePath)),
     hasEditTarget,
     memoryWriteRequested: shouldAllowMemoryWrite(query),

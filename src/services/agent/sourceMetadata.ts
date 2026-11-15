@@ -104,16 +104,45 @@ export function resolveAgentAnswerSources(
 }
 
 function hasCompleteDocumentResult(steps: AgentStep[]): boolean {
-  return steps.some((step) => {
-    if (step.type !== 'observation' || step.toolName !== 'read_context_file') return false
+  const bodyGroups = new Map<string, { totalLength: number; intervals: Array<[number, number]> }>()
+  for (const step of steps) {
+    if (step.type !== 'observation' || step.toolName !== 'read_context_file') continue
     try {
-      const parsed = JSON.parse(step.content)
-      return isPlainObject(parsed)
-        && isPlainObject(parsed.source)
-        && parsed.source.truncated === false
+      const parsed: unknown = JSON.parse(step.content)
+      if (!isPlainObject(parsed) || parsed.mode !== 'full' || typeof parsed.content !== 'string' || !parsed.content.length) continue
+      if (!isPlainObject(parsed.source) || parsed.source.mode !== 'full' || typeof parsed.source.filePath !== 'string') continue
+      const version = typeof parsed.version === 'string' ? parsed.version : undefined
+      const sourceVersion = typeof parsed.source.version === 'string' ? parsed.source.version : parsed.source.contentHash
+      const start = parsed.startOffset
+      const end = parsed.endOffset
+      const totalLength = parsed.totalLength
+      if (!version || sourceVersion !== version
+        || typeof start !== 'number' || !Number.isInteger(start) || start < 0
+        || typeof end !== 'number' || !Number.isInteger(end) || end <= start
+        || typeof totalLength !== 'number' || !Number.isInteger(totalLength) || totalLength <= 0 || end > totalLength
+        || parsed.content.length !== end - start
+        || parsed.source.startOffset !== start || parsed.source.endOffset !== end || parsed.source.totalLength !== totalLength) {
+        continue
+      }
+      const normalizedPath = parsed.source.filePath.trim().replace(/\\/g, '/').toLowerCase()
+      const key = `${normalizedPath}\u0000${version}\u0000${totalLength}`
+      const group = bodyGroups.get(key) || { totalLength, intervals: [] }
+      group.intervals.push([start, end])
+      bodyGroups.set(key, group)
     } catch {
-      return false
+      // 非正文读取或被截断的 observation 不构成全文覆盖证据。
     }
+  }
+
+  if (bodyGroups.size === 0) return false
+  return Array.from(bodyGroups.values()).every(({ totalLength, intervals }) => {
+    intervals.sort((a, b) => a[0] - b[0])
+    let coveredUntil = 0
+    for (const [start, end] of intervals) {
+      if (start > coveredUntil) return false
+      coveredUntil = Math.max(coveredUntil, end)
+    }
+    return coveredUntil >= totalLength
   })
 }
 
