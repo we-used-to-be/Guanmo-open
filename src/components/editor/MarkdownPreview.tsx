@@ -5,7 +5,7 @@ import remarkMath from 'remark-math'
 import rehypeHighlight from 'rehype-highlight'
 import rehypeKatex from 'rehype-katex'
 import { Highlighter } from 'lucide-react'
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
+import { animate, AnimatePresence, motion, useMotionValue, useReducedMotion } from 'motion/react'
 import { createContext, forwardRef, isValidElement, lazy, memo, Suspense, useCallback, useContext, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { MarkdownImage } from './MarkdownImage'
@@ -2876,7 +2876,7 @@ export const MarkdownPreview = memo(forwardRef(function MarkdownPreview({
             // eslint-disable-next-line react-hooks/rules-of-hooks
             const base = useBlockLineBase()
             return (
-              <blockquote className="pl-4 border-l-4 border-gm-primary rounded-r-lg py-3 text-gm-text-secondary italic my-4" data-md-line={getNodeStartLine(node, base)} data-md-end-line={getNodeEndLine(node, base)}>
+              <blockquote className="pl-4 border-l-4 border-gm-primary rounded-r-lg py-3 text-gm-text-secondary my-4" data-md-line={getNodeStartLine(node, base)} data-md-end-line={getNodeEndLine(node, base)}>
                 {children}
               </blockquote>
             )
@@ -3216,44 +3216,86 @@ export const MarkdownPreview = memo(forwardRef(function MarkdownPreview({
       )}
       <AnimatePresence>
       {zoomImage && (
-        <motion.div
-          key="image-zoom"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-8"
-          initial={{ opacity: reducedMotion ? 1 : 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: reducedMotion ? 1 : 0 }}
-          transition={reducedMotion ? { duration: 0 } : { duration: 0.2 }}
-          onClick={() => setZoomImage(null)}
-        >
-          <button
-            type="button"
-            className="absolute right-5 top-5 flex h-9 w-9 items-center justify-center rounded-full bg-gm-surface text-gm-text shadow-lg"
-            onClick={() => setZoomImage(null)}
-            title="关闭"
-          >
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <path d="M18 6L6 18M6 6l12 12" />
-            </svg>
-          </button>
-          <motion.img
-            src={zoomImage.src}
-            alt={zoomImage.alt}
-            referrerPolicy="no-referrer"
-            loading="lazy"
-            decoding="async"
-            className="max-h-full max-w-full rounded-xl bg-gm-surface object-contain shadow-2xl"
-            initial={reducedMotion ? false : getImageZoomOrigin(zoomImage.origin)}
-            animate={{ x: 0, y: 0, scaleX: 1, scaleY: 1 }}
-            exit={reducedMotion ? {} : getImageZoomOrigin(zoomImage.origin)}
-            transition={reducedMotion ? { duration: 0 } : MORPHING_MOTION_TOKENS.surface}
-            onClick={(event) => event.stopPropagation()}
-          />
-        </motion.div>
+        <ImageZoom key="image-zoom" image={zoomImage} onClose={() => setZoomImage(null)} reducedMotion={!!reducedMotion} />
       )}
       </AnimatePresence>
     </div>
   )
 }))
+
+function ImageZoom({ image, onClose, reducedMotion }: {
+  image: { src: string; alt: string; origin?: { left: number; top: number; width: number; height: number; naturalWidth: number; naturalHeight: number } }
+  onClose: () => void
+  reducedMotion: boolean
+}) {
+  const [scale, setScale] = useState(1)
+  const targetScale = useRef(1)
+  const overlayRef = useRef<HTMLDivElement>(null)
+  const imageRef = useRef<HTMLImageElement>(null)
+  const imageScale = useMotionValue(1)
+  const x = useMotionValue(0)
+  const y = useMotionValue(0)
+  const changeScale = useCallback((factor: number, point?: { x: number; y: number }) => {
+    const next = Math.min(4, Math.max(0.5, targetScale.current * factor))
+    if (next === targetScale.current) return
+    targetScale.current = next
+    setScale(next)
+    const transition = reducedMotion ? { duration: 0 } : { type: 'spring' as const, stiffness: 300, damping: 32 }
+    const rect = imageRef.current?.getBoundingClientRect()
+    if (point && rect) {
+      const ratio = next / imageScale.get()
+      animate(x, x.get() + (point.x - (rect.left + rect.width / 2)) * (1 - ratio), transition)
+      animate(y, y.get() + (point.y - (rect.top + rect.height / 2)) * (1 - ratio), transition)
+    }
+    animate(imageScale, next, transition)
+  }, [imageScale, reducedMotion, x, y])
+
+  useEffect(() => {
+    const overlay = overlayRef.current
+    if (!overlay) return
+    const onWheel = (event: WheelEvent) => {
+      event.preventDefault()
+      changeScale(Math.exp(-event.deltaY * 0.002), { x: event.clientX, y: event.clientY })
+    }
+    overlay.addEventListener('wheel', onWheel, { passive: false })
+    return () => overlay.removeEventListener('wheel', onWheel)
+  }, [changeScale])
+
+  return (
+    <motion.div
+      ref={overlayRef}
+      className="fixed inset-0 z-50 flex items-center justify-center overflow-hidden bg-black/70 p-8"
+      initial={{ opacity: reducedMotion ? 1 : 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: reducedMotion ? 1 : 0 }}
+      transition={reducedMotion ? { duration: 0 } : { duration: 0.2 }}
+      onClick={onClose}
+    >
+      <button type="button" className="absolute right-5 top-5 z-10 flex h-9 w-9 items-center justify-center rounded-full bg-gm-surface text-gm-text shadow-lg" onClick={onClose} aria-label="关闭图片" title="关闭">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M18 6L6 18M6 6l12 12" /></svg>
+      </button>
+      <motion.div
+        className="flex max-h-full max-w-full items-center justify-center"
+        initial={reducedMotion ? false : getImageZoomOrigin(image.origin)}
+        animate={{ x: 0, y: 0, scaleX: 1, scaleY: 1 }}
+        exit={reducedMotion ? {} : getImageZoomOrigin(image.origin)}
+        transition={reducedMotion ? { duration: 0 } : MORPHING_MOTION_TOKENS.surface}
+        onClick={(event) => event.stopPropagation()}
+      >
+        <motion.img
+          ref={imageRef} src={image.src} alt={image.alt} referrerPolicy="no-referrer" loading="lazy" decoding="async"
+          className="max-h-[calc(100vh-64px)] max-w-[calc(100vw-64px)] rounded-xl bg-gm-surface object-contain shadow-2xl"
+          drag={scale > 1} dragMomentum={false} style={{ x, y, scale: imageScale, cursor: scale > 1 ? 'grab' : 'default' }}
+        />
+      </motion.div>
+      <div className="absolute bottom-5 z-10 flex items-center gap-2 rounded-full bg-gm-surface px-3 py-2 text-gm-text shadow-lg" onClick={(event) => event.stopPropagation()}>
+        <button type="button" className="flex h-8 w-8 items-center justify-center rounded-full p-0 leading-none" onClick={() => changeScale(1 / 1.25)} disabled={scale <= 0.5} aria-label="缩小图片">−</button>
+        <span className="min-w-12 text-center text-sm" aria-live="polite">{Math.round(scale * 100)}%</span>
+        <button type="button" className="flex h-8 w-8 items-center justify-center rounded-full p-0 leading-none" onClick={() => changeScale(1.25)} disabled={scale >= 4} aria-label="放大图片">+</button>
+      </div>
+    </motion.div>
+  )
+}
 
 function getImageZoomOrigin(origin?: { left: number; top: number; width: number; height: number; naturalWidth: number; naturalHeight: number }) {
   if (!origin || !origin.width || !origin.height) return { x: 0, y: 0, scaleX: 1, scaleY: 1 }

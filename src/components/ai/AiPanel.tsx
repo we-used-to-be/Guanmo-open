@@ -2397,7 +2397,7 @@ const ASSISTANT_MARKDOWN_COMPONENTS: Components = {
     )
   },
   blockquote: ({ children }) => (
-    <blockquote className="pl-3 border-l-3 border-gm-primary my-2 text-gm-text-secondary italic">
+    <blockquote className="pl-3 border-l-3 border-gm-primary my-2 text-gm-text-secondary">
       {children}
     </blockquote>
   ),
