@@ -24,10 +24,11 @@ import {
 } from '@/stores/appStore'
 import { useWorkspaceFileTree } from '@/hooks/useWorkspaceFileTree'
 import { useEditorStore } from '@/stores/editorStore'
+import { workspaceRelativePath } from '@/services/workspaceIdentity'
 
 describe('multi-root workspace state', () => {
   beforeEach(() => {
-    useAppStore.setState({ workspaceRoots: [] })
+    useAppStore.setState({ workspaceRoots: [], workspaceRelinkRecovery: {} })
     useEditorStore.setState({ tabs: [], activeTabId: null, recentFiles: [], favorites: [] })
     listDirectory.mockReset()
   })
@@ -36,6 +37,52 @@ describe('multi-root workspace state', () => {
     expect(normalizeWorkspacePath('D:\\Notes')).toBe('d:/notes')
     expect(normalizeWorkspacePath('d:/Notes/')).toBe('d:/notes')
     expect(normalizeWorkspacePath('\\\\?\\D:\\Notes\\')).toBe('d:/notes')
+  })
+
+  it('替换根路径保留身份，拒绝重叠和过期请求', () => {
+    useAppStore.getState().addWorkspaceRoot('D:/old')
+    useAppStore.getState().addWorkspaceRoot('E:/other')
+    const [root, other] = useAppStore.getState().workspaceRoots
+    expect(useAppStore.getState().replaceWorkspaceRoot(root.id, 'D:/old', 'E:/other/nested')).toBe(false)
+    expect(useAppStore.getState().replaceWorkspaceRoot(root.id, 'D:/old', 'F:/new')).toBe(true)
+    expect(useAppStore.getState().workspaceRoots).toEqual([expect.objectContaining({ id: root.id, path: 'F:/new' }), other])
+    expect(useAppStore.getState().workspaceRelinkRecovery[root.id]).toEqual({ oldPath: 'D:/old', newPath: 'F:/new' })
+    expect(useAppStore.getState().replaceWorkspaceRoot(root.id, 'D:/old', 'G:/stale')).toBe(false)
+  })
+
+  it('未完成迁移的重试信息随工作区持久化', async () => {
+    useAppStore.getState().addWorkspaceRoot('D:/old')
+    const root = useAppStore.getState().workspaceRoots[0]
+    useAppStore.getState().replaceWorkspaceRoot(root.id, root.path, 'D:/new')
+    const saved = localStorage.getItem('guanmo-app')!
+    useAppStore.setState({ workspaceRoots: [], workspaceRelinkRecovery: {} })
+    localStorage.setItem('guanmo-app', saved)
+    await useAppStore.persist.rehydrate()
+    expect(useAppStore.getState().workspaceRelinkRecovery[root.id]).toEqual({ oldPath: 'D:/old', newPath: 'D:/new' })
+    useAppStore.getState().removeWorkspaceRoot(root.id)
+    expect(useAppStore.getState().workspaceRelinkRecovery[root.id]).toBeUndefined()
+  })
+
+  it('根内相对路径按路径段识别并拒绝穿越、同名前缀和不同磁盘', () => {
+    expect(workspaceRelativePath('D:\\Notes', 'd:\\notes\\子目录\\A.md')).toBe('子目录/A.md')
+    expect(workspaceRelativePath('D:\\Notes', 'D:\\Notes2\\A.md')).toBeNull()
+    expect(workspaceRelativePath('D:\\Notes', 'D:\\Notes\\..\\A.md')).toBeNull()
+    expect(workspaceRelativePath('D:\\', 'D:\\A.md')).toBe('A.md')
+    expect(workspaceRelativePath('\\\\server\\share', '\\\\?\\UNC\\server\\share\\a.md')).toBe('a.md')
+    expect(workspaceRelativePath('D:\\Notes', 'E:\\Notes\\A.md')).toBeNull()
+  })
+
+  it('根目录替换后忽略旧路径迟到的目录结果', async () => {
+    let finishOld!: (value: Array<{ name: string; isDirectory: boolean }>) => void
+    listDirectory.mockImplementation((path: string) => path === 'D:/old' ? new Promise((resolve) => { finishOld = resolve }) : Promise.resolve([{ name: 'new.md', isDirectory: false }]))
+    useAppStore.getState().addWorkspaceRoot('D:/old')
+    const root = useAppStore.getState().workspaceRoots[0]
+    const { result } = renderHook(() => useWorkspaceFileTree())
+    await waitFor(() => expect(finishOld).toBeDefined())
+    act(() => { expect(useAppStore.getState().replaceWorkspaceRoot(root.id, root.path, 'D:/new')).toBe(true) })
+    await waitFor(() => expect(result.current.workspaceTrees[root.id]?.nodes[0]?.name).toBe('new.md'))
+    await act(async () => { finishOld([{ name: 'old.md', isDirectory: false }]); await Promise.resolve() })
+    expect(result.current.workspaceTrees[root.id]?.nodes[0]?.name).toBe('new.md')
   })
 
   it('migrates the legacy workspacePath into the first root', () => {

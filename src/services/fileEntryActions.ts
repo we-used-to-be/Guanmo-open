@@ -35,6 +35,30 @@ export async function renameFileEntry(path: string, nextName: string): Promise<s
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new Event('guanmo:workspace-refresh'))
   }
+  try {
+    const [{ prepareReadingRelinkBatch, commitReadingRelinkBatch }, { useReadingMarksStore }, { useReadingArtifactsStore }, { toast }] = await Promise.all([
+      import('@/services/readingArtifactCenter'), import('@/stores/readingMarksStore'), import('@/stores/readingArtifactsStore'), import('@/services/toast'),
+    ])
+    if (useEditorStore.getState().tabs.some((tab) => tab.modified && isSameFilePath(tab.filePath, nextPath))) {
+      throw new Error('文件有未保存草稿')
+    }
+    const groups = await prepareReadingRelinkBatch(path, nextPath)
+    if (useEditorStore.getState().tabs.some((tab) => tab.modified && isSameFilePath(tab.filePath, nextPath))) throw new Error('文件有未保存草稿')
+    const available = groups.filter((group) => group.locations.some((entry) => entry.anchor))
+    if (available.length) {
+      const updated = await commitReadingRelinkBatch(available)
+      for (const result of updated) {
+        if (result.kind === 'mark') useReadingMarksStore.getState().applyRelink(path, result.mark)
+        else useReadingArtifactsStore.getState().applyRelink(result.artifact)
+      }
+    }
+    if (groups.some((group) => group.locations.some((entry) => !entry.anchor))) {
+      toast.warning(`部分来源无法定位，请在阅读成果中重新关联：${path} → ${nextPath}`)
+    }
+  } catch (error) {
+    const { toast } = await import('@/services/toast')
+    toast.warning(`文件已重命名，来源同步未完成，请在阅读成果中重试：${path} → ${nextPath}（${error instanceof Error ? error.message : String(error)}）`)
+  }
   return nextPath
 }
 

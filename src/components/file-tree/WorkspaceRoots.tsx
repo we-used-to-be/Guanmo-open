@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
+import { createPortal } from 'react-dom'
 import { FileTree } from '@/components/file-tree/FileTree'
 import { isTauri } from '@/hooks/useTauri'
 import { useWorkspaceFileTree } from '@/hooks/useWorkspaceFileTree'
@@ -8,6 +9,10 @@ import { indexWorkspaceDocuments } from '@/services/workspaceIndex'
 import { toast } from '@/services/toast'
 import { getRuntimeCapabilities } from '@/services/runtimeCapabilities'
 import type { FileNode } from '@/services/fileTree'
+import { normalizeWorkspacePath } from '@/services/workspaceIdentity'
+import type { WorkspaceRelinkFile } from '@/services/readingArtifactCenter'
+import { useAppStore } from '@/stores/appStore'
+import { isSameFilePath } from '@/services/pathIdentity'
 import { TreeCollapse } from './TreeCollapse'
 
 interface WorkspaceRootsProps {
@@ -65,6 +70,7 @@ function PlusIcon() {
 }
 
 export function WorkspaceRoots({ onOpenFile }: WorkspaceRootsProps) {
+  const workspaceRelinkRecovery = useAppStore((state) => state.workspaceRelinkRecovery)
   const {
     workspaceRoots,
     workspaceTrees,
@@ -79,9 +85,21 @@ export function WorkspaceRoots({ onOpenFile }: WorkspaceRootsProps) {
   const [searchQuery, setSearchQuery] = useState('')
   const [debouncedQuery, setDebouncedQuery] = useState('')
   const [searchPanelHeight, setSearchPanelHeight] = useState<number | null>(null)
+  const [relocation, setRelocation] = useState<{ id: string; oldPath: string; newPath: string; files: WorkspaceRelinkFile[]; selected: string[]; busy: boolean; committing?: boolean; rootReplaced: boolean; error?: string } | null>(null)
+  const relocationSequence = useRef(0)
   const panelRef = useRef<HTMLDivElement>(null)
   const reducedMotion = useReducedMotion() ?? false
   const browserFileSystem = getRuntimeCapabilities().browserFileSystem
+
+  useEffect(() => () => { relocationSequence.current += 1 }, [])
+  useEffect(() => {
+    if (!relocation) return
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !relocation.committing) { event.preventDefault(); relocationSequence.current += 1; setRelocation(null) }
+    }
+    document.addEventListener('keydown', onKey, true)
+    return () => document.removeEventListener('keydown', onKey, true)
+  }, [relocation])
 
   useEffect(() => {
     const timer = window.setTimeout(() => setDebouncedQuery(searchQuery), 250)
@@ -89,7 +107,7 @@ export function WorkspaceRoots({ onOpenFile }: WorkspaceRootsProps) {
   }, [searchQuery])
 
   const workspaceFiles = useMemo(() => (
-    workspaceRoots.flatMap((root) => collectWorkspaceFiles(workspaceTrees[root.id]?.nodes ?? [], root.name))
+    workspaceRoots.flatMap((root) => collectWorkspaceFiles(normalizeWorkspacePath(workspaceTrees[root.id]?.path) === normalizeWorkspacePath(root.path) ? workspaceTrees[root.id]?.nodes ?? [] : [], root.name))
   ), [workspaceRoots, workspaceTrees])
 
   const searchResults = useMemo(() => {
@@ -173,6 +191,83 @@ export function WorkspaceRoots({ onOpenFile }: WorkspaceRootsProps) {
     setSummary(rootId, null)
     toast.success('已移除工作区，本地文件未删除')
   }, [removeWorkspace, setSummary])
+
+  const beginRelocation = useCallback(async (id: string, oldPath: string) => {
+    const sequence = ++relocationSequence.current
+    try {
+      const newPath = await pickDirectory()
+      if (!newPath || sequence !== relocationSequence.current) return
+      setRelocation({ id, oldPath, newPath, files: [], selected: [], busy: true, rootReplaced: false })
+      const { prepareWorkspaceRelink } = await import('@/services/readingArtifactCenter')
+      const files = await prepareWorkspaceRelink(oldPath, newPath, () => sequence !== relocationSequence.current)
+      if (sequence === relocationSequence.current) setRelocation((current) => current ? { ...current, files, busy: false } : current)
+    } catch (error) {
+      if (sequence === relocationSequence.current) setRelocation((current) => current ? { ...current, busy: false, error: error instanceof Error ? error.message : String(error) } : current)
+    }
+  }, [])
+
+  const confirmRelocation = useCallback(async () => {
+    if (!relocation || relocation.busy) return
+    setRelocation((current) => current ? { ...current, busy: true, committing: true, error: undefined } : current)
+    const files = relocation.files.filter((file) => relocation.selected.includes(file.relativePath))
+    const editorModule = await import('@/stores/editorStore').catch(() => null)
+    if (!editorModule) { setRelocation((current) => current ? { ...current, busy: false, committing: false, error: '无法检查未保存草稿，请重试' } : current); return }
+    const { useEditorStore } = editorModule
+    const dirty = useEditorStore.getState().tabs.some((tab) => tab.modified && files.some((file) => file.groups.some((group) => group.locations.some((entry) => isSameFilePath(tab.filePath, entry.candidate.displayPath)))))
+    if (dirty) { setRelocation((current) => current ? { ...current, busy: false, committing: false, error: '候选文件有未保存草稿，请先处理草稿' } : current); return }
+    const currentRoot = useAppStore.getState().workspaceRoots.find((root) => root.id === relocation.id)
+    if (!currentRoot || normalizeWorkspacePath(currentRoot.path) !== normalizeWorkspacePath(relocation.rootReplaced ? relocation.newPath : relocation.oldPath)) {
+      setRelocation((current) => current ? { ...current, busy: false, committing: false, error: '工作区已变化，请重新选择' } : current)
+      return
+    }
+    if (!relocation.rootReplaced && !useAppStore.getState().replaceWorkspaceRoot(relocation.id, relocation.oldPath, relocation.newPath)) {
+      setRelocation((current) => current ? { ...current, busy: false, committing: false, error: '新位置与其他工作区重叠或工作区已变化' } : current)
+      return
+    }
+    setRelocation((current) => current ? { ...current, busy: true, rootReplaced: true, error: undefined } : current)
+    try {
+      const [{ commitWorkspaceRelink }, { useReadingMarksStore }, { useReadingArtifactsStore }] = await Promise.all([
+        import('@/services/readingArtifactCenter'), import('@/stores/readingMarksStore'), import('@/stores/readingArtifactsStore'),
+      ])
+      const updated = await commitWorkspaceRelink(relocation.oldPath, relocation.newPath, files)
+      for (const entry of updated) {
+        if (entry.result.kind === 'mark') useReadingMarksStore.getState().applyRelink(entry.oldPath, entry.result.mark)
+        else useReadingArtifactsStore.getState().applyRelink(entry.result.artifact)
+      }
+      const complete = relocation.files.every((file) => !file.error && relocation.selected.includes(file.relativePath)
+        && file.groups.every((group) => group.locations.every((entry) => Boolean(entry.anchor))))
+      if (complete) useAppStore.getState().setWorkspaceRelinkRecovery(relocation.id, null)
+      setRelocation(null)
+      toast.success(complete ? '工作区位置已更新' : '工作区已更新，未恢复的成果可继续核对')
+    } catch (error) {
+      setRelocation((current) => current ? { ...current, busy: false, committing: false, error: `工作区已切换，成果未更新：${error instanceof Error ? error.message : String(error)}。可重新核对后重试。` } : current)
+    }
+  }, [relocation])
+
+  const recheckRelocation = useCallback(async () => {
+    if (!relocation || relocation.busy) return
+    const sequence = ++relocationSequence.current
+    setRelocation((current) => current ? { ...current, busy: true, error: undefined, selected: [] } : current)
+    try {
+      const { prepareWorkspaceRelink } = await import('@/services/readingArtifactCenter')
+      const files = await prepareWorkspaceRelink(relocation.oldPath, relocation.newPath, () => sequence !== relocationSequence.current)
+      if (sequence === relocationSequence.current) setRelocation((current) => current ? { ...current, files, busy: false } : current)
+    } catch (error) {
+      if (sequence === relocationSequence.current) setRelocation((current) => current ? { ...current, busy: false, error: error instanceof Error ? error.message : String(error) } : current)
+    }
+  }, [relocation])
+
+  const resumeRelocation = useCallback(async (id: string, oldPath: string, newPath: string) => {
+    const sequence = ++relocationSequence.current
+    setRelocation({ id, oldPath, newPath, files: [], selected: [], busy: true, rootReplaced: true })
+    try {
+      const { prepareWorkspaceRelink } = await import('@/services/readingArtifactCenter')
+      const files = await prepareWorkspaceRelink(oldPath, newPath, () => sequence !== relocationSequence.current)
+      if (sequence === relocationSequence.current) setRelocation((current) => current ? { ...current, files, busy: false } : current)
+    } catch (error) {
+      if (sequence === relocationSequence.current) setRelocation((current) => current ? { ...current, busy: false, error: error instanceof Error ? error.message : String(error) } : current)
+    }
+  }, [])
 
   return (
     <div
@@ -297,7 +392,8 @@ export function WorkspaceRoots({ onOpenFile }: WorkspaceRootsProps) {
                 <p className="mt-1 text-gm-text-disabled">仍可正常打开单个 Markdown 文件</p>
               </div>
             ) : workspaceRoots.map((root, index) => {
-              const tree = workspaceTrees[root.id]
+              const existingTree = workspaceTrees[root.id]
+              const tree = normalizeWorkspacePath(existingTree?.path) === normalizeWorkspacePath(root.path) ? existingTree : undefined
               const expanded = !collapsedRootIds.has(root.id)
               const working = workingRootId === root.id
               return (
@@ -350,6 +446,7 @@ export function WorkspaceRoots({ onOpenFile }: WorkspaceRootsProps) {
                     >
                       刷新
                     </button>
+                    {workspaceRelinkRecovery[root.id] && <button type="button" className="text-micro text-gm-primary hover:underline" onClick={() => void resumeRelocation(root.id, workspaceRelinkRecovery[root.id].oldPath, workspaceRelinkRecovery[root.id].newPath)}>继续恢复</button>}
                     <button
                       type="button"
                       onClick={() => handleRemove(root.id)}
@@ -369,6 +466,7 @@ export function WorkspaceRoots({ onOpenFile }: WorkspaceRootsProps) {
                         <div className="rounded-lg border border-gm-error/30 bg-gm-error/5 px-2 py-2 text-micro text-gm-text-tertiary">
                           <p className="break-words">{tree.error}</p>
                           <button type="button" className="mt-1 text-gm-primary hover:underline" onClick={() => void refreshWorkspaceRoot(root.id)}>重试</button>
+                          {isTauri() && <button type="button" className="ml-2 mt-1 text-gm-primary hover:underline" onClick={() => void beginRelocation(root.id, root.path)}>选择新位置</button>}
                         </div>
                       ) : tree?.loading && !tree.nodes.length ? (
                         <div className="py-3 text-center text-micro text-gm-text-disabled">正在读取…</div>
@@ -388,6 +486,15 @@ export function WorkspaceRoots({ onOpenFile }: WorkspaceRootsProps) {
           </motion.div>
         )}
       </AnimatePresence>
+      {relocation && createPortal(<div className="gm-settings-mask gm-ai-shortcut-dialog-mask fixed inset-0 z-[1100] flex items-center justify-center p-4" onMouseDown={(event) => { if (event.target === event.currentTarget && !relocation.committing) { relocationSequence.current += 1; setRelocation(null) } }}>
+        <div role="dialog" aria-modal="true" aria-labelledby="workspace-relocation-title" className="gm-settings-modal gm-ai-shortcut-dialog-panel w-full max-w-[560px] max-h-[calc(100vh-32px)] overflow-y-auto">
+          <div className="flex items-center justify-between border-b border-gm-border-subtle pb-3"><h3 id="workspace-relocation-title" className="font-bold">重新定位工作区</h3><button type="button" aria-label="关闭工作区迁移" disabled={relocation.committing} onClick={() => { relocationSequence.current += 1; setRelocation(null) }}>关闭</button></div>
+          <div className="space-y-3 py-4"><p className="break-all">原位置：{relocation.oldPath}</p><p className="break-all">新位置：{relocation.newPath}</p><p>历史会话、索引和项目记忆保留原作用域；未保存草稿不会被覆盖。</p>
+            {relocation.busy && <p>正在核对…</p>}
+            {!relocation.busy && <><p>可恢复 {relocation.files.filter((file) => file.groups.some((group) => group.locations.some((entry) => entry.anchor))).length} 个文件；需人工核对 {relocation.files.filter((file) => !file.error && file.groups.some((group) => group.locations.some((entry) => !entry.anchor))).length} 个文件；缺失或不可读取 {relocation.files.filter((file) => file.error).length} 个文件。</p>{relocation.files.map((file) => <div key={file.relativePath} className="break-all"><label><input type="checkbox" disabled={!file.groups.some((group) => group.locations.some((entry) => entry.anchor))} checked={relocation.selected.includes(file.relativePath)} onChange={(event) => setRelocation((current) => current ? { ...current, selected: event.target.checked ? [...current.selected, file.relativePath] : current.selected.filter((path) => path !== file.relativePath) } : current)} /> {file.relativePath}</label> <span className="text-gm-text-secondary">{file.error ? '缺失或不可读取' : `${file.groups.reduce((sum, group) => sum + group.locations.filter((entry) => entry.anchor).length, 0)} 处可恢复，${file.groups.reduce((sum, group) => sum + group.locations.filter((entry) => !entry.anchor).length, 0)} 处需核对`}</span></div>)}</>}
+            {relocation.error && <p role="alert" className="text-gm-error">{relocation.error}</p>}
+          </div><div className="flex justify-end gap-2 border-t border-gm-border-subtle pt-3"><button type="button" disabled={relocation.committing} onClick={() => { relocationSequence.current += 1; setRelocation(null) }}>取消</button>{relocation.error && <button type="button" disabled={relocation.busy} onClick={() => void recheckRelocation()}>重新核对</button>}<button type="button" disabled={relocation.busy || Boolean(relocation.error)} onClick={() => void confirmRelocation()} className="rounded-md bg-gm-primary px-3 py-1.5 text-white disabled:opacity-50">{relocation.rootReplaced ? '重试关联' : '确认迁移'}</button></div>
+        </div></div>, document.body)}
     </div>
   )
 }

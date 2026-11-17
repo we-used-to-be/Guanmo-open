@@ -5,9 +5,14 @@ use crate::{
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::{
+    collections::HashMap,
     fs::{self, File, Metadata, OpenOptions},
     path::{Component, Path, PathBuf},
-    sync::Mutex,
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Mutex,
+    },
+    time::Duration,
 };
 use tauri::Manager;
 use tokio_util::sync::CancellationToken;
@@ -17,6 +22,8 @@ const MAX_SCAN_BYTES: u64 = 128 * 1024 * 1024;
 const MAX_ENTRIES: usize = 20_000;
 const MAX_HITS: usize = 500;
 const MAX_QUERY_LENGTH: usize = 200;
+const MAX_RELINK_CANDIDATES: usize = 10;
+const RELINK_SEARCH_TIMEOUT: Duration = Duration::from_secs(20);
 const MAX_DEPTH: usize = 5;
 const EXCLUDED: &[&str] = &[
     ".git",
@@ -34,6 +41,44 @@ const EXCLUDED: &[&str] = &[
 pub(crate) struct WorkspaceSearchState {
     active: Mutex<Option<(String, CancellationToken)>>,
     scan_lock: tokio::sync::Mutex<()>,
+}
+
+#[derive(Default)]
+pub(crate) struct RelinkSearchState {
+    active: Mutex<HashMap<String, (u64, CancellationToken)>>,
+    next_generation: AtomicU64,
+}
+
+fn register_relink_search(
+    state: &RelinkSearchState,
+    request_id: &str,
+    token: CancellationToken,
+) -> Result<u64, String> {
+    let generation = state.next_generation.fetch_add(1, Ordering::Relaxed);
+    let mut active = state.active.lock().map_err(|err| err.to_string())?;
+    if let Some((_, previous)) = active.insert(request_id.to_owned(), (generation, token)) {
+        previous.cancel();
+    }
+    Ok(generation)
+}
+
+fn cancel_relink_search_request(state: &RelinkSearchState, request_id: &str) {
+    if let Ok(active) = state.active.lock() {
+        if let Some((_, token)) = active.get(request_id) {
+            token.cancel();
+        }
+    }
+}
+
+fn finish_relink_search(state: &RelinkSearchState, request_id: &str, generation: u64) {
+    if let Ok(mut active) = state.active.lock() {
+        if active
+            .get(request_id)
+            .is_some_and(|(active_generation, _)| *active_generation == generation)
+        {
+            active.remove(request_id);
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -63,6 +108,7 @@ pub(crate) struct SearchResult {
     invalid_utf8: usize,
     scan_limited: bool,
     results_limited: bool,
+    timed_out: bool,
 }
 
 #[derive(Serialize)]
@@ -72,7 +118,7 @@ pub(crate) struct MatchFile {
     version: String,
 }
 
-fn is_link(metadata: &Metadata) -> bool {
+pub(crate) fn is_link(metadata: &Metadata) -> bool {
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
@@ -83,7 +129,7 @@ fn is_link(metadata: &Metadata) -> bool {
     metadata.file_type().is_symlink()
 }
 
-fn authorized_root(state: &FsAccessState, root: &Path) -> Result<PathBuf, String> {
+pub(crate) fn authorized_root(state: &FsAccessState, root: &Path) -> Result<PathBuf, String> {
     wait_for_file_access_restore_state(state);
     let root = canonical_dir(root)?;
     let workspaces = state.workspaces.lock().map_err(|err| err.to_string())?;
@@ -240,6 +286,7 @@ struct Scan<'a> {
     root: &'a Path,
     token: &'a CancellationToken,
     needle: &'a str,
+    expected_hash: Option<&'a str>,
     result: SearchResult,
     entries: usize,
     entries_limited: bool,
@@ -349,6 +396,25 @@ impl Scan<'_> {
             self.result.invalid_utf8 += 1;
             return;
         };
+        if let Some(expected_hash) = self.expected_hash {
+            let file_hash = version(&content);
+            if file_hash.eq_ignore_ascii_case(expected_hash) {
+                self.result.files.push(FileMatches {
+                    relative_path: path
+                        .strip_prefix(self.root)
+                        .unwrap()
+                        .to_string_lossy()
+                        .replace('\\', "/"),
+                    version: file_hash,
+                    matches: Vec::new(),
+                });
+                if self.result.files.len() > MAX_RELINK_CANDIDATES {
+                    self.result.files.truncate(MAX_RELINK_CANDIDATES);
+                    self.result.results_limited = true;
+                }
+            }
+            return;
+        }
         let remaining_hits = MAX_HITS - self.hits;
         let mut matches = matches_in_file(&content, self.needle, remaining_hits + 1, self.token);
         if matches.len() > remaining_hits {
@@ -405,6 +471,7 @@ pub(crate) async fn search_workspace(
                 let scan = Scan {
                     state: &access, root: &root, token: &worker_token, needle: &needle,
                     result: SearchResult::default(), entries: 0, entries_limited: false, bytes: 0, hits: 0,
+                    expected_hash: None,
                 };
                 Ok(scan.run())
             }).await;
@@ -427,6 +494,75 @@ pub(crate) fn cancel_workspace_search(app: tauri::AppHandle, request_id: String)
             token.cancel();
         }
     };
+}
+
+#[tauri::command]
+pub(crate) async fn search_relink_candidates(
+    app: tauri::AppHandle,
+    root_path: String,
+    content_hash: String,
+    request_id: String,
+) -> Result<SearchResult, String> {
+    if content_hash.len() != 64
+        || !content_hash.bytes().all(|byte| byte.is_ascii_hexdigit())
+        || request_id.is_empty()
+        || request_id.len() > 64
+    {
+        return Err("候选搜索条件无效".into());
+    }
+    let state = app.state::<RelinkSearchState>();
+    let token = CancellationToken::new();
+    let generation = register_relink_search(&state, &request_id, token.clone())?;
+    let worker_token = token.clone();
+    let worker_app = app.clone();
+    let shared = app.state::<WorkspaceSearchState>();
+    let deadline = tokio::time::sleep(RELINK_SEARCH_TIMEOUT);
+    tokio::pin!(deadline);
+    let result = tokio::select! {
+        _ = token.cancelled() => Ok(SearchResult::default()),
+        _ = &mut deadline => Ok(SearchResult { timed_out: true, ..SearchResult::default() }),
+        lock = shared.scan_lock.lock() => {
+            let mut task = tauri::async_runtime::spawn_blocking(move || {
+                let access = worker_app.state::<FsAccessState>();
+                let root = authorized_root(&access, Path::new(&root_path))?;
+                let scan = Scan {
+                    state: &access,
+                    root: &root,
+                    token: &worker_token,
+                    needle: "",
+                    expected_hash: Some(&content_hash),
+                    result: SearchResult::default(),
+                    entries: 0,
+                    entries_limited: false,
+                    bytes: 0,
+                    hits: 0,
+                };
+                Ok(scan.run())
+            });
+            let result = tokio::select! {
+                result = &mut task => result.map_err(|err| err.to_string()).and_then(|result| result),
+                _ = &mut deadline => {
+                    token.cancel();
+                    let _ = task.await;
+                    Ok(SearchResult { timed_out: true, ..SearchResult::default() })
+                },
+                _ = token.cancelled() => {
+                    let _ = task.await;
+                    Ok(SearchResult::default())
+                },
+            };
+            drop(lock);
+            result
+        }
+    };
+    finish_relink_search(&state, &request_id, generation);
+    result
+}
+
+#[tauri::command]
+pub(crate) fn cancel_relink_search(app: tauri::AppHandle, request_id: String) {
+    let state = app.state::<RelinkSearchState>();
+    cancel_relink_search_request(&state, &request_id);
 }
 
 #[tauri::command]
@@ -548,6 +684,7 @@ mod tests {
             entries_limited: false,
             bytes: 0,
             hits: 0,
+            expected_hash: None,
         };
         scan.directory(&root, 0);
         assert_eq!(
@@ -596,5 +733,172 @@ mod tests {
         fs::remove_dir(root).unwrap();
         fs::remove_dir(sibling).unwrap();
         fs::remove_dir(base).unwrap();
+    }
+
+    #[test]
+    fn relink_hash_search_finds_unchanged_moves_and_excludes_changed_paths() {
+        let suffix = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let base = std::env::temp_dir().join(format!(
+            "guanmo-relink-search-{}-{suffix}",
+            std::process::id()
+        ));
+        let root = base.join("authorized-root");
+        let outside = base.join("outside-root");
+        fs::create_dir_all(root.join("new-parent/nested")).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        let original = "# 标题\n**唯一**的原文引用\n正文保持不变\n";
+
+        // Single-file rename and parent-directory rename both preserve the exact file hash.
+        fs::write(root.join("renamed.md"), original).unwrap();
+        fs::write(root.join("new-parent/nested/moved.md"), original).unwrap();
+        // A byte-identical copy is intentionally surfaced as a second candidate.
+        fs::write(root.join("same-content-copy.md"), original).unwrap();
+        // Path reuse with changed content and same-name/different-content are rejected.
+        fs::write(root.join("old-name.md"), "旧路径已被新文件复用\n").unwrap();
+        // This file is outside the selected root and must not be enumerated.
+        fs::write(outside.join("moved-outside.md"), original).unwrap();
+
+        let mut sample_bytes = original.len() * 3 + "旧路径已被新文件复用\n".len();
+        for index in 0..256 {
+            let filler = format!("# 匿名样本 {index}\n{}\n", "无关正文 ".repeat(256));
+            sample_bytes += filler.len();
+            fs::write(root.join(format!("filler-{index:03}.md")), filler).unwrap();
+        }
+
+        let state = FsAccessState::default();
+        let root = root.canonicalize().unwrap();
+        state.workspaces.lock().unwrap().insert(root.clone());
+        let expected_hash = version(original);
+        let mut elapsed = Vec::new();
+        let mut quote_elapsed = Vec::new();
+        let mut result = SearchResult::default();
+        for _ in 0..5 {
+            let started = std::time::Instant::now();
+            result = Scan {
+                state: &state,
+                root: &root,
+                token: &CancellationToken::new(),
+                needle: "",
+                expected_hash: Some(&expected_hash),
+                result: SearchResult::default(),
+                entries: 0,
+                entries_limited: false,
+                bytes: 0,
+                hits: 0,
+            }
+            .run();
+            elapsed.push(started.elapsed().as_millis());
+
+            let started = std::time::Instant::now();
+            let mut quote_result = Scan {
+                state: &state,
+                root: &root,
+                token: &CancellationToken::new(),
+                needle: "唯一的原文引用",
+                expected_hash: None,
+                result: SearchResult::default(),
+                entries: 0,
+                entries_limited: false,
+                bytes: 0,
+                hits: 0,
+            }
+            .run();
+            quote_result
+                .files
+                .retain(|file| file.version.eq_ignore_ascii_case(&expected_hash));
+            assert!(quote_result.files.is_empty());
+            quote_elapsed.push(started.elapsed().as_millis());
+        }
+        elapsed.sort_unstable();
+        quote_elapsed.sort_unstable();
+        assert_eq!(
+            result
+                .files
+                .iter()
+                .map(|file| file.relative_path.as_str())
+                .collect::<Vec<_>>(),
+            [
+                "new-parent/nested/moved.md",
+                "renamed.md",
+                "same-content-copy.md"
+            ]
+        );
+        assert!(result
+            .files
+            .iter()
+            .all(|file| file.version == expected_hash));
+        assert_eq!(result.files[0].matches.len(), 0);
+        eprintln!(
+            "匿名重关联样本：260 个 Markdown 文件、{:.2} MiB；旧引文+SHA-256 搜索中位数 {} ms（0 个候选），完整 SHA-256 搜索中位数 {} ms（3 个候选，含同内容副本歧义）；各 5 次 Rust 测试构建。",
+            sample_bytes as f64 / (1024.0 * 1024.0),
+            quote_elapsed[2],
+            elapsed[2],
+        );
+
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn relink_hash_search_caps_candidates_and_marks_truncation() {
+        let suffix = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let base = std::env::temp_dir().join(format!(
+            "guanmo-relink-search-cap-{}-{suffix}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&base).unwrap();
+        let content = "相同匿名内容";
+        for index in 0..=MAX_RELINK_CANDIDATES {
+            fs::write(base.join(format!("copy-{index:02}.md")), content).unwrap();
+        }
+        let state = FsAccessState::default();
+        let root = base.canonicalize().unwrap();
+        state.workspaces.lock().unwrap().insert(root.clone());
+        let result = Scan {
+            state: &state,
+            root: &root,
+            token: &CancellationToken::new(),
+            needle: "",
+            expected_hash: Some(&version(content)),
+            result: SearchResult::default(),
+            entries: 0,
+            entries_limited: false,
+            bytes: 0,
+            hits: 0,
+        }
+        .run();
+        assert_eq!(result.files.len(), MAX_RELINK_CANDIDATES);
+        assert!(result.results_limited);
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn relink_search_cancellation_is_per_request_and_stale_finish_is_ignored() {
+        let state = RelinkSearchState::default();
+        let first = CancellationToken::new();
+        let second = CancellationToken::new();
+        let first_generation = register_relink_search(&state, "first", first.clone()).unwrap();
+        let second_generation = register_relink_search(&state, "second", second.clone()).unwrap();
+
+        cancel_relink_search_request(&state, "first");
+        assert!(first.is_cancelled());
+        assert!(!second.is_cancelled());
+        finish_relink_search(&state, "first", first_generation);
+        assert!(state.active.lock().unwrap().contains_key("second"));
+
+        let replacement = CancellationToken::new();
+        let replacement_generation =
+            register_relink_search(&state, "second", replacement.clone()).unwrap();
+        assert!(second.is_cancelled());
+        assert!(!replacement.is_cancelled());
+        finish_relink_search(&state, "second", second_generation);
+        assert!(state.active.lock().unwrap().contains_key("second"));
+        finish_relink_search(&state, "second", replacement_generation);
+        assert!(!state.active.lock().unwrap().contains_key("second"));
     }
 }

@@ -2576,32 +2576,166 @@ pub async fn commit_reading_relink(
     .await
 }
 
-async fn run_reading_relink<F, G>(
-    pool: &SqlitePool,
+#[tauri::command]
+pub async fn commit_reading_relink_batch(
+    app: AppHandle,
+    requests: Vec<RelinkRequest>,
+) -> Result<Vec<String>, String> {
+    let pool = open_write_pool(database_path(&app)?).await?;
+    run_reading_relink_batch(&pool, requests, |path| {
+        crate::open_relink_candidate(&app, path)
+    })
+    .await
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceRelinkRequest {
+    relative_path: String,
     request: RelinkRequest,
+}
+
+#[tauri::command]
+pub async fn commit_workspace_relink(
+    app: AppHandle,
+    old_root: String,
+    new_root: String,
+    requests: Vec<WorkspaceRelinkRequest>,
+) -> Result<Vec<String>, String> {
+    if requests.is_empty() {
+        return Err("未选择需要关联的成果".into());
+    }
+    let old_root = normalize_relink_path(&old_root)
+        .trim_end_matches('/')
+        .to_owned();
+    if old_root.is_empty() {
+        return Err("旧工作区路径无效".into());
+    }
+    let mut candidates = std::collections::HashMap::new();
+    for entry in &requests {
+        let relative = normalize_relink_path(&entry.relative_path);
+        let expected_old = format!("{old_root}/{relative}");
+        if relative.is_empty() || normalize_relink_path(&entry.request.old_path) != expected_old {
+            return Err("成果不属于原工作区的对应路径".into());
+        }
+        if !candidates.contains_key(&entry.relative_path) {
+            let value =
+                crate::open_workspace_relink_candidate(&app, &new_root, &entry.relative_path)?;
+            candidates.insert(entry.relative_path.clone(), value);
+        }
+        let candidate = &candidates[&entry.relative_path].0;
+        if candidate.canonical_path != entry.request.canonical_path
+            || candidate.content_hash != entry.request.content_hash
+        {
+            return Err("候选文件已变化，请重新核对".into());
+        }
+    }
+    let pool = open_write_pool(database_path(&app)?).await?;
+    run_workspace_relink_transaction(&pool, requests, candidates).await
+}
+
+async fn run_workspace_relink_transaction<G>(
+    pool: &SqlitePool,
+    requests: Vec<WorkspaceRelinkRequest>,
+    candidates: std::collections::HashMap<String, (crate::RelinkCandidate, G)>,
+) -> Result<Vec<String>, String> {
+    for entry in &requests {
+        let candidate = candidates
+            .get(&entry.relative_path)
+            .ok_or("候选文件未核对，请重新核对")?;
+        if candidate.0.canonical_path != entry.request.canonical_path
+            || candidate.0.content_hash != entry.request.content_hash
+        {
+            return Err("候选文件已变化，请重新核对".into());
+        }
+    }
+    let mut transaction = pool.begin().await.map_err(|error| error.to_string())?;
+    for entry in &requests {
+        let request = &entry.request;
+        let current: Option<String> = sqlx::query_scalar(relink_snapshot_sql(&request.kind)?)
+            .bind(&request.id)
+            .fetch_optional(&mut *transaction)
+            .await
+            .map_err(|error| error.to_string())?;
+        if current.as_deref() != Some(request.expected_snapshot.as_str()) {
+            return Err("成果已变化或不存在，请重新核对".into());
+        }
+        let old: serde_json::Value =
+            serde_json::from_str(&request.expected_snapshot).map_err(|error| error.to_string())?;
+        validate_relink_old_source(request, &old)?;
+    }
+    let mut updated = Vec::with_capacity(requests.len());
+    for entry in requests {
+        let old: serde_json::Value = serde_json::from_str(&entry.request.expected_snapshot)
+            .map_err(|error| error.to_string())?;
+        updated.push(
+            apply_reading_relink(
+                &mut transaction,
+                entry.request,
+                &candidates[&entry.relative_path].0,
+                &old,
+            )
+            .await?,
+        );
+    }
+    transaction
+        .commit()
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok(updated)
+}
+
+async fn run_reading_relink_batch<F, G>(
+    pool: &SqlitePool,
+    requests: Vec<RelinkRequest>,
     read_candidate: F,
-) -> Result<String, String>
+) -> Result<Vec<String>, String>
 where
     F: FnOnce(&str) -> Result<(crate::RelinkCandidate, G), String>,
 {
+    let first = requests.first().ok_or("未选择需要关联的成果")?;
+    let (candidate, guard) = read_candidate(&first.candidate_path)?;
     let mut transaction = pool.begin().await.map_err(|error| error.to_string())?;
-    let current: Option<String> = sqlx::query_scalar(relink_snapshot_sql(&request.kind)?)
-        .bind(&request.id)
-        .fetch_optional(&mut *transaction)
+    for request in &requests {
+        if request.candidate_path != first.candidate_path
+            || request.canonical_path != candidate.canonical_path
+            || request.content_hash != candidate.content_hash
+            || normalize_relink_path(&request.old_path) != normalize_relink_path(&first.old_path)
+        {
+            return Err("候选文件或原来源已变化，请重新核对".into());
+        }
+        let current: Option<String> = sqlx::query_scalar(relink_snapshot_sql(&request.kind)?)
+            .bind(&request.id)
+            .fetch_optional(&mut *transaction)
+            .await
+            .map_err(|error| error.to_string())?;
+        if current.as_deref() != Some(request.expected_snapshot.as_str()) {
+            return Err("成果已变化或不存在，请重新核对".into());
+        }
+        let old: serde_json::Value =
+            serde_json::from_str(&request.expected_snapshot).map_err(|error| error.to_string())?;
+        validate_relink_old_source(request, &old)?;
+    }
+    let mut updated = Vec::with_capacity(requests.len());
+    for request in requests {
+        let old: serde_json::Value =
+            serde_json::from_str(&request.expected_snapshot).map_err(|error| error.to_string())?;
+        updated.push(apply_reading_relink(&mut transaction, request, &candidate, &old).await?);
+    }
+    transaction
+        .commit()
         .await
         .map_err(|error| error.to_string())?;
-    if current.as_deref() != Some(request.expected_snapshot.as_str()) {
-        return Err("成果已变化或不存在，请重新核对".into());
-    }
-    let old: serde_json::Value =
-        serde_json::from_str(&request.expected_snapshot).map_err(|error| error.to_string())?;
-    validate_relink_old_source(&request, &old)?;
-    let (candidate, guard) = read_candidate(&request.candidate_path)?;
-    if candidate.canonical_path != request.canonical_path
-        || candidate.content_hash != request.content_hash
-    {
-        return Err("候选文件已变化，请重新核对".into());
-    }
+    drop(guard);
+    Ok(updated)
+}
+
+async fn apply_reading_relink(
+    transaction: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    request: RelinkRequest,
+    candidate: &crate::RelinkCandidate,
+    old: &serde_json::Value,
+) -> Result<String, String> {
     match request.kind.as_str() {
         "mark" => {
             let anchor = request.anchor.ok_or("缺少核验后的批注锚点")?;
@@ -2621,7 +2755,7 @@ where
                 .bind(&anchor.range.end_block_id).bind(anchor.range.end_offset)
                 .bind(anchor.start_offset).bind(anchor.end_offset)
                 .bind(&anchor.context_before).bind(&anchor.context_after).bind(&request.id)
-                .execute(&mut *transaction).await.map_err(|error| error.to_string())?;
+                .execute(&mut **transaction).await.map_err(|error| error.to_string())?;
         }
         "ai" => {
             let projection = request.projection.ok_or("缺少核验后的来源投影")?;
@@ -2661,15 +2795,45 @@ where
             }
             sqlx::query("UPDATE reading_artifacts SET structured_content=json_set(CASE WHEN json_type(structured_content)='object' THEN structured_content ELSE json_object('content',json(structured_content)) END, '$.sourceRelinkProjection', json(?)), updated_at=unixepoch()*1000 WHERE id=?")
                 .bind(projection.to_string()).bind(&request.id)
-                .execute(&mut *transaction).await.map_err(|error| error.to_string())?;
+                .execute(&mut **transaction).await.map_err(|error| error.to_string())?;
         }
         _ => return Err("不支持的成果类型".into()),
     }
     let updated: String = sqlx::query_scalar(relink_snapshot_sql(&request.kind)?)
         .bind(&request.id)
-        .fetch_one(&mut *transaction)
+        .fetch_one(&mut **transaction)
         .await
         .map_err(|error| error.to_string())?;
+    Ok(updated)
+}
+
+async fn run_reading_relink<F, G>(
+    pool: &SqlitePool,
+    request: RelinkRequest,
+    read_candidate: F,
+) -> Result<String, String>
+where
+    F: FnOnce(&str) -> Result<(crate::RelinkCandidate, G), String>,
+{
+    let mut transaction = pool.begin().await.map_err(|error| error.to_string())?;
+    let current: Option<String> = sqlx::query_scalar(relink_snapshot_sql(&request.kind)?)
+        .bind(&request.id)
+        .fetch_optional(&mut *transaction)
+        .await
+        .map_err(|error| error.to_string())?;
+    if current.as_deref() != Some(request.expected_snapshot.as_str()) {
+        return Err("成果已变化或不存在，请重新核对".into());
+    }
+    let old: serde_json::Value =
+        serde_json::from_str(&request.expected_snapshot).map_err(|error| error.to_string())?;
+    validate_relink_old_source(&request, &old)?;
+    let (candidate, guard) = read_candidate(&request.candidate_path)?;
+    if candidate.canonical_path != request.canonical_path
+        || candidate.content_hash != request.content_hash
+    {
+        return Err("候选文件已变化，请重新核对".into());
+    }
+    let updated = apply_reading_relink(&mut transaction, request, &candidate, &old).await?;
     transaction
         .commit()
         .await
@@ -3112,6 +3276,172 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn workspace_relink_transaction_rolls_back_all_files_on_mid_batch_failure() {
+        let pool = test_pool().await;
+        for id in ["m1", "m2"] {
+            sqlx::query("INSERT INTO reading_marks VALUES (?, 'path:c:/old/file.md', 'C:/old/file.md', 'annotation', 'b', 0, 'b', 2, 0, 2, '原文', '', '', 'pink', '笔记', 123, 456)")
+                .bind(id)
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+        let make_request =
+            |id: &str, snapshot: String, relative_path: &str| WorkspaceRelinkRequest {
+                relative_path: relative_path.into(),
+                request: RelinkRequest {
+                    kind: "mark".into(),
+                    id: id.into(),
+                    expected_snapshot: snapshot,
+                    old_path: "C:/old/file.md".into(),
+                    old_start_line: None,
+                    old_end_line: None,
+                    candidate_path: format!("C:/new/{relative_path}"),
+                    canonical_path: format!("canonical/{relative_path}"),
+                    content_hash: format!("hash/{relative_path}"),
+                    anchor: Some(ReadingMarkAnchorInput {
+                        range: ReadingMarkRangeInput {
+                            start_block_id: "new".into(),
+                            start_offset: 0,
+                            end_block_id: "new".into(),
+                            end_offset: 2,
+                        },
+                        start_offset: 0,
+                        end_offset: 2,
+                        quote: "原文".into(),
+                        context_before: String::new(),
+                        context_after: String::new(),
+                    }),
+                    projection: None,
+                },
+            };
+        let first_snapshot: String = sqlx::query_scalar(RELINK_MARK_SNAPSHOT)
+            .bind("m1")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        let second_snapshot: String = sqlx::query_scalar(RELINK_MARK_SNAPSHOT)
+            .bind("m2")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        let first = make_request("m1", first_snapshot, "a.md");
+        let mut second = make_request("m2", second_snapshot, "b.md");
+        second.request.anchor.as_mut().unwrap().end_offset = 99;
+        let candidate = |relative_path: &str| crate::RelinkCandidate {
+            canonical_path: format!("canonical/{relative_path}"),
+            display_path: format!("C:/new/{relative_path}"),
+            content: "原文".into(),
+            content_hash: format!("hash/{relative_path}"),
+        };
+        let candidates = [
+            ("a.md".into(), (candidate("a.md"), ())),
+            ("b.md".into(), (candidate("b.md"), ())),
+        ]
+        .into_iter()
+        .collect();
+
+        assert!(
+            run_workspace_relink_transaction(&pool, vec![first, second], candidates)
+                .await
+                .is_err()
+        );
+        for id in ["m1", "m2"] {
+            assert_eq!(
+                read_reading_mark(&pool, id)
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .document_path,
+                "C:/old/file.md"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn workspace_relink_transaction_updates_one_ai_artifact_across_files() {
+        let pool = test_pool().await;
+        let structured = serde_json::json!({ "references": [
+            { "kind": "local", "filePath": "C:/old/a.md", "fileName": "a.md", "startLine": 1, "endLine": 1 },
+            { "kind": "local", "filePath": "C:/old/b.md", "fileName": "b.md", "startLine": 1, "endLine": 1 }
+        ] }).to_string();
+        sqlx::query("INSERT INTO reading_artifacts (id, type, title, content, structured_content, source_file_path, source_file_name, source_start_line, source_end_line, status, created_at, updated_at) VALUES ('ai', 'summary', '匿名', '正文', ?, 'C:/old/a.md', 'a.md', 1, 1, 'active', 123, 456)")
+            .bind(structured)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let snapshot: String = sqlx::query_scalar(RELINK_AI_SNAPSHOT)
+            .bind("ai")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        let projection = serde_json::json!({
+            "source": { "filePath": "C:/new/a.md", "fileName": "a.md", "startLine": 1, "endLine": 1 },
+            "references": [
+                { "kind": "local", "filePath": "C:/new/a.md", "fileName": "a.md", "startLine": 1, "endLine": 1 },
+                { "kind": "local", "filePath": "C:/new/b.md", "fileName": "b.md", "startLine": 1, "endLine": 1 }
+            ],
+            "proofs": [
+                { "filePath": "C:/new/a.md", "contentHash": "hash/a", "anchor": { "startOffset": 0, "endOffset": 2, "quote": "原文" } },
+                { "filePath": "C:/new/b.md", "contentHash": "hash/b", "anchor": { "startOffset": 0, "endOffset": 2, "quote": "原文" } }
+            ]
+        });
+        let make_request =
+            |relative_path: &str, old_path: &str, hash: &str| WorkspaceRelinkRequest {
+                relative_path: relative_path.into(),
+                request: RelinkRequest {
+                    kind: "ai".into(),
+                    id: "ai".into(),
+                    expected_snapshot: snapshot.clone(),
+                    old_path: old_path.into(),
+                    old_start_line: Some(1),
+                    old_end_line: Some(1),
+                    candidate_path: format!("C:/new/{relative_path}"),
+                    canonical_path: format!("canonical/{relative_path}"),
+                    content_hash: hash.into(),
+                    anchor: None,
+                    projection: Some(projection.clone()),
+                },
+            };
+        let make_candidate = |relative_path: &str, hash: &str| crate::RelinkCandidate {
+            canonical_path: format!("canonical/{relative_path}"),
+            display_path: format!("C:/new/{relative_path}"),
+            content: "原文".into(),
+            content_hash: hash.into(),
+        };
+        let candidates = [
+            ("a.md".into(), (make_candidate("a.md", "hash/a"), ())),
+            ("b.md".into(), (make_candidate("b.md", "hash/b"), ())),
+        ]
+        .into_iter()
+        .collect();
+
+        run_workspace_relink_transaction(
+            &pool,
+            vec![
+                make_request("a.md", "C:/old/a.md", "hash/a"),
+                make_request("b.md", "C:/old/b.md", "hash/b"),
+            ],
+            candidates,
+        )
+        .await
+        .unwrap();
+        let stored: String =
+            sqlx::query_scalar("SELECT structured_content FROM reading_artifacts WHERE id = 'ai'")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        let stored: serde_json::Value = serde_json::from_str(&stored).unwrap();
+        assert_eq!(
+            stored["sourceRelinkProjection"]["references"][0]["filePath"],
+            "C:/new/a.md"
+        );
+        assert_eq!(
+            stored["sourceRelinkProjection"]["references"][1]["filePath"],
+            "C:/new/b.md"
+        );
+    }
+
+    #[tokio::test]
     async fn reading_relink_transaction_rejects_stale_and_preserves_organization() {
         let pool = test_pool().await;
         sqlx::query("INSERT INTO reading_marks VALUES ('m', 'path:c:/old.md', 'C:/old.md', 'annotation', 'b', 0, 'b', 2, 0, 2, '原文', '', '', 'pink', '笔记', 123, 456)").execute(&pool).await.unwrap();
@@ -3157,6 +3487,50 @@ mod tests {
             content: "前前前前原文".into(),
             content_hash: "hash".into(),
         };
+        sqlx::query("INSERT INTO reading_marks SELECT 'm2', document_id, document_path, type, start_block_id, start_block_offset, end_block_id, end_block_offset, start_offset, end_offset, quote, context_before, context_after, color, note, created_at, updated_at FROM reading_marks WHERE id='m'").execute(&pool).await.unwrap();
+        let mut second = request.clone();
+        second.id = "m2".into();
+        second.expected_snapshot = sqlx::query_scalar(RELINK_MARK_SNAPSHOT)
+            .bind("m2")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        second.anchor.as_mut().unwrap().end_offset = 999;
+        assert!(
+            run_reading_relink_batch(&pool, vec![request.clone(), second.clone()], |_| Ok((
+                candidate(),
+                ()
+            )))
+            .await
+            .is_err()
+        );
+        assert_eq!(
+            read_reading_mark(&pool, "m")
+                .await
+                .unwrap()
+                .unwrap()
+                .document_path,
+            "C:/old.md"
+        );
+        second.anchor = request.anchor.clone();
+        run_reading_relink_batch(&pool, vec![request.clone(), second], |_| {
+            Ok((candidate(), ()))
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            read_reading_mark(&pool, "m2")
+                .await
+                .unwrap()
+                .unwrap()
+                .document_path,
+            "C:/new.md"
+        );
+        sqlx::query("DELETE FROM reading_marks WHERE id='m2'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("UPDATE reading_marks SET document_id='path:c:/old.md', document_path='C:/old.md', start_block_id='b', start_block_offset=0, end_block_id='b', end_block_offset=2, start_offset=0, end_offset=2, context_before='', context_after='', updated_at=456 WHERE id='m'").execute(&pool).await.unwrap();
         let stale_file = run_reading_relink(&pool, request.clone(), |_| {
             let mut value = candidate();
             value.content_hash = "changed".into();

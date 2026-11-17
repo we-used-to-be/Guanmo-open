@@ -3,6 +3,7 @@ import { artifactOrganizationClause, type ArtifactOrganizationFilter } from './a
 import {
   decodeReadingArtifact,
   getEffectiveReadingArtifactSource,
+  getReadingArtifactReferences,
   type ReadingArtifact,
   type ReadingArtifactRow,
 } from './readingArtifacts'
@@ -18,6 +19,8 @@ import {
   listArtifactDocuments,
   type ReadingArtifactItemType,
 } from '@/services/readingArtifactCenter'
+import { isSameFilePath, normalizeFilePath } from '@/services/pathIdentity'
+import { workspaceRelativePath } from '@/services/workspaceIdentity'
 
 export type ReadingArtifactCenterView = 'recent' | 'detail'
 export type ReadingArtifactCenterSort = 'time' | 'source'
@@ -173,6 +176,46 @@ function effectiveReferences(alias: string): string {
 function sourceOrderExpression(tableAlias: string): string {
   const json = relinkJson(tableAlias)
   return `COALESCE(CASE WHEN json_type(${json}, '$.sourceRelinkProjection.references') = 'array' THEN json_extract(${json}, '$.sourceRelinkProjection.source.startLine') ELSE ${tableAlias}.source_start_line END, (SELECT MIN(CAST(json_extract(value, '$.startLine') AS INTEGER)) FROM json_each(${effectiveReferences(tableAlias)}) WHERE json_extract(value, '$.kind') = 'local'), 9223372036854775807)`
+}
+
+/** 查询指定旧路径的全部成果，不受界面筛选和分页影响。 */
+export async function loadReadingArtifactsForRelink(oldPath: string): Promise<{ marks: ReadingMark[]; artifacts: ReadingArtifact[] }> {
+  if (!oldPath.trim()) throw new Error('旧来源路径不能为空')
+  if (!isDatabaseReady()) throw new Error('数据库尚未就绪')
+  const db = getDatabase()
+  const pathEquals = (field: string) => {
+    const value = `lower(replace(trim(${field}), '\\', '/'))`
+    const withoutPrefix = `(CASE WHEN substr(${value}, 1, 8) = '//?/unc/' THEN '/' || substr(${value}, 9) WHEN substr(${value}, 1, 4) = '//?/' THEN substr(${value}, 5) ELSE ${value} END)`
+    return `replace(replace(replace(${withoutPrefix}, '//', '/'), '//', '/'), '//', '/') LIKE $1 ESCAPE '!'`
+  }
+  const normalizedPath = normalizeFilePath(oldPath)
+  // SQLite lower() 只折叠 ASCII；对有大小写的非 ASCII 字符先宽匹配，再按相同路径规则精确筛选。
+  const pathPattern = normalizedPath.split('/').map((segment) => Array.from(segment).some((char) => char.codePointAt(0)! > 127 && (char.toUpperCase() !== char.toLowerCase() || /\p{M}/u.test(char)))
+    ? '%'
+    : segment.replace(/[!%_]/g, '!$&')).join('/')
+  const [markRows, artifactRows] = await Promise.all([
+    db.select<Record<string, unknown>>(`SELECT * FROM reading_marks WHERE ${pathEquals('document_path')} ORDER BY id`, [pathPattern]),
+    db.select<ReadingArtifactRow>(`SELECT * FROM reading_artifacts WHERE ${pathEquals(effectiveSource('reading_artifacts', 'filePath'))} OR EXISTS (SELECT 1 FROM json_each(${effectiveReferences('reading_artifacts')}) WHERE json_extract(value, '$.kind') = 'local' AND ${pathEquals("json_extract(value, '$.filePath')")}) ORDER BY id`, [pathPattern]),
+  ])
+  return {
+    marks: markRows.map(decodeReadingMarkRow).filter((mark) => isSameFilePath(mark.documentPath, oldPath)),
+    artifacts: artifactRows.map(decodeReadingArtifact).filter((artifact) => isSameFilePath(getEffectiveReadingArtifactSource(artifact)?.filePath, oldPath)
+      || getReadingArtifactReferences(artifact).some((ref) => ref.kind === 'local' && isSameFilePath(ref.filePath, oldPath))),
+  }
+}
+
+export async function loadWorkspaceRelinkPaths(oldRoot: string): Promise<string[]> {
+  if (!isDatabaseReady()) throw new Error('数据库尚未就绪')
+  const db = getDatabase()
+  const rows = await db.select<{ path: string | null }>(`SELECT document_path AS path FROM reading_marks
+    UNION SELECT ${effectiveSource('reading_artifacts', 'filePath')} AS path FROM reading_artifacts
+    UNION SELECT json_extract(value, '$.filePath') AS path FROM reading_artifacts, json_each(${effectiveReferences('reading_artifacts')}) WHERE json_extract(value, '$.kind') = 'local'`)
+  const unique = new Map<string, string>()
+  for (const row of rows) {
+    if (!row.path || !workspaceRelativePath(oldRoot, row.path)) continue
+    unique.set(normalizeFilePath(row.path), row.path)
+  }
+  return [...unique.values()]
 }
 
 async function loadPageFromDatabase(options: ReadingArtifactCenterPageOptions): Promise<ReadingArtifactCenterPage> {

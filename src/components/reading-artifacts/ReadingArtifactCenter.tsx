@@ -5,7 +5,7 @@ import { createPortal } from 'react-dom'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { fileExists, openFileDialog } from '@/hooks/useTauri'
+import { fileExists, inspectWorkspaceRelinkCandidate, openFileDialog, searchRelinkCandidates } from '@/hooks/useTauri'
 import { getReadingArtifactRelinkProjection, type ReadingArtifact, type SourceAnchorStatus } from '@/services/database/readingArtifacts'
 import {
   loadReadingArtifactCenterItemsPage,
@@ -26,6 +26,9 @@ import {
   listArtifactsByDocument,
   prepareReadingRelink,
   commitReadingRelink,
+  prepareReadingRelinkBatch,
+  commitReadingRelinkBatch,
+  type PreparedReadingRelinkGroup,
   type PreparedReadingRelink,
   type ReadingArtifactDocumentRef,
   type ReadingArtifactLocation,
@@ -233,15 +236,18 @@ export function ReadingArtifactCenter({
     version: number
   }>({ items: [], filter: 'all', sort: 'source', pending: false, version: 0 })
   const [availability, setAvailability] = useState<Record<string, DocumentAvailability>>({})
-  const [relink, setRelink] = useState<{ item: ReadingArtifactItem; ref: ReadingArtifactDocumentRef; location?: ReadingArtifactLocation; prepared?: PreparedReadingRelink; busy: boolean; error?: string } | null>(null)
+  const [relink, setRelink] = useState<{ item: ReadingArtifactItem; ref: ReadingArtifactDocumentRef; location?: ReadingArtifactLocation; prepared?: PreparedReadingRelink; batch?: PreparedReadingRelinkGroup[]; selected?: string[]; searchRootId?: string; searchResults?: Awaited<ReturnType<typeof searchRelinkCandidates>>; busy: boolean; error?: string } | null>(null)
   const [relinkClosing, setRelinkClosing] = useState(false)
   const relinkSequence = useRef(0)
+  const relinkSearchController = useRef<AbortController | null>(null)
   const relinkCloseTimer = useRef<number | null>(null)
   const relinkReturnFocus = useRef<HTMLElement | null>(null)
   useEffect(() => {
-    if (!active) { relinkSequence.current += 1; setRelink(null); setRelinkClosing(false) }
+    if (!active) { relinkSequence.current += 1; relinkSearchController.current?.abort(); relinkSearchController.current = null; setRelink(null); setRelinkClosing(false) }
     return () => {
       relinkSequence.current += 1
+      relinkSearchController.current?.abort()
+      relinkSearchController.current = null
       if (relinkCloseTimer.current !== null) window.clearTimeout(relinkCloseTimer.current)
       relinkCloseTimer.current = null
     }
@@ -666,14 +672,18 @@ export function ReadingArtifactCenter({
     }
   }, [])
   const beginRelink = useCallback((item: ReadingArtifactItem, ref: ReadingArtifactDocumentRef, location?: ReadingArtifactLocation) => {
+    relinkSearchController.current?.abort()
+    relinkSearchController.current = null
     relinkSequence.current += 1
     if (relinkCloseTimer.current !== null) window.clearTimeout(relinkCloseTimer.current)
     relinkCloseTimer.current = null
     relinkReturnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
     setRelinkClosing(false)
-    setRelink({ item, ref, location, busy: false })
-  }, [])
+    setRelink({ item, ref, location, searchRootId: ref.workspaceId, busy: false })
+  }, [workspaceRoots])
   const closeRelink = useCallback(() => {
+    relinkSearchController.current?.abort()
+    relinkSearchController.current = null
     relinkSequence.current += 1
     if (relinkCloseTimer.current !== null) window.clearTimeout(relinkCloseTimer.current)
     const finish = () => {
@@ -685,6 +695,49 @@ export function ReadingArtifactCenter({
     if (reducedMotion) finish()
     else { setRelinkClosing(true); relinkCloseTimer.current = window.setTimeout(finish, 160) }
   }, [reducedMotion])
+  const searchRelink = useCallback(async () => {
+    if (!relink || relink.busy || !relink.ref.contentHash || !/^[a-f\d]{64}$/i.test(relink.ref.contentHash)) return
+    const root = workspaceRoots.find((candidate) => candidate.id === relink.searchRootId)
+    if (!root) return
+    const sequence = ++relinkSequence.current
+    const controller = new AbortController()
+    relinkSearchController.current = controller
+    setRelink((current) => current ? { ...current, busy: true, searchResults: undefined, error: undefined } : current)
+    try {
+      const searchResults = await searchRelinkCandidates(root.path, relink.ref.contentHash, crypto.randomUUID(), controller.signal)
+      if (sequence === relinkSequence.current) setRelink((current) => current ? { ...current, searchResults, busy: false } : current)
+    } catch (error) {
+      if (sequence === relinkSequence.current && !controller.signal.aborted) setRelink((current) => current ? { ...current, busy: false, error: error instanceof Error ? error.message : String(error) } : current)
+    } finally {
+      if (relinkSearchController.current === controller) relinkSearchController.current = null
+      if (sequence === relinkSequence.current && controller.signal.aborted) setRelink((current) => current ? { ...current, busy: false } : current)
+    }
+  }, [relink, workspaceRoots])
+  const cancelRelinkSearch = useCallback(() => {
+    if (!relinkSearchController.current) return
+    relinkSequence.current += 1
+    relinkSearchController.current.abort()
+    relinkSearchController.current = null
+    setRelink((current) => current ? { ...current, busy: false } : current)
+  }, [])
+  const chooseRelinkSearchCandidate = useCallback(async (relativePath: string, expectedHash: string) => {
+    if (!relink || relink.busy || !relink.ref.filePath) return
+    const root = workspaceRoots.find((candidate) => candidate.id === relink.searchRootId)
+    if (!root) return
+    const sequence = ++relinkSequence.current
+    setRelink((current) => current ? { ...current, busy: true, error: undefined } : current)
+    try {
+      const candidate = await inspectWorkspaceRelinkCandidate(root.path, relativePath)
+      if (candidate.contentHash.toLocaleLowerCase() !== expectedHash.toLocaleLowerCase()) throw new Error('候选文件在搜索后已变化，请重新搜索')
+      const prepared = await prepareReadingRelink(relink.item, relink.ref.filePath, relink.location, candidate.displayPath)
+      if (sequence !== relinkSequence.current) return
+      if (prepared.candidate.contentHash.toLocaleLowerCase() !== expectedHash.toLocaleLowerCase()) throw new Error('候选文件在核验期间已变化，请重新搜索')
+      if (useEditorStore.getState().tabs.some((tab) => tab.modified && isSameFilePath(tab.filePath, prepared.candidate.displayPath))) throw new Error('目标文件有未保存的草稿，请先保存或处理草稿')
+      setRelink((current) => current ? { ...current, busy: false, prepared, searchResults: undefined } : current)
+    } catch (error) {
+      if (sequence === relinkSequence.current) setRelink((current) => current ? { ...current, busy: false, error: error instanceof Error ? error.message : String(error) } : current)
+    }
+  }, [relink, workspaceRoots])
   useEffect(() => {
     if (!relink) return
     const previousOverflow = document.body.style.overflow
@@ -702,7 +755,7 @@ export function ReadingArtifactCenter({
   const chooseRelink = useCallback(async () => {
     if (!relink?.ref.filePath || relink.busy) return
     const request = ++relinkSequence.current
-    setRelink((current) => current ? { ...current, busy: true, prepared: undefined, error: undefined } : current)
+    setRelink((current) => current ? { ...current, busy: true, prepared: undefined, batch: undefined, selected: [], error: undefined } : current)
     try {
       const selected = await openFileDialog()
       if (request !== relinkSequence.current) return
@@ -722,6 +775,38 @@ export function ReadingArtifactCenter({
       if (request === relinkSequence.current) setRelink((current) => current ? { ...current, busy: false, error: error instanceof Error ? error.message : String(error) } : current)
     }
   }, [closeRelink, relink])
+  const checkOtherRelinks = useCallback(async () => {
+    if (!relink?.prepared || !relink.ref.filePath || relink.busy) return
+    const sequence = ++relinkSequence.current
+    setRelink((current) => current ? { ...current, busy: true, error: undefined } : current)
+    try {
+      const batch = await prepareReadingRelinkBatch(relink.ref.filePath, relink.prepared.candidatePath)
+      if (sequence === relinkSequence.current) setRelink((current) => current ? { ...current, batch, selected: [], busy: false } : current)
+    } catch (error) {
+      if (sequence === relinkSequence.current) setRelink((current) => current ? { ...current, busy: false, error: error instanceof Error ? error.message : String(error) } : current)
+    }
+  }, [relink])
+  const confirmBatchRelink = useCallback(async () => {
+    if (!relink?.batch || !relink.prepared || !relink.selected?.length || relink.busy) return
+    if (useEditorStore.getState().tabs.some((tab) => tab.modified && isSameFilePath(tab.filePath, relink.prepared!.candidate.displayPath))) {
+      setRelink((current) => current ? { ...current, batch: undefined, error: '目标文件有未保存的草稿，请先保存或处理草稿' } : current)
+      return
+    }
+    setRelink((current) => current ? { ...current, busy: true, error: undefined } : current)
+    try {
+      const selected = relink.batch.filter((group) => relink.selected!.includes(group.item.key))
+      const results = await commitReadingRelinkBatch(selected)
+      for (const result of results) {
+        if (result.kind === 'mark') applyMarkRelink(relink.prepared.oldPath, result.mark)
+        else applyAiRelink(result.artifact)
+      }
+      setAvailability((current) => ({ ...current, [`path:${normalizeFilePath(relink.prepared!.candidate.displayPath)}`]: 'available' }))
+      closeRelink()
+      toast.success('已批量恢复核验通过的来源')
+    } catch (error) {
+      setRelink((current) => current ? { ...current, busy: false, batch: undefined, error: error instanceof Error ? error.message : String(error) } : current)
+    }
+  }, [applyAiRelink, applyMarkRelink, closeRelink, relink])
   const confirmRelink = useCallback(async () => {
     const prepared = relink?.prepared
     if (!relink || !prepared?.anchor || relink.busy) return
@@ -921,11 +1006,39 @@ export function ReadingArtifactCenter({
               <p className="whitespace-pre-wrap break-words">原引文：{relink.prepared ? (relink.prepared.quote || '没有可核验的原文选区') : (relink.item.source === 'user' ? relink.item.quote : '选择文件后核验历史选区')}</p>
               {relink.item.anchor && <p className="whitespace-pre-wrap break-words text-gm-text-secondary">原上下文：{relink.item.anchor.contextBefore}【{relink.item.anchor.quote}】{relink.item.anchor.contextAfter}</p>}
               <button autoFocus type="button" disabled={relink.busy} onClick={() => void chooseRelink()} className="rounded-md border border-gm-border px-3 py-1.5">选择 Markdown 文件</button>
+              {relink.item.source === 'ai' && <section className="space-y-2 rounded-lg border border-gm-border-subtle p-3">
+                <p className="text-sm text-gm-text-secondary">只搜索单个已授权工作区，并按完整文件 SHA-256 推荐版本相同的候选；选择后仍需核验原文位置并确认关联。</p>
+                {!relink.ref.contentHash || !/^[a-f\d]{64}$/i.test(relink.ref.contentHash)
+                  ? <p className="text-sm text-gm-text-tertiary">此来源没有可信的完整文件版本，仍可手动选择文件核对。</p>
+                  : workspaceRoots.length === 0
+                    ? <p className="text-sm text-gm-text-tertiary">没有已授权工作区可供搜索。</p>
+                    : <>
+                      <label className="flex items-center gap-2 text-sm">搜索范围
+                        <select aria-label="选择搜索范围" disabled={relink.busy} value={relink.searchRootId ?? ''} onChange={(event) => setRelink((current) => current ? { ...current, searchRootId: event.target.value, searchResults: undefined, error: undefined } : current)} className="min-w-0 flex-1 rounded-md border border-gm-border bg-gm-canvas px-2 py-1">
+                          <option value="">选择已授权工作区</option>
+                          {workspaceRoots.map((root) => <option key={root.id} value={root.id}>{root.path}</option>)}
+                        </select>
+                      </label>
+                      {relinkSearchController.current
+                        ? <button type="button" onClick={cancelRelinkSearch} className="rounded-md border border-gm-border px-3 py-1.5">取消搜索</button>
+                        : <button type="button" disabled={relink.busy || !workspaceRoots.some((root) => root.id === relink.searchRootId)} onClick={() => void searchRelink()} className="rounded-md border border-gm-border px-3 py-1.5 disabled:opacity-50">搜索相同版本</button>}
+                      {relink.searchResults && <div className="space-y-1" role="status" aria-live="polite">
+                        {relink.searchResults.timedOut && <p className="text-sm text-gm-warning">搜索超过 20 秒已停止；可缩小范围后重试。</p>}
+                        {!relink.searchResults.timedOut && relink.searchResults.files.length === 0 && <p className="text-sm text-gm-text-secondary">此工作区内没有找到版本完全相同的文件。</p>}
+                        {relink.searchResults.files.map((candidate) => <button key={candidate.relativePath} type="button" disabled={relink.busy} onClick={() => void chooseRelinkSearchCandidate(candidate.relativePath, candidate.version)} className="block w-full break-all rounded-md px-2 py-1.5 text-left text-sm hover:bg-gm-surface-hover">{candidate.relativePath} · 选择并核对</button>)}
+                        {relink.searchResults.resultsLimited && <p className="text-sm text-gm-warning">相同版本候选超过 10 个，仅显示前 10 个。</p>}
+                        {relink.searchResults.scanLimited && <p className="text-sm text-gm-warning">扫描达到范围上限，结果可能不完整。</p>}
+                        {(relink.searchResults.tooLarge > 0 || relink.searchResults.unreadable > 0 || relink.searchResults.invalidUtf8 > 0) && <p className="text-sm text-gm-text-tertiary">部分文件因过大、无法读取或编码无效而跳过。</p>}
+                      </div>}
+                    </>}
+              </section>}
               <p className="text-gm-text-tertiary">选择文件后会保留访问权限，取消关联不会撤销该授权。</p>
               {relink.prepared && <><p className="break-all">候选文件：{relink.prepared.candidate.displayPath}</p><p>文件可用；{relink.prepared.anchor ? '原文位置已核验' : relink.prepared.failureReason || '未找到唯一可靠位置，不能关联'}</p>{relink.prepared.anchor && <p className="whitespace-pre-wrap break-words text-gm-text-secondary">候选上下文：{relink.prepared.anchor.contextBefore}【{relink.prepared.anchor.quote}】{relink.prepared.anchor.contextAfter}</p>}</>}
+              {relink.prepared && <button type="button" disabled={relink.busy} onClick={() => void checkOtherRelinks()}>检查此旧文件的其他成果</button>}
+              {relink.batch && <div className="space-y-2"><p>可恢复 {relink.batch.reduce((sum, group) => sum + group.locations.filter((entry) => entry.anchor).length, 0)} 处；需人工核对 {relink.batch.reduce((sum, group) => sum + group.locations.filter((entry) => !entry.anchor).length, 0)} 处</p>{relink.batch.map((group) => <div key={group.item.key}><label className="block"><input type="checkbox" disabled={relink.busy || !group.locations.some((entry) => entry.anchor)} checked={relink.selected?.includes(group.item.key) ?? false} onChange={(event) => setRelink((current) => current ? { ...current, selected: event.target.checked ? [...(current.selected ?? []), group.item.key] : (current.selected ?? []).filter((key) => key !== group.item.key) } : current)} /> {group.item.title}：可恢复 {group.locations.filter((entry) => entry.anchor).length} 处，需人工核对 {group.locations.filter((entry) => !entry.anchor).length} 处</label>{group.locations.map((entry, index) => <p key={index} className="break-words text-sm text-gm-text-secondary">{entry.anchor ? '已核验' : '需人工核对'}：{entry.quote || '没有可核验的原文选区'}{entry.anchor && `（${entry.anchor.contextBefore}【${entry.anchor.quote}】${entry.anchor.contextAfter}）`}</p>)}</div>)}</div>}
               {relink.error && <p role="alert" className="text-gm-error">{relink.error}</p>}
             </div>
-            <div className="flex justify-end gap-2 border-t border-gm-border-subtle pt-3"><button type="button" disabled={relink.busy} onClick={closeRelink}>取消</button><button type="button" disabled={relink.busy || !relink.prepared?.anchor} onClick={() => void confirmRelink()} className="rounded-md bg-gm-primary px-3 py-1.5 text-white disabled:opacity-50">确认关联</button></div>
+            <div className="flex justify-end gap-2 border-t border-gm-border-subtle pt-3"><button type="button" disabled={relink.busy} onClick={closeRelink}>取消</button>{relink.batch ? <button type="button" disabled={relink.busy || !relink.selected?.length} onClick={() => void confirmBatchRelink()} className="rounded-md bg-gm-primary px-3 py-1.5 text-white disabled:opacity-50">恢复选中成果</button> : <button type="button" disabled={relink.busy || !relink.prepared?.anchor} onClick={() => void confirmRelink()} className="rounded-md bg-gm-primary px-3 py-1.5 text-white disabled:opacity-50">确认关联</button>}</div>
           </div>
         </div>
       </div>, document.body)}

@@ -1,15 +1,17 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { joinPath } from '@/hooks/useTauri'
 import { listDirectory } from '@/services/fileSystem'
 import { isWorkspaceDisplayFile, shouldSkipWorkspaceDirectory, type FileNode } from '@/services/fileTree'
 import { recoverRememberedWorkspace } from '@/services/persistedFileAccess'
 import { useAppStore, type WorkspaceRoot } from '@/stores/appStore'
+import { normalizeWorkspacePath } from '@/services/workspaceIdentity'
 
 export interface WorkspaceTreeState {
   nodes: FileNode[]
   hiddenCount: number
   loading: boolean
   error: string | null
+  path?: string
 }
 
 const EMPTY_TREE: WorkspaceTreeState = {
@@ -24,6 +26,7 @@ export function useWorkspaceFileTree() {
   const addWorkspaceRoot = useAppStore((state) => state.addWorkspaceRoot)
   const removeWorkspaceRoot = useAppStore((state) => state.removeWorkspaceRoot)
   const [workspaceTrees, setWorkspaceTrees] = useState<Record<string, WorkspaceTreeState>>({})
+  const loadSequences = useRef(new Map<string, number>())
 
   const readDirRecursive = useCallback(async (dirPath: string, depth: number): Promise<{ nodes: FileNode[]; hidden: number }> => {
     if (depth > 5) return { nodes: [], hidden: 0 }
@@ -56,22 +59,25 @@ export function useWorkspaceFileTree() {
   }, [])
 
   const loadWorkspaceRoot = useCallback(async (root: WorkspaceRoot) => {
+    const sequence = (loadSequences.current.get(root.id) ?? 0) + 1
+    loadSequences.current.set(root.id, sequence)
+    const isCurrent = () => loadSequences.current.get(root.id) === sequence && useAppStore.getState().workspaceRoots.some((item) => item.id === root.id && normalizeWorkspacePath(item.path) === normalizeWorkspacePath(root.path))
     setWorkspaceTrees((current) => ({
       ...current,
-      [root.id]: { ...(current[root.id] ?? EMPTY_TREE), loading: true, error: null },
+      [root.id]: { ...(normalizeWorkspacePath(current[root.id]?.path) === normalizeWorkspacePath(root.path) ? current[root.id] : EMPTY_TREE), path: root.path, loading: true, error: null },
     }))
     try {
       const { nodes, hidden } = await recoverRememberedWorkspace(
         root.path,
         () => readDirRecursive(root.path, 0)
       )
-      if (!useAppStore.getState().workspaceRoots.some((item) => item.id === root.id)) return
+      if (!isCurrent()) return
       setWorkspaceTrees((current) => ({
         ...current,
-        [root.id]: { nodes, hiddenCount: hidden, loading: false, error: null },
+        [root.id]: { nodes, hiddenCount: hidden, loading: false, error: null, path: root.path },
       }))
     } catch (error) {
-      if (!useAppStore.getState().workspaceRoots.some((item) => item.id === root.id)) return
+      if (!isCurrent()) return
       const message = error instanceof Error ? error.message : String(error)
       setWorkspaceTrees((current) => ({
         ...current,

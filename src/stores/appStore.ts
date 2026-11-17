@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import { createJSONStorage, persist } from 'zustand/middleware'
-import { createWorkspaceRoot, normalizeWorkspacePath, type WorkspaceRoot } from '@/services/workspaceIdentity'
+import { createWorkspaceRoot, normalizeWorkspacePath, workspacePathsOverlap, type WorkspaceRoot } from '@/services/workspaceIdentity'
 import { isWebRuntime } from '@/services/runtimeCapabilities'
 import { createVolatilePersistStorage } from '@/services/webSessionStorage'
 
@@ -52,6 +52,7 @@ export interface AppState {
   fullscreenAiPosition: FullscreenAiPosition | null
   fullscreenAiSize: FullscreenAiSize | null
   workspaceRoots: WorkspaceRoot[]
+  workspaceRelinkRecovery: Record<string, { oldPath: string; newPath: string }>
   aiStatus: AiServiceStatus
   isFullscreen: boolean
 
@@ -65,6 +66,8 @@ export interface AppState {
   setFullscreenAiSize: (size: FullscreenAiSize) => void
   addWorkspaceRoot: (path: string) => boolean
   removeWorkspaceRoot: (id: string) => void
+  replaceWorkspaceRoot: (id: string, expectedPath: string, newPath: string) => boolean
+  setWorkspaceRelinkRecovery: (id: string, recovery: { oldPath: string; newPath: string } | null) => void
   resetWorkspaceForWebSession: () => void
   setAiStatus: (status: AiServiceStatus) => void
   setFullscreen: (isFullscreen: boolean) => void
@@ -87,6 +90,19 @@ function sanitizeWorkspaceRoots(value: unknown): WorkspaceRoot[] {
     roots.push(root)
   }
   return roots
+}
+
+function sanitizeWorkspaceRelinkRecovery(value: unknown, roots: WorkspaceRoot[]): AppState['workspaceRelinkRecovery'] {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
+  const result: AppState['workspaceRelinkRecovery'] = {}
+  for (const [id, raw] of Object.entries(value)) {
+    if (!raw || typeof raw !== 'object') continue
+    const entry = raw as { oldPath?: unknown; newPath?: unknown }
+    if (typeof entry.oldPath !== 'string' || typeof entry.newPath !== 'string' || !normalizeWorkspacePath(entry.oldPath)) continue
+    if (!roots.some((root) => root.id === id && normalizeWorkspacePath(root.path) === normalizeWorkspacePath(entry.newPath as string))) continue
+    result[id] = { oldPath: entry.oldPath, newPath: entry.newPath }
+  }
+  return result
 }
 
 function sanitizeFullscreenAiPosition(value: unknown): FullscreenAiPosition | null {
@@ -147,6 +163,7 @@ export const useAppStore = create<AppState>()(
       fullscreenAiPosition: null,
       fullscreenAiSize: null,
       workspaceRoots: [],
+      workspaceRelinkRecovery: {},
       aiStatus: 'unchecked',
       isFullscreen: false,
 
@@ -174,10 +191,34 @@ export const useAppStore = create<AppState>()(
         })
         return added
       },
-      removeWorkspaceRoot: (id) => set((state) => ({
-        workspaceRoots: state.workspaceRoots.filter((root) => root.id !== id),
-      })),
-      resetWorkspaceForWebSession: () => set({ workspaceRoots: [], aiStatus: 'unchecked' }),
+      removeWorkspaceRoot: (id) => set((state) => {
+        const recovery = { ...state.workspaceRelinkRecovery }
+        delete recovery[id]
+        return { workspaceRoots: state.workspaceRoots.filter((root) => root.id !== id), workspaceRelinkRecovery: recovery }
+      }),
+      replaceWorkspaceRoot: (id, expectedPath, newPath) => {
+        const replacement = createWorkspaceRoot(newPath, id)
+        if (!replacement) return false
+        let replaced = false
+        set((state) => {
+          const existing = state.workspaceRoots.find((root) => root.id === id)
+          if (!existing || normalizeWorkspacePath(existing.path) !== normalizeWorkspacePath(expectedPath)) return state
+          if (state.workspaceRoots.some((root) => root.id !== id && workspacePathsOverlap(root.path, replacement.path))) return state
+          replaced = true
+          return {
+            workspaceRoots: state.workspaceRoots.map((root) => root.id === id ? replacement : root),
+            workspaceRelinkRecovery: { ...state.workspaceRelinkRecovery, [id]: { oldPath: existing.path, newPath: replacement.path } },
+          }
+        })
+        return replaced
+      },
+      setWorkspaceRelinkRecovery: (id, recovery) => set((state) => {
+        const next = { ...state.workspaceRelinkRecovery }
+        if (recovery && state.workspaceRoots.some((root) => root.id === id && normalizeWorkspacePath(root.path) === normalizeWorkspacePath(recovery.newPath))) next[id] = recovery
+        else delete next[id]
+        return { workspaceRelinkRecovery: next }
+      }),
+      resetWorkspaceForWebSession: () => set({ workspaceRoots: [], workspaceRelinkRecovery: {}, aiStatus: 'unchecked' }),
       setAiStatus: (status) => set({ aiStatus: status }),
       setFullscreen: (isFullscreen) => set({ isFullscreen }),
     }),
@@ -193,6 +234,7 @@ export const useAppStore = create<AppState>()(
         fullscreenAiSize: state.fullscreenAiSize,
         sidebarSectionExpanded: state.sidebarSectionExpanded,
         workspaceRoots: state.workspaceRoots,
+        workspaceRelinkRecovery: state.workspaceRelinkRecovery,
       }),
       version: 2,
       migrate: migratePersistedAppState,
@@ -201,6 +243,7 @@ export const useAppStore = create<AppState>()(
         ...(persistedState as Partial<AppState>),
         sidebarSectionExpanded: sanitizeSidebarSectionExpanded((persistedState as Partial<AppState>)?.sidebarSectionExpanded),
         workspaceRoots: sanitizeWorkspaceRoots((persistedState as Partial<AppState>)?.workspaceRoots),
+        workspaceRelinkRecovery: sanitizeWorkspaceRelinkRecovery((persistedState as Partial<AppState>)?.workspaceRelinkRecovery, sanitizeWorkspaceRoots((persistedState as Partial<AppState>)?.workspaceRoots)),
         sidebarCollapsed: true,
         aiPanelOpen: false,
       }),

@@ -7,7 +7,7 @@ const mocks = vi.hoisted(() => ({ web: false, database: null as unknown as { sel
 vi.mock('@/services/runtimeCapabilities', () => ({ isWebRuntime: () => mocks.web }))
 vi.mock('@/services/database/db', () => ({ isDatabaseReady: () => true, getDatabase: () => mocks.database }))
 vi.mock('@tauri-apps/api/core', () => ({ invoke: mocks.invoke }))
-import { loadReadingArtifactCenterItemsPage, loadReadingArtifactDocumentSummariesPage } from '@/services/database/readingArtifactCenter'
+import { loadReadingArtifactCenterItemsPage, loadReadingArtifactDocumentSummariesPage, loadReadingArtifactsForRelink, loadWorkspaceRelinkPaths } from '@/services/database/readingArtifactCenter'
 import { decodeArtifactOrganization, loadArtifactOrganization, setArtifactOrganization } from '@/services/database/artifactOrganization'
 
 let sqlite: DatabaseSync
@@ -32,6 +32,32 @@ afterEach(() => sqlite.close())
 
 const options = { view: 'recent' as const, types: ['summary', 'highlight'], limit: 40, offset: 0 }
 describe('阅读成果收藏与分类 SQLite 查询', () => {
+  it('批量重关联按完整旧路径查询全部成果，覆盖选区并排除仅文件名和失效投影', async () => {
+    const selection = { title: '选区', text: '匿名', filePath: 'C:/anonymous/note.md', startLine: 1, endLine: 1, truncated: false, previewOnly: false }
+    sqlite.prepare("UPDATE reading_artifacts SET source_file_path=NULL, structured_content=? WHERE id='a0'").run(JSON.stringify({ originalSelections: [selection] }))
+    sqlite.prepare("UPDATE reading_artifacts SET source_file_path=NULL, source_file_name='note.md', structured_content=NULL WHERE id='a1'").run()
+    sqlite.prepare("UPDATE reading_artifacts SET structured_content=? WHERE id='a2'").run(JSON.stringify({ sourceRelinkProjection: { source: { filePath: 'C:/other/note.md', fileName: 'note.md' }, references: [], citedReferences: [], proofs: [] } }))
+    const result = await loadReadingArtifactsForRelink('c:\\ANONYMOUS\\note.md')
+    expect(result.marks.map((mark) => mark.id)).toEqual(['m1'])
+    expect(result.artifacts).toHaveLength(43)
+    expect(result.artifacts.some((artifact) => artifact.id === 'a0')).toBe(true)
+    expect(result.artifacts.some((artifact) => artifact.id === 'a1' || artifact.id === 'a2')).toBe(false)
+    expect((await loadReadingArtifactsForRelink('C:/other/note.md')).artifacts.map((artifact) => artifact.id)).toEqual(['a2'])
+    expect((await loadReadingArtifactsForRelink('\\\\?\\C:\\anonymous\\note.md')).artifacts).toHaveLength(43)
+    sqlite.exec("UPDATE reading_artifacts SET source_file_path='C:/École/100%_note.md' WHERE id='a3'")
+    sqlite.exec("UPDATE reading_artifacts SET source_file_path='C:/École/100xxnote.md' WHERE id='a4'")
+    expect((await loadReadingArtifactsForRelink('c:/école/100%_note.md')).artifacts.map((artifact) => artifact.id)).toEqual(['a3'])
+    sqlite.exec("UPDATE reading_artifacts SET source_file_path='C:/İstanbul/note.md' WHERE id='a5'")
+    expect((await loadReadingArtifactsForRelink('C:/i̇stanbul/note.md')).artifacts.map((artifact) => artifact.id)).toEqual(['a5'])
+    await expect(loadReadingArtifactsForRelink(' ')).rejects.toThrow()
+  })
+  it('工作区迁移从数据库读取根内去重路径并包含历史选区', async () => {
+    const selection = { title: '选区', text: '匿名', filePath: 'C:/anonymous/nested/selection.md', startLine: 1, endLine: 1, truncated: false, previewOnly: false }
+    sqlite.prepare("UPDATE reading_artifacts SET source_file_path=NULL, structured_content=? WHERE id='a0'").run(JSON.stringify({ originalSelections: [selection] }))
+    sqlite.exec("UPDATE reading_artifacts SET source_file_path='C:/anonymous-other/note.md' WHERE id='a1'")
+    const paths = await loadWorkspaceRelinkPaths('C:/anonymous')
+    expect(paths.sort()).toEqual(['C:/anonymous/nested/selection.md', 'C:/anonymous/note.md'])
+  })
   it('重关联投影用于文档统计和分页筛选，历史选区不会恢复旧来源', async () => {
     const local = { kind: 'local', filePath: 'C:\\moved.md', fileName: 'moved.md', startLine: 3, endLine: 3 }
     const structured = {

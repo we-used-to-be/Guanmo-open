@@ -1188,6 +1188,55 @@ fn inspect_reading_relink_candidate(
     open_relink_candidate(&app, &path).map(|(candidate, _guard)| candidate)
 }
 
+fn open_workspace_relink_candidate(
+    app: &tauri::AppHandle,
+    root: &str,
+    relative_path: &str,
+) -> Result<(RelinkCandidate, fs::File), String> {
+    let state = app.state::<FsAccessState>();
+    let root = workspace_search::authorized_root(&state, Path::new(root))?;
+    let target = workspace_relink_target(&root, relative_path)?;
+    let (candidate, guard) = open_relink_candidate(app, &target.to_string_lossy())?;
+    if !is_inside(&root, Path::new(&candidate.canonical_path)) {
+        return Err("候选文件不在选择的工作区内".into());
+    }
+    Ok((candidate, guard))
+}
+
+fn workspace_relink_target(root: &Path, relative_path: &str) -> Result<PathBuf, String> {
+    let relative = Path::new(relative_path);
+    if relative.as_os_str().is_empty()
+        || relative
+            .components()
+            .any(|part| !matches!(part, Component::Normal(_)))
+    {
+        return Err("无效的工作区相对路径".into());
+    }
+    let mut target = root.to_path_buf();
+    for part in relative.components() {
+        target.push(part.as_os_str());
+        let metadata = fs::symlink_metadata(&target).map_err(|error| error.to_string())?;
+        if workspace_search::is_link(&metadata) {
+            return Err("候选路径包含链接或重解析点".into());
+        }
+    }
+    let canonical = target.canonicalize().map_err(|error| error.to_string())?;
+    if !is_inside(root, &canonical) {
+        return Err("候选文件不在选择的工作区内".into());
+    }
+    Ok(target)
+}
+
+#[tauri::command]
+fn inspect_workspace_relink_candidate(
+    app: tauri::AppHandle,
+    root: String,
+    relative_path: String,
+) -> Result<RelinkCandidate, String> {
+    open_workspace_relink_candidate(&app, &root, &relative_path)
+        .map(|(candidate, _guard)| candidate)
+}
+
 #[tauri::command]
 fn read_text_file_by_path(
     app: tauri::AppHandle,
@@ -1410,6 +1459,31 @@ mod tests {
     use std::path::{Path, PathBuf};
     use std::sync::{mpsc, Arc};
     use std::thread;
+
+    #[test]
+    fn workspace_relink_rejects_traversal_and_outside_paths() {
+        let root = std::env::temp_dir().join(format!(
+            "guanmo-workspace-relink-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir(&root).unwrap();
+        let root = root.canonicalize().unwrap();
+        let file = root.join("sample.md");
+        std::fs::write(&file, "匿名").unwrap();
+        assert_eq!(
+            super::workspace_relink_target(&root, "sample.md").unwrap(),
+            file
+        );
+        assert!(super::workspace_relink_target(&root, "../sample.md").is_err());
+        assert!(super::workspace_relink_target(&root, &file.to_string_lossy()).is_err());
+        assert!(super::workspace_relink_target(&root, "missing.md").is_err());
+        std::fs::remove_file(&file).unwrap();
+        std::fs::remove_dir(&root).unwrap();
+    }
 
     #[cfg(windows)]
     #[test]
@@ -1865,6 +1939,7 @@ pub fn run() {
     builder = builder
         .manage(FsAccessState::default())
         .manage(workspace_search::WorkspaceSearchState::default())
+        .manage(workspace_search::RelinkSearchState::default())
         .manage(ApiOriginState::default())
         .manage(rag_index::RagIndexService::default())
         .manage(pending_open_files);
@@ -2020,6 +2095,8 @@ pub fn run() {
             rename_text_file_by_path,
             read_dir_by_path,
             workspace_search::search_workspace,
+            workspace_search::search_relink_candidates,
+            workspace_search::cancel_relink_search,
             workspace_search::cancel_workspace_search,
             workspace_search::read_workspace_search_match,
             reveal_file_in_folder,
@@ -2046,8 +2123,11 @@ pub fn run() {
             database_transactions::load_reading_marks_page,
             database_transactions::delete_reading_mark,
             inspect_reading_relink_candidate,
+            inspect_workspace_relink_candidate,
             database_transactions::read_relink_snapshot,
             database_transactions::commit_reading_relink,
+            database_transactions::commit_reading_relink_batch,
+            database_transactions::commit_workspace_relink,
             database_transactions::set_reading_artifact_organization,
             database_transactions::save_reading_artifact_category,
             database_transactions::delete_reading_artifact_category,

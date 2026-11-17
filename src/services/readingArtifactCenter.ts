@@ -18,14 +18,14 @@ import type { SourceReferenceId } from '@/services/ai/sourceReferences'
 import { normalizeFilePath } from '@/services/pathIdentity'
 import type { ReadingMark, ReadingMarkAnchor, ReadingMarkColor } from '@/services/readingMarks'
 import { createReadingMarkAnchor, decodeReadingMarkRow, resolveReadingMarkRelinkAnchor } from '@/services/readingMarks'
-import { inspectReadingRelinkCandidate, type ReadingRelinkCandidate } from '@/hooks/useTauri'
+import { inspectReadingRelinkCandidate, inspectWorkspaceRelinkCandidate, type ReadingRelinkCandidate } from '@/hooks/useTauri'
 import { createMarkdownPreviewModel, searchVisibleText } from '@/services/markdownPreviewModel'
-import { parseMarkdownBlocks } from '@/services/markdownBlocks'
 import { buildDocumentRangeInfo, getTextForSourceRange } from '@/services/previewHighlight'
 import { isSameFilePath } from '@/services/pathIdentity'
 import { isWebRuntime } from '@/services/runtimeCapabilities'
 import { UnsupportedCapabilityError } from '@/services/externalHttp'
 import { normalizeWorkspacePath, type WorkspaceRoot } from '@/services/workspaceIdentity'
+import { workspaceRelativePath } from '@/services/workspaceIdentity'
 
 export type ReadingArtifactItemType =
   | 'highlight'
@@ -47,6 +47,8 @@ export interface ReadingArtifactDocumentRef {
   documentId: string
   filePath?: string
   fileName: string
+  /** 经 SQLite 来源快照或已核验重关联投影保存的完整文件 SHA-256。 */
+  contentHash?: string
   workspaceId?: string
   locations: ReadingArtifactLocation[]
 }
@@ -131,7 +133,7 @@ function buildAiDocumentRefs(
   workspaceRoots: readonly WorkspaceRoot[],
 ): ReadingArtifactDocumentRef[] {
   const refs = new Map<string, ReadingArtifactDocumentRef>()
-  const add = (filePath: string | undefined, fileName: string | undefined, location: ReadingArtifactLocation) => {
+  const add = (filePath: string | undefined, fileName: string | undefined, location: ReadingArtifactLocation, contentHash?: string | null) => {
     const normalized = normalizeFilePath(filePath)
     const name = fileName?.trim() || (filePath ? fileNameFromPath(filePath) : '')
     if (!normalized && !name) return
@@ -145,6 +147,7 @@ function buildAiDocumentRefs(
       workspaceId: findWorkspaceId(filePath, workspaceRoots),
       locations: [],
     }
+    if (contentHash) current.contentHash = contentHash
     appendLocation(current, location)
     refs.set(documentId, current)
   }
@@ -161,15 +164,17 @@ function buildAiDocumentRefs(
   const source = getEffectiveReadingArtifactSource(artifact)
   if (source?.filePath || source?.fileName) {
     const annotation = getAnnotationStructuredContent(artifact)
-    const relocatedSource = getReadingArtifactRelinkProjection(artifact)?.proofs.some((proof) =>
+    const projection = getReadingArtifactRelinkProjection(artifact)
+    const sourceProof = projection?.proofs.find((proof) =>
       isSameFilePath(proof.filePath, source.filePath) && proof.startLine === source.startLine && proof.endLine === source.endLine)
+    const relocatedSource = Boolean(sourceProof)
     add(source.filePath || undefined, source.fileName || undefined, {
       headingPath: source.headingPath || undefined,
       startLine: source.startLine || undefined,
       endLine: source.endLine || undefined,
       startOffset: relocatedSource ? undefined : annotation?.startOffset ?? undefined,
       endOffset: relocatedSource ? undefined : annotation?.endOffset ?? undefined,
-    })
+    }, sourceProof?.contentHash ?? source.contentHash)
   }
 
   return [...refs.values()]
@@ -201,9 +206,8 @@ function lineAt(content: string, offset: number): number {
   return content.slice(0, offset).split(/\r\n|\r|\n/).length
 }
 
-function anchorByFingerprint(content: string, quote: string, fingerprint: string): ReadingMarkAnchor | null {
-  const model = createMarkdownPreviewModel(content)
-  const blocks = parseMarkdownBlocks(content).filter((block) => computeMarkdownBlockFingerprint(block.rawSource) === fingerprint)
+function anchorByFingerprint(model: ReturnType<typeof createMarkdownPreviewModel>, quote: string, fingerprint: string): ReadingMarkAnchor | null {
+  const blocks = model.blocks.filter((block) => computeMarkdownBlockFingerprint(block.rawSource) === fingerprint)
   if (blocks.length !== 1) return null
   const block = blocks[0]
   const visible = getTextForSourceRange(model, block.startOffset, block.endOffset)
@@ -217,8 +221,9 @@ function anchorByFingerprint(content: string, quote: string, fingerprint: string
 
 export function resolveRelinkedAiAnchor(content: string, proof: ReadingArtifactRelinkProof): ReadingMarkAnchor | null {
   const mark: ReadingMark = { id: '', documentId: '', documentPath: proof.filePath, type: 'highlight', anchor: proof.anchor, color: 'yellow', createdAt: 0, updatedAt: 0 }
-  return resolveReadingMarkRelinkAnchor(createMarkdownPreviewModel(content), mark)
-    ?? (proof.blockFingerprint ? anchorByFingerprint(content, proof.anchor.quote, proof.blockFingerprint) : null)
+  const model = createMarkdownPreviewModel(content)
+  return resolveReadingMarkRelinkAnchor(model, mark)
+    ?? (proof.blockFingerprint ? anchorByFingerprint(model, proof.anchor.quote, proof.blockFingerprint) : null)
 }
 
 function sameLocation(path: string | null | undefined, start: number | null | undefined, end: number | null | undefined, oldPath: string, location?: ReadingArtifactLocation): boolean {
@@ -234,8 +239,12 @@ export async function prepareReadingRelink(item: ReadingArtifactItem, oldPath: s
     relinkInvoke<string>('read_relink_snapshot', { kind, id: item.id }),
     inspectReadingRelinkCandidate(candidatePath),
   ])
+  return prepareReadingRelinkFromSnapshot(item, oldPath, location, candidatePath, expectedSnapshot, candidate, createMarkdownPreviewModel(candidate.content))
+}
+
+function prepareReadingRelinkFromSnapshot(item: ReadingArtifactItem, oldPath: string, location: ReadingArtifactLocation | undefined, candidatePath: string, expectedSnapshot: string, candidate: ReadingRelinkCandidate, model: ReturnType<typeof createMarkdownPreviewModel>): PreparedReadingRelink {
+  const kind = item.source === 'user' ? 'mark' : 'ai'
   const row = JSON.parse(expectedSnapshot) as Record<string, unknown>
-  const model = createMarkdownPreviewModel(candidate.content)
   if (kind === 'mark') {
     const mark = decodeReadingMarkRow(row)
     if (!isSameFilePath(mark.documentPath, oldPath)) throw new Error('成果来源已变化，请重新选择')
@@ -262,7 +271,7 @@ export async function prepareReadingRelink(item: ReadingArtifactItem, oldPath: s
   const mark: ReadingMark = { id: artifact.id, documentId: '', documentPath: oldPath, type: 'highlight', anchor: oldProof?.anchor ?? blankAnchor, color: 'yellow', createdAt: 0, updatedAt: 0 }
   const fingerprint = oldProof?.blockFingerprint ?? (fingerprintQuote ? annotation?.contextFingerprint ?? undefined : undefined)
   const anchor = (quote && !fingerprintQuote ? resolveReadingMarkRelinkAnchor(model, mark) : null)
-    ?? (quote && fingerprint ? anchorByFingerprint(candidate.content, quote, fingerprint) : null)
+    ?? (quote && fingerprint ? anchorByFingerprint(model, quote, fingerprint) : null)
   if (!anchor) return { kind, id: item.id, expectedSnapshot, candidatePath, candidate, oldPath, oldStartLine: location?.startLine, oldEndLine: location?.endLine, quote, anchor }
   const startLine = lineAt(candidate.content, anchor.startOffset)
   const endLine = lineAt(candidate.content, Math.max(anchor.startOffset, anchor.endOffset - 1))
@@ -272,7 +281,7 @@ export async function prepareReadingRelink(item: ReadingArtifactItem, oldPath: s
     && isSameFilePath(ref.filePath, filePath) && ref.startLine === startLine && ref.endLine === endLine)
     || Boolean(source && !sourceMatches && isSameFilePath(source.filePath, filePath) && source.startLine === startLine && source.endLine === endLine)
   if (collidesWithOtherSource) return { kind, id: item.id, expectedSnapshot, candidatePath, candidate, oldPath, oldStartLine: location?.startLine, oldEndLine: location?.endLine, quote, anchor: null, failureReason: '候选位置与该成果的其他来源重叠，无法区分' }
-  const verifiedBlock = fingerprint ? parseMarkdownBlocks(candidate.content).find((block) => block.startOffset <= anchor.startOffset && block.endOffset >= anchor.endOffset) : undefined
+  const verifiedBlock = fingerprint ? model.blocks.find((block) => block.startOffset <= anchor.startOffset && block.endOffset >= anchor.endOffset) : undefined
   const verifiedFingerprint = verifiedBlock ? computeMarkdownBlockFingerprint(verifiedBlock.rawSource) : undefined
   const replaceReference = (ref: ReadingArtifactReference): ReadingArtifactReference => matchesReference(ref) && ref.kind === 'local'
     ? { ...ref, filePath, fileName, startLine, endLine, titlePath: undefined, heading: undefined } : ref
@@ -298,6 +307,133 @@ export async function commitReadingRelink(prepared: PreparedReadingRelink): Prom
   return prepared.kind === 'mark'
     ? { kind: 'mark', mark: decodeReadingMarkRow(row) }
     : { kind: 'ai', artifact: decodeReadingArtifact(row as unknown as ReadingArtifactRow) }
+}
+
+export interface PreparedReadingRelinkGroup {
+  item: ReadingArtifactItem
+  locations: PreparedReadingRelink[]
+  model?: ReturnType<typeof createMarkdownPreviewModel>
+}
+
+/** 按数据库完整结果核对，候选内容和全文模型只读取、解析一次。 */
+export async function prepareReadingRelinkBatch(oldPath: string, candidatePath: string): Promise<PreparedReadingRelinkGroup[]> {
+  const candidate = await inspectReadingRelinkCandidate(candidatePath)
+  return prepareReadingRelinkBatchForCandidate(oldPath, candidatePath, candidate)
+}
+
+async function prepareReadingRelinkBatchForCandidate(oldPath: string, candidatePath: string, candidate: ReadingRelinkCandidate): Promise<PreparedReadingRelinkGroup[]> {
+  const { loadReadingArtifactsForRelink } = await import('@/services/database/readingArtifactCenter')
+  const { marks, artifacts } = await loadReadingArtifactsForRelink(oldPath)
+  const model = createMarkdownPreviewModel(candidate.content)
+  const result: PreparedReadingRelinkGroup[] = []
+  for (const item of [...marks.map((mark) => adaptReadingMark(mark)), ...artifacts.map((artifact) => adaptAiReadingArtifact(artifact))]) {
+    const kind = item.source === 'user' ? 'mark' : 'ai'
+    const original = await relinkInvoke<string>('read_relink_snapshot', { kind, id: item.id })
+    let working = original
+    const locations: PreparedReadingRelink[] = []
+    const refs = item.documentRefs.filter((ref) => isSameFilePath(ref.filePath, oldPath))
+    const targets = kind === 'mark' ? [undefined] : refs.flatMap((ref) => ref.locations.length ? ref.locations : [undefined])
+    for (const location of targets) {
+      const prepared = prepareReadingRelinkFromSnapshot(item, oldPath, location, candidatePath, working, candidate, model)
+      prepared.expectedSnapshot = original
+      locations.push(prepared)
+      if (prepared.projection) {
+        const row = JSON.parse(working) as ReadingArtifactRow
+        const structured = row.structured_content ? JSON.parse(row.structured_content) as Record<string, unknown> : {}
+        row.structured_content = JSON.stringify({ ...structured, sourceRelinkProjection: prepared.projection })
+        working = JSON.stringify(row)
+      }
+    }
+    if (locations.length) result.push({ item, locations, model })
+  }
+  return result
+}
+
+export async function commitReadingRelinkBatch(groups: PreparedReadingRelinkGroup[]): Promise<Array<{ kind: 'mark'; mark: ReadingMark } | { kind: 'ai'; artifact: ReadingArtifact }>> {
+  const selected = groups.flatMap((group) => group.locations.filter((entry) => entry.anchor))
+  if (!selected.length) throw new Error('未选择可以恢复的成果')
+  const requests = selected.map((entry) => ({
+    kind: entry.kind, id: entry.id, expectedSnapshot: entry.expectedSnapshot,
+    oldPath: entry.oldPath, oldStartLine: entry.oldStartLine ?? null, oldEndLine: entry.oldEndLine ?? null,
+    candidatePath: entry.candidatePath, canonicalPath: entry.candidate.canonicalPath,
+    contentHash: entry.candidate.contentHash, anchor: entry.kind === 'mark' ? entry.anchor : null,
+    projection: entry.projection ?? null,
+  }))
+  const snapshots = await relinkInvoke<string[]>('commit_reading_relink_batch', { requests })
+  return snapshots.map((snapshot, index) => {
+    const row = JSON.parse(snapshot) as Record<string, unknown>
+    return selected[index].kind === 'mark'
+      ? { kind: 'mark' as const, mark: decodeReadingMarkRow(row) }
+      : { kind: 'ai' as const, artifact: decodeReadingArtifact(row as unknown as ReadingArtifactRow) }
+  })
+}
+
+export interface WorkspaceRelinkFile {
+  oldPath: string
+  relativePath: string
+  groups: PreparedReadingRelinkGroup[]
+  error?: string
+}
+
+export async function prepareWorkspaceRelink(oldRoot: string, newRoot: string, cancelled: () => boolean = () => false): Promise<WorkspaceRelinkFile[]> {
+  const { loadWorkspaceRelinkPaths } = await import('@/services/database/readingArtifactCenter')
+  const paths = await loadWorkspaceRelinkPaths(oldRoot)
+  const files: WorkspaceRelinkFile[] = []
+  for (const oldPath of paths) {
+    if (cancelled()) throw new Error('核对已取消')
+    const relativePath = workspaceRelativePath(oldRoot, oldPath)
+    if (!relativePath) continue
+    try {
+      const candidate = await inspectWorkspaceRelinkCandidate(newRoot, relativePath)
+      if (cancelled()) throw new Error('核对已取消')
+      const groups = await prepareReadingRelinkBatchForCandidate(oldPath, candidate.displayPath, candidate)
+      files.push({ oldPath, relativePath, groups })
+    } catch (error) {
+      if (cancelled()) throw error
+      files.push({ oldPath, relativePath, groups: [], error: error instanceof Error ? error.message : String(error) })
+    }
+  }
+  return files
+}
+
+export async function commitWorkspaceRelink(oldRoot: string, newRoot: string, files: WorkspaceRelinkFile[]): Promise<Array<{ oldPath: string; result: { kind: 'mark'; mark: ReadingMark } | { kind: 'ai'; artifact: ReadingArtifact } }>> {
+  const originals = new Map<string, string>()
+  const working = new Map<string, string>()
+  const prepared: Array<{ relativePath: string; entry: PreparedReadingRelink }> = []
+  for (const file of files) for (const group of file.groups) for (const initial of group.locations) {
+    if (!initial.anchor || !group.model) continue
+    const key = `${initial.kind}:${initial.id}`
+    const original = originals.get(key) ?? initial.expectedSnapshot
+    if (original !== initial.expectedSnapshot) throw new Error('成果在核对期间发生变化，请重新核对')
+    originals.set(key, original)
+    const location = initial.oldStartLine === undefined ? undefined : { startLine: initial.oldStartLine, endLine: initial.oldEndLine }
+    const entry = prepareReadingRelinkFromSnapshot(group.item, file.oldPath, location, initial.candidatePath, working.get(key) ?? original, initial.candidate, group.model)
+    if (!entry.anchor) throw new Error('多个来源的候选位置冲突，请重新核对')
+    entry.expectedSnapshot = original
+    prepared.push({ relativePath: file.relativePath, entry })
+    if (entry.projection) {
+      const row = JSON.parse(working.get(key) ?? original) as ReadingArtifactRow
+      const structured = row.structured_content ? JSON.parse(row.structured_content) as Record<string, unknown> : {}
+      row.structured_content = JSON.stringify({ ...structured, sourceRelinkProjection: entry.projection })
+      working.set(key, JSON.stringify(row))
+    }
+  }
+  if (!prepared.length) return []
+  const requests = prepared.map(({ relativePath, entry }) => ({ relativePath, request: {
+    kind: entry.kind, id: entry.id, expectedSnapshot: entry.expectedSnapshot,
+    oldPath: entry.oldPath, oldStartLine: entry.oldStartLine ?? null, oldEndLine: entry.oldEndLine ?? null,
+    candidatePath: entry.candidatePath, canonicalPath: entry.candidate.canonicalPath,
+    contentHash: entry.candidate.contentHash, anchor: entry.kind === 'mark' ? entry.anchor : null,
+    projection: entry.projection ?? null,
+  } }))
+  const snapshots = await relinkInvoke<string[]>('commit_workspace_relink', { oldRoot, newRoot, requests })
+  return snapshots.map((snapshot, index) => {
+    const row = JSON.parse(snapshot) as Record<string, unknown>
+    const entry = prepared[index].entry
+    return { oldPath: entry.oldPath, result: entry.kind === 'mark'
+      ? { kind: 'mark' as const, mark: decodeReadingMarkRow(row) }
+      : { kind: 'ai' as const, artifact: decodeReadingArtifact(row as unknown as ReadingArtifactRow) } }
+  })
 }
 
 export function adaptReadingMark(

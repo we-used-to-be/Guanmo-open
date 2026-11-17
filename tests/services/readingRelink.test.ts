@@ -1,14 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { adaptAiReadingArtifact, adaptReadingMark, prepareReadingRelink, commitReadingRelink, resolveRelinkedAiAnchor } from '@/services/readingArtifactCenter'
+import { adaptAiReadingArtifact, adaptReadingMark, prepareReadingRelink, commitReadingRelink, prepareReadingRelinkBatch, commitReadingRelinkBatch, prepareWorkspaceRelink, commitWorkspaceRelink, resolveRelinkedAiAnchor } from '@/services/readingArtifactCenter'
 import { computeMarkdownBlockFingerprint, decodeReadingArtifact, getReadingArtifactReferences, getEffectiveReadingArtifactSource, type ReadingArtifactRow } from '@/services/database/readingArtifacts'
 import { createMarkdownPreviewModel } from '@/services/markdownPreviewModel'
 import { buildDocumentRangeInfo } from '@/services/previewHighlight'
 import { createReadingMarkAnchor, type ReadingMark } from '@/services/readingMarks'
 
-const mocks = vi.hoisted(() => ({ invoke: vi.fn(), inspect: vi.fn() }))
+const mocks = vi.hoisted(() => ({ invoke: vi.fn(), inspect: vi.fn(), inspectWorkspace: vi.fn(), load: vi.fn(), loadPaths: vi.fn() }))
 vi.mock('@tauri-apps/api/core', () => ({ invoke: mocks.invoke }))
 vi.mock('@/services/database/db', () => ({ isDatabaseReady: () => true, getDatabase: vi.fn() }))
-vi.mock('@/hooks/useTauri', () => ({ inspectReadingRelinkCandidate: mocks.inspect }))
+vi.mock('@/services/database/readingArtifactCenter', () => ({ loadReadingArtifactsForRelink: mocks.load, loadWorkspaceRelinkPaths: mocks.loadPaths }))
+vi.mock('@/hooks/useTauri', () => ({ inspectReadingRelinkCandidate: mocks.inspect, inspectWorkspaceRelinkCandidate: mocks.inspectWorkspace }))
 vi.mock('@/services/runtimeCapabilities', async (importOriginal) => ({ ...(await importOriginal<typeof import('@/services/runtimeCapabilities')>()), isWebRuntime: () => false }))
 
 const row: ReadingArtifactRow = {
@@ -25,7 +26,59 @@ const row: ReadingArtifactRow = {
 describe('单条阅读成果重新关联核对', () => {
   beforeEach(() => {
     mocks.invoke.mockReset()
+    mocks.load.mockReset()
+    mocks.loadPaths.mockReset()
+    mocks.inspectWorkspace.mockReset()
     mocks.inspect.mockReset().mockResolvedValue({ canonicalPath: 'canonical', displayPath: 'C:/new.md', content: '前文\r\n\r\n目标🙂文字\r\n\r\n后文', contentHash: 'hash' })
+  })
+  it('工作区迁移跨文件累计同一 AI 成果的投影并作为一个事务提交', async () => {
+    const a = 'C:/old/a.md', b = 'C:/old/b.md'
+    const multi = { ...row, source_file_path: a, source_file_name: 'a.md', structured_content: JSON.stringify({
+      originalSelections: [
+        { title: '一', text: '目标🙂文字', filePath: a, startLine: 2, endLine: 2, truncated: false, previewOnly: false },
+        { title: '二', text: '目标🙂文字', filePath: b, startLine: 2, endLine: 2, truncated: false, previewOnly: false },
+      ],
+      references: [a, b].map((filePath) => ({ kind: 'local', filePath, fileName: filePath.split('/').pop(), startLine: 2, endLine: 2 })),
+    }) }
+    mocks.loadPaths.mockResolvedValue([a, b])
+    mocks.load.mockResolvedValue({ marks: [], artifacts: [decodeReadingArtifact(multi)] })
+    mocks.inspectWorkspace.mockImplementation(async (_root: string, relative: string) => ({ canonicalPath: `canonical/${relative}`, displayPath: `D:/new/${relative}`, content: '目标🙂文字', contentHash: 'hash' }))
+    mocks.invoke.mockResolvedValueOnce(JSON.stringify(multi)).mockResolvedValueOnce(JSON.stringify(multi))
+    const files = await prepareWorkspaceRelink('C:/old', 'D:/new')
+    expect(files).toHaveLength(2)
+    mocks.invoke.mockResolvedValueOnce([JSON.stringify(multi), JSON.stringify(multi)])
+    await commitWorkspaceRelink('C:/old', 'D:/new', files)
+    const request = mocks.invoke.mock.calls.at(-1)?.[1] as { requests: Array<{ request: { projection: { references: Array<{ filePath: string }> } } }> }
+    expect(request.requests[1].request.projection.references.map((ref) => ref.filePath)).toEqual(['D:/new/a.md', 'D:/new/b.md'])
+  })
+  it('批量核对复用候选文件并只提交选中且可定位的成果', async () => {
+    mocks.load.mockResolvedValue({ marks: [], artifacts: [decodeReadingArtifact(row)] })
+    mocks.invoke.mockResolvedValueOnce(JSON.stringify(row))
+    const groups = await prepareReadingRelinkBatch('C:/old.md', 'C:/new.md')
+    expect(mocks.inspect).toHaveBeenCalledTimes(1)
+    expect(groups).toHaveLength(1)
+    expect(groups[0].locations[0].anchor?.quote).toBe('目标🙂文字')
+    mocks.invoke.mockResolvedValueOnce([JSON.stringify(row)])
+    await commitReadingRelinkBatch(groups)
+    expect(mocks.invoke).toHaveBeenLastCalledWith('commit_reading_relink_batch', { requests: [expect.objectContaining({ id: 'ai-1', oldPath: 'C:/old.md', contentHash: 'hash' })] })
+  })
+  it('同一 AI 成果的多个位置累计投影且保持同一原始快照', async () => {
+    const multi = { ...row, structured_content: JSON.stringify({
+      originalSelections: [
+        { title: '第一处', text: '目标🙂文字', filePath: 'C:/old.md', startLine: 2, endLine: 2, truncated: false, previewOnly: false },
+        { title: '第二处', text: '后文', filePath: 'C:/old.md', startLine: 4, endLine: 4, truncated: false, previewOnly: false },
+      ],
+      references: [
+        { kind: 'local', filePath: 'C:/old.md', fileName: 'old.md', startLine: 2, endLine: 2 },
+        { kind: 'local', filePath: 'C:/old.md', fileName: 'old.md', startLine: 4, endLine: 4 },
+      ],
+    }) }
+    mocks.load.mockResolvedValue({ marks: [], artifacts: [decodeReadingArtifact(multi)] })
+    mocks.invoke.mockResolvedValueOnce(JSON.stringify(multi))
+    const groups = await prepareReadingRelinkBatch('C:/old.md', 'C:/new.md')
+    expect(groups[0].locations).toHaveLength(2)
+    expect(groups[0].locations[1].projection?.references).toMatchObject([{ filePath: 'C:/new.md', startLine: 3 }, { filePath: 'C:/new.md', startLine: 5 }])
+    expect(groups[0].locations.every((entry) => entry.expectedSnapshot === JSON.stringify(multi))).toBe(true)
   })
   it('只更新选中的 AI 来源投影并保留原始引用快照', async () => {
     mocks.invoke.mockResolvedValueOnce(JSON.stringify(row)).mockResolvedValueOnce(JSON.stringify(row))

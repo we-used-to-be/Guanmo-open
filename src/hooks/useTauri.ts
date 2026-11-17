@@ -73,6 +73,16 @@ export async function inspectReadingRelinkCandidate(path: string): Promise<Readi
   return invoke('inspect_reading_relink_candidate', { path: toNativeFilePath(path) })
 }
 
+export async function inspectWorkspaceRelinkCandidate(root: string, relativePath: string): Promise<ReadingRelinkCandidate> {
+  if (!isTauri()) {
+    const { UnsupportedCapabilityError } = await import('@/services/externalHttp')
+    throw new UnsupportedCapabilityError('文件相关能力')
+  }
+  await waitForFileAccessRestore()
+  const { invoke } = await import('@tauri-apps/api/core')
+  return invoke('inspect_workspace_relink_candidate', { root: toNativeFilePath(root), relativePath })
+}
+
 export interface SourceSearchMatch {
   line: number
   column: number
@@ -88,6 +98,24 @@ export interface WorkspaceSearchResult {
   invalidUtf8: number
   scanLimited: boolean
   resultsLimited: boolean
+  timedOut: boolean
+}
+
+export async function searchRelinkCandidates(rootPath: string, contentHash: string, requestId: string, signal: AbortSignal) {
+  const invoke = await workspaceSearchInvoke()
+  await waitForFileAccessRestore()
+  signal.throwIfAborted()
+  const cancel = () => { void invoke('cancel_relink_search', { requestId }).catch(() => {}) }
+  signal.addEventListener('abort', cancel, { once: true })
+  try {
+    const result = await invoke<WorkspaceSearchResult>('search_relink_candidates', {
+      rootPath: toNativeFilePath(rootPath), contentHash, requestId,
+    })
+    signal.throwIfAborted()
+    return result
+  } finally {
+    signal.removeEventListener('abort', cancel)
+  }
 }
 
 async function workspaceSearchInvoke() {

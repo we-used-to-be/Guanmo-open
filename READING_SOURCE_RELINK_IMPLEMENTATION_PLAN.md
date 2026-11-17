@@ -2,12 +2,15 @@
 
 ## 当前状态
 
-- 当前阶段：阶段 1｜单条成果重新关联，已完成；阶段 2–4 未开始。
-- 上次执行结果：已接入失效卡片核对、严格引文定位、AI 有效来源投影、SQLite 条件事务及缓存刷新；新 Tauri 命令和 ACL 已登记。Windows 隔离应用与匿名夹具完成批注、AI 单来源、其他来源保留、重启、高亮及收藏验收；用户既有 AI 面板滚动改动保留。知识图工具不可用。
-- 验证结果：定向回归、SQLite 与备份、Core Smoke、类型检查、文件授权、运行时 schema PASS；Rust `reading_relink` 4 项 PASS。真实桌面完成新备份往返及旧快照覆盖，同机隔离环境确认备份路径不会自动扩权；跨设备实机恢复 NOT TESTED。
+- 当前阶段：阶段 1–4 已完成；阶段 3 的 Windows 重解析点竞态压力测试和 UNC 根事务验收已通过。后续新需求另行立项。
+- 上次执行结果：隔离 Windows Tauri 中完成有成果根迁移、候选变化拒绝、重启后人工勾选恢复重试、并发重解析点切换防越权读取，以及 UNC 根下候选核验和 SQLite 提交。阶段 4 的 SHA-256 建议和人工确认也已完成。SQLite 仍为持久化源，备份格式未变。知识图工具在本会话不可用。
+- 验证结果：阶段 3 定向 Vitest 4 文件、38 项 PASS；`npm run test:file-access`、`npm run typecheck`、定向 ESLint、`npm run test:smoke`（10 项）、Rust 工作区事务过滤测试（2 项）、Rust 路径安全测试、`rustfmt --check`、`git diff --check` 均 PASS。阶段 4 定向 Rust 5 项、前端 32 项、类型检查、文件授权检查、定向 ESLint、Rust 格式检查均 PASS；匿名 260 个 Markdown 文件收益对照中旧扫描中位数 53 ms、新哈希扫描 68 ms。Windows 竞态与 UNC 新证据见下方终验补记。
 - 限制：多个 AI 来源的目标路径和行范围相同时无法区分，拒绝关联并提示。1 万块/5 千标记合成索引测试，旧版中位数约 6.9 ms、新版约 78 ms，实际桌面性能 NOT TESTED。
-- 阻塞问题：无。阶段 2 应按其单独范围实施，不自动启动。
-- 下一阶段：阶段 2｜同一旧文件批量恢复与应用内改名同步。
+- 阻塞问题：无。
+- 阶段 2 限制：多位置 AI 成果按成果整体勾选，只有核验通过的位置参与提交；无法可靠定位的位置保留原路径并提示人工处理。真实外部改名采用系统文件操作，应用内改名通过真实 Tauri 的服务入口验证。
+- 阶段 3 进度：已实现 root ID 条件替换、重复/重叠检查、旧树结果隔离、根内候选核对、跨文件事务、预览勾选 UI 和持久化重试；有成果失败—重启—勾选重试、重解析点切换并发检查和 UNC 根事务均通过匿名 Windows Tauri 验收。
+- 阶段 4 进度：已接入受限 SHA-256 候选扫描、20 秒超时、最多 10 条结果、独立取消、前端推荐与手动回退；匿名 Windows Tauri 已验证候选推荐、逐条核验和明确确认。旧引用扫描收益、定向自动化及基本门禁已完成。
+- 下一阶段：无；阶段 1–4 已完成验收。
 - 工作区基线：计划落笔前已有 `src/components/ai/AiPanel.tsx`、`src/hooks/useAiChat.ts`、`tests/agent/aiPanelInteractions.test.tsx` 未提交修改，视为用户改动。默认任务文件 `AI_IMPLEMENTATION_PLAN.md` 属于 Agent 上下文管理任务，继续保留其状态和延期验收记录。本文件单独管理重关联任务。
 
 ## 项目目标与交付顺序
@@ -67,7 +70,7 @@ Windows 桌面用户在资源管理器改名、移动 Markdown 或搬迁工作�
 4. **范围与验收。** 成果中心、已授权工作区候选查询及阶段 1–3 入口。验收推荐结果可解释、错候选零自动写入、取消后无迟到结果、无越权读取、手动流程可回退。记录同机前后扫描时间和候选准确率，先采基线再定继续投入的阈值。
 5. **检查。** 候选排序、限量、取消和权限的定向 Vitest/Rust 用例，`npm run test:file-access`、`npm run typecheck`、定向 ESLint、`git diff --check`。按改动风险运行 Smoke，并在 Windows 桌面用同一批匿名样本复验。涉及项目首屏敏感链路时按仓库基线和冷启动门禁走验收。
 
-## 当前阶段详细任务
+## 阶段 1 实施与验收记录
 
 ### 允许修改
 
@@ -119,12 +122,46 @@ git diff --check
 
 ## 待验证事项与交接
 
+### 2026-11-17 阶段三继续记录
+
+- **目标与顺序：** 先关闭阶段 3 剩余的 Windows 桌面验收，再进入阶段 4。用户已移除 `staged-task-handoff`，直接读取本文件，不要调用该技能；不要启用 Trellis。
+- **阶段 3 实现：** `appStore.ts` 新增保留 root ID 的比较替换和可选的 `workspaceRelinkRecovery` 持久化记录，防重叠并支持失败后继续恢复；`useWorkspaceFileTree.ts` 与 `WorkspaceRoots.tsx` 隔离旧路径迟到树结果。错误工作区可选择新目录，预览文件并勾选，根替换后调用 `commit_workspace_relink`，由 Rust 持有同一 SQLite 事务和每个候选的文件句柄；失败时根已切换，保留旧/新路径以重试。项目记忆、历史会话和索引不自动改写作用域；脏候选 Tab 拒绝提交。跨文件同一 AI 成果在 `commitWorkspaceRelink` 内重新累计投影，按原始快照并发校验。
+- **安全边界：** `workspaceRelativePath` 按路径段过滤旧根；`inspect_workspace_relink_candidate` 和 `commit_workspace_relink` 从已选择且登记的根解析相对路径，检查父目录穿越、实际路径及链接/Windows 重解析点，沿用受限读取、SHA-256 和文件锁。仍须针对链接替换竞态、混合路径大小写/UNC、同一 AI 跨文件选择及事务中途失败做定向审查和测试。不要用其他已授权根或仅文件名作为新根候选证明。
+- **已执行证据：** 隔离 Tauri 实例仍在 `D:/temp/guanmo-relink-stage3-20261117`，独立应用标识 `com.guanmo.relink.stage3`、WebView2 端口 9336、匿名 SQLite；确认端口实际属于该隔离实例，未操作 `D:/观墨/guanmo.exe`。本次向隔离实例写入匿名恢复状态并重启 WebView，验证“继续恢复”入口可见且能重新核对；样本没有关联行，因此未验证有成果时的桌面失败重试。原真实桌面两文件迁移、事务拒绝内容变化、越界路径和 junction 拒绝证据继续适用。
+- **本次新增与验证：** `run_workspace_relink_transaction` 保留候选句柄至事务返回，新增临时 SQLite 用例验证第二个候选中途失败回滚整批、同一 AI 成果跨两文件更新；UI 用例验证提交失败后恢复记录保留，关闭后重新进入、复核并重试成功。Vitest 4 文件 38 项、文件授权检查、类型检查、定向 ESLint、Core Smoke 10 项、Rust 两项事务测试、一项路径安全测试、Rust 格式检查和 `git diff --check` 均 PASS。
+- **阶段 3 剩余验收：** computer-use 控件在隔离桌面返回的截图与目标窗口不符，且 AX 点击报 `coordinate input geometry is unavailable`；因此没有操作原生目录选择器。跨盘符新根选择、重解析点替换竞态、混合大小写/UNC 的真实 Windows 端到端以及有成果数据的“失败—重启—重试”标为 `NOT TESTED`。下次优先在可用的 WebView2/原生选择器自动化通道用临时目录完成这些项；不得借助其他已授权根绕过选择器，也不要读取正式用户数据库。
+- **阶段 4 明确下一步：** 先用匿名样本测单文件改名、父目录改名、同内容副本、同名异内容、移出授权范围及路径复用的收益和耗时，再决定是否保留当前基于已核验 SHA-256 的搜索方案。原生命令 `search_relink_candidates` / `cancel_relink_search` 使用独立取消令牌并与普通工作区搜索共用扫描锁；复查全局扫描上限、10 条截断提示、超时/取消、并发搜索互不取消，以及旧 AI 哈希可信度。仅给建议，点击后走现有逐条核对并由用户确认；无可信版本时保留手动入口。前端桥接、候选展示与防迟到处理、定向测试及 Windows 原生实测均尚未完成。
+- **工作区与现场：** 阶段 2/3/4 既有改动和用户未跟踪文件均保留；本次只增量修改 `src-tauri/src/database_transactions.rs`、`tests/workspace/workspaceRootsUi.test.tsx`、本计划。`src/components/ai/AiPanel.tsx`、`src/components/ai/PromptComposer.tsx`、`src/services/previewHighlight.ts`、`tests/agent/aiPanelInteractions.test.tsx`、`AI_IMPLEMENTATION_PLAN.read-context-file.md` 和 `tests/services/fileEntryRelink.test.ts` 等原有改动不得覆盖或夹带。所有修改仍未提交。隔离实例进程仍可能运行于 `D:/temp/guanmo-relink-stage3-20261117`；正式实例 `D:/观墨/guanmo.exe` 禁止操作。
+- **后续门禁：** 跨盘符、竞态和有成果的重启重试通过隔离 Windows Tauri 验收后，才把阶段 3 标为完成并进入阶段 4。阶段 4 按其范围执行；阶段 1 备份证据仅在备份格式和写入边界未变化时复用。HIGH / L3；用户未明确要求时不要自动调用模型 Review、提交或推送。
+
+### 2026-11-17 阶段三/四续验记录（中间状态，后续终验记录已更新）
+
+- **阶段 3 新证据：** 隔离 Tauri 窗口中已通过原生目录选择器选取跨盘符 C 盘测试根目录，并看到两份匿名 Markdown 文件。根目录重启持久化、关联成果存在时提交失败后的重启恢复/重试、混合大小写与 UNC 实际端到端、重解析点替换竞态仍未验收。
+- **阶段 4 实现与代码门禁：** 已接入基于可信正文 SHA-256 的授权根候选扫描、20 秒超时、最多 10 条结果及截断提示、按 request ID 独立取消；前端保留手动入口，候选需重新核验后才能进入既有逐条确认流程。新增定向 Rust 用例覆盖改名/父目录移动、同内容副本歧义、同名异内容与路径复用、越权范围、Markdown 格式分隔、截断和并发取消。匿名样本 260 个 Markdown 文件、约 0.82 MiB，5 轮对照中旧引用子串扫描中位数 53 ms 且漏报，新哈希扫描中位数 68 ms 并找到 3 个候选（含同内容副本）。`workspace_search` Rust 测试 5 项、定向前端测试 32 项、`npm run typecheck`、`npm run test:file-access`、改动文件 ESLint、Rust 格式检查均 PASS。
+- **阶段 4 桌面验收状态：** 在本中间记录时点为 NOT TESTED。隔离窗口当时显示未能确认为本次夹具的文档内容，故停止进一步 UI/迁移操作；后续阶段 4 桌面验证见下方终验补记。正式桌面实例始终未操作。
+- **下一步门禁：** 在本中间记录时点，阶段 3 和阶段 4 的真实 Windows 桌面验收均未全部完成；后续终验结果见下方补记。计划与实现相关 diff 执行 `git diff --check`，未提交或推送。
+
+### 2026-11-17 阶段三/四 Windows 桌面验收补记
+
+- **隔离边界：** 使用应用标识 `com.guanmo.relink.audit.20261117`、WebView2 调试端口 9347 和 `D:/temp/guanmo-relink-audit-20261117` 下的匿名测试目录、profile 与 SQLite。启动前确认新实例工作区为空；全程未操作 `D:/观墨/guanmo.exe`。
+- **阶段 3 失败恢复闭环：** 原生目录选择器将含批注和 AI 来源的工作区从 `relocated` 指向 `final`。预览后改写匿名候选文件，确认提交被拒绝并提示“候选文件已变化，请重新核对”；根已切换且继续恢复标记保留。恢复原始测试字节并重启应用后，工作区及恢复入口仍在，候选可重新核验。恢复面板默认不勾选文件；人工勾选 `one.md` 后重试成功。SQLite 查询确认批注路径和 AI `sourceRelinkProjection` 指向 `final/one.md`，恢复标记清空。该闭环为真实 Windows Tauri 操作，覆盖内容竞态拒绝和重启后人工恢复。
+- **阶段 4 桌面闭环：** 隔离桌面实际搜索到改名后的 `one.md`，展示旧引文与候选核验结果，人工确认后成果卡片恢复“查看原文”；SQLite 有效来源投影指向新路径。既有匿名 UI 操作同时覆盖大小写不同的根路径展示与匹配。
+- **当前未验收：** 重解析点在检查/提交之间被替换的 Windows 竞态，以及 UNC 根路径的实际端到端。不得把静态 junction 拒绝用例当成竞态验收，也不得因 UNC 未配置测试共享而报告通过。此两项保持 `NOT TESTED`；其余阶段 3/4 定向自动化和前述桌面链路已按本记录通过。
+
+### 2026-11-17 阶段三/四终验补记
+
+- **Windows 重解析点竞态：** 在隔离 Tauri 中让已授权根下的测试子目录与指向授权根外哨兵文件的 junction 反复切换 1,000 轮，同时通过真实 `inspect_workspace_relink_candidate` 命令并发执行 1,200 次检查。345 次只读到授权根内哨兵，855 次安全拒绝，0 次返回根外哨兵，0 次异常内容；切换器完成后 `sub` 恢复为普通目录。该项验证竞态下的拒绝/读取边界，不以静态 junction 用例替代。
+- **UNC 根事务：** 使用原生目录选择器授权本机已有 `D$` 管理共享下的匿名夹具，没有新建共享或改变权限。真实 Tauri 服务从旧盘符根读取一条匿名批注，按 UNC 新根核对正文并提交；命令返回和隔离 SQLite 查询都确认 `document_path` 为 `\\localhost\D$\...\unc.md`，正文锚点匹配。此处覆盖 Windows UNC 路径与本机 SMB loopback，未覆盖另一台服务器上的网络故障或凭据环境。
+- **遗留范围与数据边界：** 阶段 3/4 计划验收项均已通过。压力夹具、junction 及 UNC 标记仅留在 `D:/temp/guanmo-relink-audit-20261117` 隔离目录与隔离 SQLite；正式桌面实例和仓库用户文件未触碰。临时夹具未清理。
+
 - 历史 AI 哈希是否对应实际正文版本，原始选区、真实引文和块指纹的覆盖率，需用匿名历史数据形态验证。先确认预期可恢复比例，再决定后续是否支持手动重选文本。
 - AI 有效关联备份往返和 SQL 投影已有定向及隔离桌面证据；跨设备实机恢复和长文档实际桌面性能尚未验证。
-- 下一阶段继续保留 `AiPanel.tsx`、`useAiChat.ts` 和对应测试中用户原有未提交改动。下一会话可要求「读取 `READING_SOURCE_RELINK_IMPLEMENTATION_PLAN.md`，仅执行阶段 2」。
+- 下一会话可要求「读取 `READING_SOURCE_RELINK_IMPLEMENTATION_PLAN.md`，继续完成阶段 3 和阶段 4」。
 - 建议验收模型为 L3。提示词为「使用 ai-code-review Skill 复核当前阶段 diff，按 AGENTS.md 与 Review Profile 检查未授权访问、错误锚点、事务回滚、备份和缓存一致性。复用已执行的门禁和实机证据。」
 
 ## 阶段历史
+
+- 2026-11-17：阶段 2 完成。旧路径全量 SQLite 查询、单文件一次解析、多成果原子提交、勾选核对和应用内改名同步已接入。Windows 独立应用标识和匿名数据库中验证混合来源、界面选中子集、外部/应用内改名、候选变化拒绝、草稿保留及重试；前端定向回归、Core Smoke、文件授权、类型检查、定向 ESLint 和 Rust 定向测试通过。未改变备份格式；真实外部改名通过系统文件操作，应用内改名通过真实服务入口调用。
 
 - 2026-11-15：阶段 1 验收完成。隔离 Windows Tauri 实测批注与 AI 来源重关联、候选变化拒绝、重启、高亮、收藏、其他来源保留及新旧备份；同机模拟未授权恢复路径被拒绝。多来源同路径同行范围碰撞时保守拒绝；跨设备实机及实际桌面性能未测。定向回归与 Core Smoke PASS，Rust 事务和文件锁 4 项 PASS。
 

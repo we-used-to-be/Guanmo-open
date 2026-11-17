@@ -25,6 +25,35 @@ export function normalizeWorkspacePath(path: string | null | undefined): string 
   return normalized
 }
 
+export function workspacePathsOverlap(left: string, right: string): boolean {
+  const a = normalizeWorkspacePath(left)
+  const b = normalizeWorkspacePath(right)
+  if (!a || !b) return false
+  const inside = (path: string, root: string) => path === root || path.startsWith(root.endsWith('/') ? root : `${root}/`)
+  return inside(a, b) || inside(b, a)
+}
+
+/** 只按路径段映射旧根内的文档，拒绝相对路径和穿越。 */
+export function workspaceRelativePath(root: string, path: string): string | null {
+  const rootIdentity = normalizeWorkspacePath(root)
+  const pathIdentity = normalizeWorkspacePath(path)
+  if (!rootIdentity || !pathIdentity.startsWith(rootIdentity.endsWith('/') ? rootIdentity : `${rootIdentity}/`)) return null
+  const stripPrefix = (value: string) => {
+    let result = value.trim().replace(/\\/g, '/')
+    if (/^\/\/\?\/unc\//i.test(result)) result = `//${result.slice(8)}`
+    else if (result.startsWith('//?/')) result = result.slice(4)
+    return result.replace(/\/+/g, '/')
+  }
+  const base = stripPrefix(root).replace(/\/+$/, '')
+  const file = stripPrefix(path)
+  if (!/^(?:[a-z]:\/|\/)/i.test(rootIdentity) || !/^(?:[a-z]:\/|\/)/i.test(pathIdentity)) return null
+  const rootParts = base.split('/').filter(Boolean)
+  const fileParts = file.split('/').filter(Boolean)
+  if (rootParts.some((part) => part === '.' || part === '..') || fileParts.some((part) => part === '.' || part === '..')) return null
+  if (rootParts.length >= fileParts.length || rootParts.some((part, index) => part.toLowerCase() !== fileParts[index]?.toLowerCase())) return null
+  return fileParts.slice(rootParts.length).join('/')
+}
+
 function cleanWorkspacePath(path: string): string {
   const trimmed = path.trim()
   if (/^[a-zA-Z]:[\\/]$/.test(trimmed)) return trimmed
