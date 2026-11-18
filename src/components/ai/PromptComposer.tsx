@@ -113,7 +113,8 @@ export function PromptComposer({ onSend, streaming, onCancel, onReasoningModeCha
   return (
     <div
       ref={composerRef}
-      className={`absolute bottom-0 left-0 right-0 p-3 border-t border-gm-border backdrop-blur-xl bg-gm-surface/90 z-20 ${isDragOver ? 'bg-gm-primary-subtle/30' : ''}`}
+      data-ai-prompt-composer=""
+      className={`${subtleBorder ? 'absolute bottom-0 left-0 right-0' : 'relative shrink-0'} p-3 border-t border-gm-border backdrop-blur-xl bg-gm-surface/90 z-20 ${isDragOver ? 'bg-gm-primary-subtle/30' : ''}`}
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}

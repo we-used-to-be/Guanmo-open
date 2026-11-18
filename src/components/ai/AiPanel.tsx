@@ -95,17 +95,14 @@ type AiPanelProps = {
   }
 }
 
-const STREAM_GROWTH_FOLLOW_PX = 240
 const COMPACT_REPLY_TOP_INSET_PX = 72
-const STREAM_BOTTOM_GAP_PX = 96
-const STREAM_FOLLOW_INTERVAL_MS = 3000
+const REPLY_BOTTOM_GAP_PX = 16
 const STREAM_SCROLL_DURATION_MS = 600
 const SAVE_CONTROLS_HIDE_DELAY_MS = 700
 const SEND_ANIMATION_DURATION_MS = 260
 const SEND_ANIMATION_FADE_MS = 120
 const SEND_ANIMATION_REVEAL_MS = 360
 const SEND_ANIMATION_POINT_SIZE = 12
-
 const DEBUG_AI_PLACEHOLDERS = new Set(['正在读取上下文...', '正在准备 AI 请求...', '正在初始化模型连接...'])
 const DEBUG_ARTIFACT_TYPES = ['summary', 'question_set', 'ai_explanation', 'reading_note', 'highlight', 'annotation']
 
@@ -258,12 +255,13 @@ export function AiPanel({ fullscreenDragHandleProps, productTourActive = false }
   const historyRequestRef = useRef(false)
   const historyAnchorRef = useRef<{ element: HTMLElement; top: number; firstId: string | undefined } | null>(null)
   const chatContainerRef = useRef<HTMLDivElement>(null)
+  const [chatViewportVersion, setChatViewportVersion] = useState(0)
+  const [compactComposerHeight, setCompactComposerHeight] = useState(0)
   const autoFollowRef = useRef(true)
   const scrollFrameRef = useRef<number | null>(null)
   const streamAnimationFrameRef = useRef<number | null>(null)
   const streamingMessageIdRef = useRef<string | null>(null)
   const compactReplyAnchoredRef = useRef(false)
-  const lastStreamScrollAtRef = useRef(0)
   const programmaticScrollUntilRef = useRef(0)
   const streamingRef = useRef(streaming)
   const streamScrollInterruptedRef = useRef(false)
@@ -490,18 +488,19 @@ export function AiPanel({ fullscreenDragHandleProps, productTourActive = false }
     return el.scrollHeight - el.scrollTop - el.clientHeight < 50
   }, [])
 
-  const scrollCompactReply = useCallback((container: HTMLElement, top: number) => {
+  const scrollCompactReply = useCallback((container: HTMLElement, target: number | (() => number)) => {
     if (streamAnimationFrameRef.current !== null) cancelAnimationFrame(streamAnimationFrameRef.current)
     programmaticScrollUntilRef.current = Date.now() + STREAM_SCROLL_DURATION_MS + 120
     if (prefersReducedMotion()) {
       streamAnimationFrameRef.current = null
-      container.scrollTo({ top, behavior: 'instant' })
+      container.scrollTo({ top: typeof target === 'function' ? target() : target, behavior: 'instant' })
       return
     }
     const startTop = container.scrollTop
     const startTime = performance.now()
     const animate = (time: number) => {
       const progress = Math.max(0, Math.min(1, (time - startTime) / STREAM_SCROLL_DURATION_MS))
+      const top = typeof target === 'function' ? target() : target
       container.scrollTop = startTop + (top - startTop) * (1 - (1 - progress) ** 3)
       streamAnimationFrameRef.current = progress < 1 ? requestAnimationFrame(animate) : null
     }
@@ -510,14 +509,7 @@ export function AiPanel({ fullscreenDragHandleProps, productTourActive = false }
 
   useEffect(() => {
     streamingRef.current = streaming
-    if (!streaming) {
-      if (!fullscreenDragHandleProps) streamScrollInterruptedRef.current = false
-      if (!fullscreenDragHandleProps && streamAnimationFrameRef.current !== null) {
-        cancelAnimationFrame(streamAnimationFrameRef.current)
-        streamAnimationFrameRef.current = null
-      }
-    }
-  }, [streaming, fullscreenDragHandleProps])
+  }, [streaming])
 
   useEffect(() => () => {
     if (streamAnimationFrameRef.current !== null) cancelAnimationFrame(streamAnimationFrameRef.current)
@@ -532,7 +524,7 @@ export function AiPanel({ fullscreenDragHandleProps, productTourActive = false }
         && (sendAnimationRef.current.phase !== 'waiting' || Date.now() >= programmaticScrollUntilRef.current)) {
         finishSendAnimation('cancelled')
       }
-      if (!streamingRef.current && streamAnimationFrameRef.current === null) return
+      if (!streamingRef.current && streamAnimationFrameRef.current === null && scrollFrameRef.current === null) return
       if (streamAnimationFrameRef.current !== null) {
         cancelAnimationFrame(streamAnimationFrameRef.current)
         streamAnimationFrameRef.current = null
@@ -567,100 +559,115 @@ export function AiPanel({ fullscreenDragHandleProps, productTourActive = false }
     }
   }, [finishSendAnimation, isAtBottom, syncSendAnimationTarget])
 
+  useEffect(() => {
+    const container = chatContainerRef.current
+    if (!container || typeof ResizeObserver === 'undefined') return
+    const composer = fullscreenDragHandleProps
+      ? container.parentElement?.querySelector<HTMLElement>('[data-ai-prompt-composer]')
+      : null
+    const observer = new ResizeObserver(() => {
+      if (composer) setCompactComposerHeight(composer.getBoundingClientRect().height)
+      setChatViewportVersion((version) => version + 1)
+    })
+    observer.observe(container)
+    if (composer) observer.observe(composer)
+    const reply = streaming
+      ? container.querySelector<HTMLElement>('[data-chat-streaming="true"]')
+      : Array.from(container.querySelectorAll<HTMLElement>('[data-chat-message-id]'))
+        .find((element) => element.dataset.chatMessageId === streamingMessageIdRef.current)
+    if (reply) observer.observe(reply)
+    return () => observer.disconnect()
+  }, [fullscreenDragHandleProps, panelView, streaming, visibleMessages.length])
+
   // 合并同一帧内的滚动，避免长文本流式更新时反复触发布局。
   useEffect(() => {
-    if ((streaming || fullscreenDragHandleProps) && streamScrollInterruptedRef.current) return
+    if (streamScrollInterruptedRef.current) return
     if (!autoFollowRef.current) return
     const container = chatContainerRef.current
     if (!container) return
-    if (streaming && pendingOutgoingMessageCountRef.current !== null) {
-      if (visibleMessages.length <= pendingOutgoingMessageCountRef.current) return
-      const isFirstMessage = pendingOutgoingMessageCountRef.current === 0
-      pendingOutgoingMessageCountRef.current = null
-      streamingMessageIdRef.current = null
-      if (isFirstMessage) return
-      // 用户刚发送消息，直接跳转到底部，后续流式更新按现有规则跟随
-      programmaticScrollUntilRef.current = Date.now() + 120
-      container.scrollTo({ top: container.scrollHeight })
-      return
-    }
+    if (streaming && pendingOutgoingMessageCountRef.current !== null
+      && visibleMessages.length <= pendingOutgoingMessageCountRef.current) return
     const lastMessage = visibleMessages[visibleMessages.length - 1]
     const lastMessageKey = lastMessage
       ? lastMessage.id || `${lastMessage.role}-${lastMessage.sessionId || 'live'}-${lastMessage.timestamp || visibleMessages.length - 1}`
       : null
     const isAssistantStreaming = Boolean(streaming && lastMessage?.role === 'assistant' && lastMessageKey)
+    if (streaming && pendingOutgoingMessageCountRef.current !== null && !isAssistantStreaming) return
 
     if (scrollFrameRef.current !== null) cancelAnimationFrame(scrollFrameRef.current)
     scrollFrameRef.current = requestAnimationFrame(() => {
       scrollFrameRef.current = null
-      if (fullscreenDragHandleProps) {
-        if (isAssistantStreaming && lastMessageKey) {
-          const reply = container.querySelector<HTMLElement>('[data-chat-streaming="true"]')
-          if (!reply) return
-          if (streamingMessageIdRef.current !== lastMessageKey) {
-            streamingMessageIdRef.current = lastMessageKey
-            compactReplyAnchoredRef.current = false
-          }
-          if (!compactReplyAnchoredRef.current && reply.getBoundingClientRect().height > container.clientHeight - COMPACT_REPLY_TOP_INSET_PX) {
-            compactReplyAnchoredRef.current = true
-            const top = Math.max(0, container.scrollTop + reply.getBoundingClientRect().top - container.getBoundingClientRect().top - container.clientTop - COMPACT_REPLY_TOP_INSET_PX)
-            scrollCompactReply(container, top)
-          }
-          return
-        }
-        if (streamingMessageIdRef.current !== null) {
-          if (compactReplyAnchoredRef.current && streamingMessageIdRef.current === lastMessageKey) return
-          const reply = Array.from(container.querySelectorAll<HTMLElement>('[data-chat-message-id]'))
-            .find((element) => element.dataset.chatMessageId === streamingMessageIdRef.current)
-          const bottom = Math.max(0, container.scrollHeight - container.clientHeight)
-          const replyTop = reply
-            ? Math.max(0, container.scrollTop + reply.getBoundingClientRect().top - container.getBoundingClientRect().top - container.clientTop - COMPACT_REPLY_TOP_INSET_PX)
-            : bottom
-          compactReplyAnchoredRef.current = replyTop < bottom
-          if (!compactReplyAnchoredRef.current) streamingMessageIdRef.current = null
-          scrollCompactReply(container, Math.min(bottom, replyTop))
-          return
-        }
-      }
+      const topInset = fullscreenDragHandleProps ? COMPACT_REPLY_TOP_INSET_PX : 0
+      const viewportTop = container.getBoundingClientRect().top + container.clientTop + topInset
+      const viewportBottom = container.getBoundingClientRect().top + container.clientTop + container.clientHeight
+        - (fullscreenDragHandleProps ? compactComposerHeight : 0)
       if (isAssistantStreaming && lastMessageKey) {
-        const streamingEl = container.querySelector<HTMLElement>('[data-chat-streaming="true"]')
-        if (!streamingEl) return
-
-        const isNewStreamingMessage = streamingMessageIdRef.current !== lastMessageKey
-        if (isNewStreamingMessage) {
-          if (streamAnimationFrameRef.current !== null) cancelAnimationFrame(streamAnimationFrameRef.current)
-          streamAnimationFrameRef.current = null
+        const reply = container.querySelector<HTMLElement>('[data-chat-streaming="true"]')
+        if (!reply) return
+        if (pendingOutgoingMessageCountRef.current !== null) {
+          pendingOutgoingMessageCountRef.current = null
           streamingMessageIdRef.current = lastMessageKey
-          lastStreamScrollAtRef.current = 0
-        }
-        const bottomGap = container.scrollHeight - container.scrollTop - container.clientHeight
-        const followDistance = STREAM_GROWTH_FOLLOW_PX
-        if (bottomGap < STREAM_BOTTOM_GAP_PX + followDistance
-          || (lastStreamScrollAtRef.current && Date.now() - lastStreamScrollAtRef.current < STREAM_FOLLOW_INTERVAL_MS)) return
-
-        lastStreamScrollAtRef.current = Date.now()
-        const startTop = container.scrollTop
-        programmaticScrollUntilRef.current = Date.now() + STREAM_SCROLL_DURATION_MS + 120
-        if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
-          container.scrollTo({ top: startTop + followDistance })
+          compactReplyAnchoredRef.current = false
+          const rect = reply.getBoundingClientRect()
+          if (rect.height > Math.max(0, viewportBottom - viewportTop)) {
+            compactReplyAnchoredRef.current = true
+            scrollCompactReply(container, Math.max(0, container.scrollTop + rect.top - viewportTop))
+            return
+          }
+          const distance = Math.max(0, rect.bottom + REPLY_BOTTOM_GAP_PX - viewportBottom)
+          if (distance > 0) {
+            programmaticScrollUntilRef.current = Date.now() + 120
+            container.scrollTo({ top: container.scrollTop + distance })
+          }
           return
         }
-        const startTime = performance.now()
-        const animateScroll = (time: number) => {
-          const progress = Math.min(1, (time - startTime) / STREAM_SCROLL_DURATION_MS)
-          container.scrollTop = startTop + followDistance * (1 - (1 - progress) ** 3)
-          streamAnimationFrameRef.current = progress < 1 ? requestAnimationFrame(animateScroll) : null
+        if (streamingMessageIdRef.current !== lastMessageKey) {
+          streamingMessageIdRef.current = lastMessageKey
+          compactReplyAnchoredRef.current = false
         }
-        streamAnimationFrameRef.current = requestAnimationFrame(animateScroll)
+        if (!compactReplyAnchoredRef.current && reply.getBoundingClientRect().height > Math.max(0, viewportBottom - viewportTop)) {
+          compactReplyAnchoredRef.current = true
+          const top = Math.max(0, container.scrollTop + reply.getBoundingClientRect().top - container.getBoundingClientRect().top - container.clientTop - topInset)
+          scrollCompactReply(container, top)
+        } else if (!fullscreenDragHandleProps && !compactReplyAnchoredRef.current) {
+          const rect = reply.getBoundingClientRect()
+          const firstLineBottom = rect.top + Math.min(rect.height, 48)
+          const distance = Math.max(0, firstLineBottom + REPLY_BOTTOM_GAP_PX - viewportBottom)
+          if (distance > 0) {
+            programmaticScrollUntilRef.current = Date.now() + 120
+            container.scrollTo({ top: container.scrollTop + distance })
+          }
+        }
         return
       }
-
       if (streamingMessageIdRef.current !== null) {
-        streamingMessageIdRef.current = null
-        if (!lastStreamScrollAtRef.current) {
-          programmaticScrollUntilRef.current = Date.now() + 120
-          container.scrollTo({ top: container.scrollHeight, behavior: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' })
+        if (streamingMessageIdRef.current !== lastMessageKey) {
+          if (streamAnimationFrameRef.current !== null) cancelAnimationFrame(streamAnimationFrameRef.current)
+          streamAnimationFrameRef.current = null
+          streamingMessageIdRef.current = null
+          return
         }
+        if (compactReplyAnchoredRef.current) return
+        if (streamAnimationFrameRef.current !== null) return
+        const reply = Array.from(container.querySelectorAll<HTMLElement>('[data-chat-message-id]'))
+          .find((element) => element.dataset.chatMessageId === streamingMessageIdRef.current)
+        if (!reply) {
+          streamingMessageIdRef.current = null
+          return
+        }
+        const getTarget = () => {
+          const top = container.getBoundingClientRect().top + container.clientTop + topInset
+          const bottom = container.getBoundingClientRect().top + container.clientTop + container.clientHeight
+            - (fullscreenDragHandleProps ? compactComposerHeight : 0)
+          const rect = reply.getBoundingClientRect()
+          const distance = rect.height > Math.max(0, bottom - top) || rect.top < top
+            ? rect.top - top
+            : Math.min(Math.max(0, rect.bottom + REPLY_BOTTOM_GAP_PX - bottom), Math.max(0, rect.top - top))
+          return Math.max(0, container.scrollTop + distance)
+        }
+        const rect = reply.getBoundingClientRect()
+        if (rect.height > Math.max(0, viewportBottom - viewportTop)) compactReplyAnchoredRef.current = true
+        if (Math.abs(getTarget() - container.scrollTop) > 0.5) scrollCompactReply(container, getTarget)
         return
       }
       programmaticScrollUntilRef.current = Date.now() + 120
@@ -672,7 +679,7 @@ export function AiPanel({ fullscreenDragHandleProps, productTourActive = false }
         scrollFrameRef.current = null
       }
     }
-  }, [visibleMessages, streaming, fullscreenDragHandleProps, scrollCompactReply])
+  }, [visibleMessages, streaming, fullscreenDragHandleProps, chatViewportVersion, compactComposerHeight, scrollCompactReply])
 
   // 发送后的自动滚动完成后，再测量气泡并启动形变。
   useEffect(() => {
@@ -762,7 +769,7 @@ export function AiPanel({ fullscreenDragHandleProps, productTourActive = false }
     const currentDraft = chatState.draftInput
     const currentContextTags = chatState.contextTags
     if ((!currentDraft.trim() && currentContextTags.length === 0) || chatState.streaming) return
-    if (fullscreenDragHandleProps && streamAnimationFrameRef.current !== null) {
+    if (streamAnimationFrameRef.current !== null) {
       cancelAnimationFrame(streamAnimationFrameRef.current)
       streamAnimationFrameRef.current = null
     }
@@ -800,14 +807,13 @@ export function AiPanel({ fullscreenDragHandleProps, productTourActive = false }
     pendingOutgoingMessageCountRef.current = chatState.messages.filter((msg) => !msg.hidden).length
     streamingMessageIdRef.current = null
     compactReplyAnchoredRef.current = false
-    lastStreamScrollAtRef.current = 0
     sendMessage(currentDraft, undefined, currentContextTags.length > 0 ? currentContextTags : undefined, undefined, reasoningMode)
     setDraftInput('')
     chatState.clearContextTags()
     // 重置深度思考开关
     setReasoningMode('off')
     setResetManualToggle((prev) => prev + 1)
-  }, [clearSendAnimation, fullscreenDragHandleProps, reasoningMode, sendMessage, sendMessageAnimationEnabled, setDraftInput, updateSendAnimation, visibleMessages.length])
+  }, [clearSendAnimation, reasoningMode, sendMessage, sendMessageAnimationEnabled, setDraftInput, updateSendAnimation, visibleMessages.length])
 
   useEffect(() => {
     const handleShortcutSubmit = () => {
@@ -1467,7 +1473,7 @@ export function AiPanel({ fullscreenDragHandleProps, productTourActive = false }
       )}
 
       {/* Chat Content - 聊天保持外层滚动，阅读成果由页面内部接管滚动 */}
-      <div ref={chatContainerRef} hidden={panelView === 'artifacts'} style={loadingHistory ? { overflowAnchor: 'none' } : undefined} className={`flex-1 min-h-0 ${panelView === 'artifacts' ? 'hidden' : 'overflow-y-auto'} overflow-x-hidden min-w-0 bg-gm-surface ${panelView === 'chat' ? 'pb-32' : 'pb-0'}`}>
+      <div ref={chatContainerRef} hidden={panelView === 'artifacts'} style={{ ...(loadingHistory ? { overflowAnchor: 'none' } : {}), paddingBottom: panelView === 'chat' ? (fullscreenDragHandleProps ? (compactComposerHeight || 128) + REPLY_BOTTOM_GAP_PX : REPLY_BOTTOM_GAP_PX) : undefined }} className={`flex-1 min-h-0 ${panelView === 'artifacts' ? 'hidden' : 'overflow-y-auto'} overflow-x-hidden min-w-0 bg-gm-surface ${panelView === 'chat' ? '' : 'pb-0'}`}>
         {panelView === 'artifacts' ? null : panelView === 'reminders' ? (
           READING_REMINDER_FEATURE_AVAILABLE ? (
             <ReadingRemindersPanel

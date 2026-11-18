@@ -151,46 +151,191 @@ describe('AI 面板视图返回', () => {
     expect(scrollTo).not.toHaveBeenCalled()
   })
 
-  it('小窗长回复定位到模糊区域下方一次，后续更新和结束保持位置', () => {
+  it.each([false, true])('模式 %s 发送后只滚动足够露出占位，短回复可见时不再移动', (compact) => {
+    vi.stubGlobal('matchMedia', () => ({ matches: true, addListener: vi.fn(), removeListener: vi.fn() }))
+    const observe = vi.spyOn(ResizeObserver.prototype, 'observe').mockImplementation(() => {})
+    const props = { onPointerDown: vi.fn(), onPointerMove: vi.fn(), onPointerUp: vi.fn(), onPointerCancel: vi.fn() }
+    useChatStore.getState().clearMessages()
+    useChatStore.getState().setDraftInput('问题')
+    const view = render(<AiPanel fullscreenDragHandleProps={compact ? props : undefined} />)
+    const reply = document.querySelector<HTMLElement>('[data-chat-message-id="assistant-1"]')!
+    const container = reply.parentElement!.parentElement!
+    Object.defineProperty(container, 'clientHeight', { configurable: true, value: 200 })
+    Object.defineProperty(container, 'scrollHeight', { configurable: true, value: 600 })
+    vi.spyOn(container, 'getBoundingClientRect').mockReturnValue({ top: 0 } as DOMRect)
+    const replyRect = vi.spyOn(reply, 'getBoundingClientRect').mockReturnValue({ top: 170, bottom: 220, height: 50 } as DOMRect)
+    if (compact) {
+      const composer = container.parentElement!.querySelector<HTMLElement>('[data-ai-prompt-composer]')!
+      vi.spyOn(composer, 'getBoundingClientRect').mockReturnValue({ height: 60 } as DOMRect)
+      const index = observe.mock.calls.findIndex(([target]) => target === composer)
+      const observer = observe.mock.contexts[index] as ResizeObserver
+      act(() => (observer as unknown as { _cb: ResizeObserverCallback })._cb([], observer))
+    }
+    fireEvent.click(screen.getByRole('button', { name: '发送' }))
+    aiChat.streaming = true
+    aiChat.messages = [...aiChat.messages.slice(0, 1), { ...aiChat.messages[1], content: '正在生成回答' }]
+    scrollTo.mockClear()
+    view.rerender(<AiPanel fullscreenDragHandleProps={compact ? props : undefined} />)
+    expect(scrollTo).toHaveBeenCalledWith({ top: compact ? 96 : 36 })
+    scrollTo.mockClear()
+    replyRect.mockReturnValue({ top: compact ? 80 : 100, bottom: compact ? 130 : 150, height: 50 } as DOMRect)
+    aiChat.streaming = false
+    view.rerender(<AiPanel fullscreenDragHandleProps={compact ? props : undefined} />)
+    if (compact) expect(scrollTo).toHaveBeenCalledWith({ top: 6, behavior: 'instant' })
+    else expect(scrollTo).not.toHaveBeenCalled()
+    observe.mockRestore()
+  })
+
+  it.each([false, true])('模式 %s 的长回复定位到顶部一次，后续更新和结束保持位置', (compact) => {
     vi.stubGlobal('matchMedia', () => ({ matches: true, addListener: vi.fn(), removeListener: vi.fn() }))
     const props = { onPointerDown: vi.fn(), onPointerMove: vi.fn(), onPointerUp: vi.fn(), onPointerCancel: vi.fn() }
-    const view = render(<AiPanel fullscreenDragHandleProps={props} />)
+    const view = render(<AiPanel fullscreenDragHandleProps={compact ? props : undefined} />)
     const container = document.querySelector<HTMLElement>('[data-chat-message-id="assistant-1"]')!.parentElement!.parentElement!
     Object.defineProperty(container, 'clientHeight', { configurable: true, value: 200 })
     Object.defineProperty(container, 'scrollHeight', { configurable: true, value: 800 })
     const reply = document.querySelector<HTMLElement>('[data-chat-message-id="assistant-1"]')!
     vi.spyOn(container, 'getBoundingClientRect').mockReturnValue({ top: 100 } as DOMRect)
-    vi.spyOn(reply, 'getBoundingClientRect').mockReturnValue({ top: 300, height: 150 } as DOMRect)
+    vi.spyOn(reply, 'getBoundingClientRect').mockReturnValue({ top: 300, height: 250 } as DOMRect)
     scrollTo.mockClear()
     aiChat.streaming = true
     aiChat.messages = [...aiChat.messages.slice(0, 1), { ...aiChat.messages[1], content: '流式内容' }]
-    view.rerender(<AiPanel fullscreenDragHandleProps={props} />)
-    expect(scrollTo).toHaveBeenCalledWith({ top: 128, behavior: 'instant' })
+    view.rerender(<AiPanel fullscreenDragHandleProps={compact ? props : undefined} />)
+    expect(scrollTo).toHaveBeenCalledWith({ top: compact ? 128 : 200, behavior: 'instant' })
     scrollTo.mockClear()
     aiChat.messages = [...aiChat.messages.slice(0, 1), { ...aiChat.messages[1], content: '继续输出' }]
-    view.rerender(<AiPanel fullscreenDragHandleProps={props} />)
+    view.rerender(<AiPanel fullscreenDragHandleProps={compact ? props : undefined} />)
     aiChat.streaming = false
-    view.rerender(<AiPanel fullscreenDragHandleProps={props} />)
+    view.rerender(<AiPanel fullscreenDragHandleProps={compact ? props : undefined} />)
     expect(scrollTo).not.toHaveBeenCalled()
   })
 
-  it('小窗短回复只在结束后滚到底部', () => {
+  it.each([false, true])('模式 %s 的短回复结束后只滚动遮挡距离', (compact) => {
     vi.stubGlobal('matchMedia', () => ({ matches: true, addListener: vi.fn(), removeListener: vi.fn() }))
     const props = { onPointerDown: vi.fn(), onPointerMove: vi.fn(), onPointerUp: vi.fn(), onPointerCancel: vi.fn() }
-    const view = render(<AiPanel fullscreenDragHandleProps={props} />)
+    const view = render(<AiPanel fullscreenDragHandleProps={compact ? props : undefined} />)
     const container = document.querySelector<HTMLElement>('[data-chat-message-id="assistant-1"]')!.parentElement!.parentElement!
     Object.defineProperty(container, 'clientHeight', { configurable: true, value: 200 })
     Object.defineProperty(container, 'scrollHeight', { configurable: true, value: 500 })
     const reply = document.querySelector<HTMLElement>('[data-chat-message-id="assistant-1"]')!
-    vi.spyOn(reply, 'getBoundingClientRect').mockReturnValue({ top: 400, height: 80 } as DOMRect)
+    vi.spyOn(reply, 'getBoundingClientRect').mockReturnValue({ top: 400, bottom: 480, height: 80 } as DOMRect)
     scrollTo.mockClear()
     aiChat.streaming = true
     aiChat.messages = [...aiChat.messages.slice(0, 1), { ...aiChat.messages[1], content: '短回复' }]
-    view.rerender(<AiPanel fullscreenDragHandleProps={props} />)
-    expect(scrollTo).not.toHaveBeenCalled()
+    view.rerender(<AiPanel fullscreenDragHandleProps={compact ? props : undefined} />)
+    if (compact) expect(scrollTo).not.toHaveBeenCalled()
+    else expect(scrollTo).toHaveBeenCalledWith({ top: 264 })
+    scrollTo.mockClear()
     aiChat.streaming = false
-    view.rerender(<AiPanel fullscreenDragHandleProps={props} />)
-    expect(scrollTo).toHaveBeenCalledWith({ top: 300, behavior: 'instant' })
+    view.rerender(<AiPanel fullscreenDragHandleProps={compact ? props : undefined} />)
+    expect(scrollTo).toHaveBeenCalledWith({ top: 296, behavior: 'instant' })
+  })
+
+  it('回复结束后高度继续变化时，仍校正短回复底部', () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: true, addListener: vi.fn(), removeListener: vi.fn(), addEventListener: vi.fn(), removeEventListener: vi.fn() }))
+    const observe = vi.spyOn(ResizeObserver.prototype, 'observe').mockImplementation(() => {})
+    const view = render(<AiPanel />)
+    const reply = document.querySelector<HTMLElement>('[data-chat-message-id="assistant-1"]')!
+    const container = reply.parentElement!.parentElement!
+    Object.defineProperty(container, 'clientHeight', { configurable: true, value: 200 })
+    vi.spyOn(container, 'getBoundingClientRect').mockReturnValue({ top: 0 } as DOMRect)
+    const rect = vi.spyOn(reply, 'getBoundingClientRect').mockReturnValue({ top: 80, bottom: 180, height: 100 } as DOMRect)
+    aiChat.streaming = true
+    aiChat.messages = [...aiChat.messages.slice(0, 1), { ...aiChat.messages[1], content: '短回复' }]
+    view.rerender(<AiPanel />)
+    aiChat.streaming = false
+    view.rerender(<AiPanel />)
+    scrollTo.mockClear()
+    rect.mockReturnValue({ top: 80, bottom: 230, height: 150 } as DOMRect)
+    const index = observe.mock.calls.findLastIndex(([target]) => target === reply)
+    const observer = observe.mock.contexts[index] as ResizeObserver
+    act(() => (observer as unknown as { _cb: ResizeObserverCallback })._cb([], observer))
+    expect(scrollTo).toHaveBeenCalledWith({ top: 46, behavior: 'instant' })
+    observe.mockRestore()
+  })
+
+  it('回复滚动动画期间尺寸变化不会跳到底部，并追随最终高度', () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: false, addListener: vi.fn(), removeListener: vi.fn(), addEventListener: vi.fn(), removeEventListener: vi.fn() }))
+    let frameTime = performance.now()
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => frameTime)
+    const frames = new Map<number, FrameRequestCallback>()
+    let frameId = 0
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => { frames.set(++frameId, callback); return frameId })
+    vi.stubGlobal('cancelAnimationFrame', (id: number) => { frames.delete(id) })
+    const flush = () => { const pending = [...frames.values()]; frames.clear(); act(() => pending.forEach((callback) => callback(frameTime))) }
+    const observe = vi.spyOn(ResizeObserver.prototype, 'observe').mockImplementation(() => {})
+    const view = render(<AiPanel />)
+    flush()
+    const reply = document.querySelector<HTMLElement>('[data-chat-message-id="assistant-1"]')!
+    const container = reply.parentElement!.parentElement!
+    Object.defineProperty(container, 'clientHeight', { configurable: true, value: 200 })
+    vi.spyOn(container, 'getBoundingClientRect').mockReturnValue({ top: 0 } as DOMRect)
+    let height = 100
+    vi.spyOn(reply, 'getBoundingClientRect').mockImplementation(() => ({ top: 150 - container.scrollTop, bottom: 150 - container.scrollTop + height, height } as DOMRect))
+    aiChat.streaming = true
+    aiChat.messages = [...aiChat.messages.slice(0, 1), { ...aiChat.messages[1], content: '短回复' }]
+    view.rerender(<AiPanel />)
+    flush()
+    aiChat.streaming = false
+    view.rerender(<AiPanel />)
+    flush()
+    frameTime += 200
+    flush()
+    const before = container.scrollTop
+    height = 140
+    scrollTo.mockClear()
+    const index = observe.mock.calls.findLastIndex(([target]) => target === reply)
+    const observer = observe.mock.contexts[index] as ResizeObserver
+    act(() => (observer as unknown as { _cb: ResizeObserverCallback })._cb([], observer))
+    flush()
+    expect(scrollTo).not.toHaveBeenCalled()
+    expect(container.scrollTop).toBeGreaterThanOrEqual(before)
+    frameTime += 400
+    flush()
+    expect(container.scrollTop).toBeCloseTo(106)
+    clock.mockRestore()
+    observe.mockRestore()
+  })
+
+  it('普通模式状态链路压缩消息区后仍显示 AI 回复首行', () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: true, addListener: vi.fn(), removeListener: vi.fn() }))
+    const observe = vi.spyOn(ResizeObserver.prototype, 'observe').mockImplementation(() => {})
+    const view = render(<AiPanel />)
+    const reply = document.querySelector<HTMLElement>('[data-chat-message-id="assistant-1"]')!
+    const container = reply.parentElement!.parentElement!
+    const observer = observe.mock.contexts[observe.mock.calls.findIndex(([target]) => target === container)] as ResizeObserver
+    Object.defineProperty(container, 'clientHeight', { configurable: true, value: 300 })
+    Object.defineProperty(container, 'scrollHeight', { configurable: true, value: 600 })
+    vi.spyOn(container, 'getBoundingClientRect').mockReturnValue({ top: 0 } as DOMRect)
+    vi.spyOn(reply, 'getBoundingClientRect').mockReturnValue({ top: 180, bottom: 240, height: 60 } as DOMRect)
+    aiChat.streaming = true
+    aiChat.messages = [...aiChat.messages.slice(0, 1), { ...aiChat.messages[1], content: '正在生成回答' }]
+    view.rerender(<AiPanel />)
+    scrollTo.mockClear()
+    Object.defineProperty(container, 'clientHeight', { configurable: true, value: 200 })
+    act(() => (observer as unknown as { _cb: ResizeObserverCallback })._cb([], observer))
+    expect(scrollTo).toHaveBeenCalledWith({ top: 44 })
+    observe.mockRestore()
+  })
+
+  it('普通模式可见区域缩小时重新判断流式回复高度', () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: true, addListener: vi.fn(), removeListener: vi.fn() }))
+    const observe = vi.spyOn(ResizeObserver.prototype, 'observe').mockImplementation(() => {})
+    const view = render(<AiPanel />)
+    const reply = document.querySelector<HTMLElement>('[data-chat-message-id="assistant-1"]')!
+    const container = reply.parentElement!.parentElement!
+    const observer = observe.mock.contexts[observe.mock.calls.findIndex(([target]) => target === container)] as ResizeObserver
+    Object.defineProperty(container, 'clientHeight', { configurable: true, value: 300 })
+    Object.defineProperty(container, 'scrollHeight', { configurable: true, value: 800 })
+    vi.spyOn(container, 'getBoundingClientRect').mockReturnValue({ top: 100 } as DOMRect)
+    vi.spyOn(reply, 'getBoundingClientRect').mockReturnValue({ top: 300, height: 250 } as DOMRect)
+    aiChat.streaming = true
+    aiChat.messages = [...aiChat.messages.slice(0, 1), { ...aiChat.messages[1], content: '流式内容' }]
+    view.rerender(<AiPanel />)
+    scrollTo.mockClear()
+    Object.defineProperty(container, 'clientHeight', { configurable: true, value: 200 })
+    act(() => (observer as unknown as { _cb: ResizeObserverCallback })._cb([], observer))
+    expect(scrollTo).toHaveBeenCalledWith({ top: 200, behavior: 'instant' })
+    observe.mockRestore()
   })
 
   it('小窗接近一屏的回复结束时避开顶部模糊区域和底部留白', () => {
@@ -248,7 +393,7 @@ describe('AI 面板视图返回', () => {
     const container = reply.parentElement!.parentElement!
     Object.defineProperty(container, 'clientHeight', { configurable: true, value: 200 })
     Object.defineProperty(container, 'scrollHeight', { configurable: true, value: 500 })
-    vi.spyOn(reply, 'getBoundingClientRect').mockReturnValue({ top: 400, height: 80 } as DOMRect)
+    vi.spyOn(reply, 'getBoundingClientRect').mockReturnValue({ top: 400, bottom: 480, height: 80 } as DOMRect)
     aiChat.streaming = true
     aiChat.messages = [...aiChat.messages.slice(0, 1), { ...aiChat.messages[1], content: '短回复' }]
     view.rerender(<AiPanel fullscreenDragHandleProps={props} />)
@@ -262,8 +407,8 @@ describe('AI 面板视图返回', () => {
     frameTime += 150
     flush()
     const nearEnd = container.scrollTop
-    expect(halfway).toBeGreaterThan(150)
-    expect(300 - nearEnd).toBeLessThan(nearEnd - halfway)
+    expect(halfway).toBeGreaterThan(140)
+    expect(296 - nearEnd).toBeLessThan(nearEnd - halfway)
     fireEvent.wheel(container)
     frameTime += 150
     flush()
@@ -271,73 +416,31 @@ describe('AI 面板视图返回', () => {
     clock.mockRestore()
   })
 
-  it('流式输出按间隔分段滚动，手动离开后暂停并可在底部恢复', () => {
+  it('流式输出时手动滚动暂停跟随，回到底部后恢复', () => {
     let now = Date.now()
     const clock = vi.spyOn(Date, 'now').mockImplementation(() => now)
-    let frameTime = performance.now()
-    const performanceClock = vi.spyOn(performance, 'now').mockImplementation(() => frameTime)
-    const frames = new Map<number, FrameRequestCallback>()
-    let frameId = 0
-    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => { frames.set(++frameId, callback); return frameId })
-    vi.stubGlobal('cancelAnimationFrame', (id: number) => { frames.delete(id) })
-    const flushFrames = () => { const pending = [...frames.values()]; frames.clear(); act(() => pending.forEach((callback) => callback(frameTime))) }
+    vi.stubGlobal('matchMedia', () => ({ matches: true, addListener: vi.fn(), removeListener: vi.fn() }))
     const view = render(<AiPanel />)
-    flushFrames()
-    const container = document.querySelector<HTMLElement>('[data-chat-message-id="assistant-1"]')!.parentElement!.parentElement!
-    Object.defineProperty(container, 'clientHeight', { configurable: true, value: 400 })
-    Object.defineProperty(container, 'scrollHeight', { configurable: true, value: 800 })
+    const reply = document.querySelector<HTMLElement>('[data-chat-message-id="assistant-1"]')!
+    const container = reply.parentElement!.parentElement!
+    Object.defineProperty(container, 'clientHeight', { configurable: true, value: 200 })
+    Object.defineProperty(container, 'scrollHeight', { configurable: true, value: 500 })
+    vi.spyOn(reply, 'getBoundingClientRect').mockReturnValue({ top: 400, bottom: 480, height: 80 } as DOMRect)
     aiChat.streaming = true
     aiChat.messages = [...aiChat.messages.slice(0, 1), { ...aiChat.messages[1], content: '流式内容' }]
-    scrollTo.mockClear()
     view.rerender(<AiPanel />)
-    flushFrames()
-    frameTime += 300
-    flushFrames()
-    const halfwayTop = container.scrollTop
-    expect(halfwayTop).toBeGreaterThan(0)
-    expect(halfwayTop).toBeLessThan(240)
-    frameTime += 150
-    flushFrames()
-    const nearEndTop = container.scrollTop
-    frameTime += 150
-    flushFrames()
-    expect(container.scrollTop).toBe(240)
-    expect(240 - nearEndTop).toBeLessThan(nearEndTop - halfwayTop)
-
-    scrollTo.mockClear()
-    aiChat.messages = [...aiChat.messages.slice(0, 1), { ...aiChat.messages[1], content: '流式内容继续' }]
-    view.rerender(<AiPanel />)
-    flushFrames()
-    expect(scrollTo).not.toHaveBeenCalled()
-
-    now += 3000
-    container.scrollTop = 240
-    Object.defineProperty(container, 'scrollHeight', { configurable: true, value: 1100 })
-    aiChat.messages = [...aiChat.messages.slice(0, 1), { ...aiChat.messages[1], content: '流式内容继续增长' }]
-    view.rerender(<AiPanel />)
-    flushFrames()
-    frameTime += 600
-    flushFrames()
-    expect(container.scrollTop).toBe(480)
-
     fireEvent.wheel(container)
     scrollTo.mockClear()
-    now += 3000
     aiChat.messages = [...aiChat.messages.slice(0, 1), { ...aiChat.messages[1], content: '用户阅读历史' }]
     view.rerender(<AiPanel />)
-    flushFrames()
     expect(scrollTo).not.toHaveBeenCalled()
-    container.scrollTop = 700
+    now += 1000
+    container.scrollTop = 300
     fireEvent.scroll(container)
-    Object.defineProperty(container, 'scrollHeight', { configurable: true, value: 1500 })
-    aiChat.messages = [...aiChat.messages.slice(0, 1), { ...aiChat.messages[1], content: '恢复跟随' }]
+    aiChat.streaming = false
     view.rerender(<AiPanel />)
-    flushFrames()
-    frameTime += 600
-    flushFrames()
-    expect(container.scrollTop).toBe(940)
+    expect(scrollTo).toHaveBeenCalledWith({ top: 596, behavior: 'instant' })
     clock.mockRestore()
-    performanceClock.mockRestore()
   })
 
   it('收起侧栏时暂停最新回复的头像动画，重开后恢复', () => {
@@ -355,28 +458,6 @@ describe('AI 面板视图返回', () => {
     } finally {
       act(() => useAppStore.setState({ aiPanelOpen: previousOpen }))
     }
-  })
-
-  it('短回复结束后滚动到底部', () => {
-    const frames = new Map<number, FrameRequestCallback>()
-    let frameId = 0
-    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => { frames.set(++frameId, callback); return frameId })
-    vi.stubGlobal('cancelAnimationFrame', (id: number) => { frames.delete(id) })
-    const flushFrames = () => { const pending = [...frames.values()]; frames.clear(); act(() => pending.forEach((callback) => callback(performance.now()))) }
-    const view = render(<AiPanel />)
-    flushFrames()
-    const container = document.querySelector<HTMLElement>('[data-chat-message-id="assistant-1"]')!.parentElement!.parentElement!
-    Object.defineProperty(container, 'clientHeight', { configurable: true, value: 400 })
-    Object.defineProperty(container, 'scrollHeight', { configurable: true, value: 500 })
-    aiChat.streaming = true
-    aiChat.messages = [...aiChat.messages.slice(0, 1), { ...aiChat.messages[1], content: '短回复' }]
-    view.rerender(<AiPanel />)
-    flushFrames()
-    scrollTo.mockClear()
-    aiChat.streaming = false
-    view.rerender(<AiPanel />)
-    flushFrames()
-    expect(scrollTo).toHaveBeenCalledWith({ top: 500, behavior: 'smooth' })
   })
 
   it('普通模式移除顶部导航，切回聊天保留滚动位置', () => {
