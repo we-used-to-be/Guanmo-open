@@ -321,7 +321,7 @@ export async function prepareReadingRelinkBatch(oldPath: string, candidatePath: 
   return prepareReadingRelinkBatchForCandidate(oldPath, candidatePath, candidate)
 }
 
-async function prepareReadingRelinkBatchForCandidate(oldPath: string, candidatePath: string, candidate: ReadingRelinkCandidate): Promise<PreparedReadingRelinkGroup[]> {
+export async function prepareReadingRelinkBatchForCandidate(oldPath: string, candidatePath: string, candidate: ReadingRelinkCandidate): Promise<PreparedReadingRelinkGroup[]> {
   const { loadReadingArtifactsForRelink } = await import('@/services/database/readingArtifactCenter')
   const { marks, artifacts } = await loadReadingArtifactsForRelink(oldPath)
   const model = createMarkdownPreviewModel(candidate.content)
@@ -349,7 +349,7 @@ async function prepareReadingRelinkBatchForCandidate(oldPath: string, candidateP
   return result
 }
 
-export async function commitReadingRelinkBatch(groups: PreparedReadingRelinkGroup[]): Promise<Array<{ kind: 'mark'; mark: ReadingMark } | { kind: 'ai'; artifact: ReadingArtifact }>> {
+export async function commitReadingRelinkBatch(groups: PreparedReadingRelinkGroup[], expectedFileIdentity?: string): Promise<Array<{ kind: 'mark'; mark: ReadingMark } | { kind: 'ai'; artifact: ReadingArtifact }>> {
   const selected = groups.flatMap((group) => group.locations.filter((entry) => entry.anchor))
   if (!selected.length) throw new Error('未选择可以恢复的成果')
   const requests = selected.map((entry) => ({
@@ -359,7 +359,7 @@ export async function commitReadingRelinkBatch(groups: PreparedReadingRelinkGrou
     contentHash: entry.candidate.contentHash, anchor: entry.kind === 'mark' ? entry.anchor : null,
     projection: entry.projection ?? null,
   }))
-  const snapshots = await relinkInvoke<string[]>('commit_reading_relink_batch', { requests })
+  const snapshots = await relinkInvoke<string[]>('commit_reading_relink_batch', { requests, ...(expectedFileIdentity ? { expectedFileIdentity } : {}) })
   return snapshots.map((snapshot, index) => {
     const row = JSON.parse(snapshot) as Record<string, unknown>
     return selected[index].kind === 'mark'
@@ -383,15 +383,17 @@ export async function prepareWorkspaceRelink(oldRoot: string, newRoot: string, c
     if (cancelled()) throw new Error('核对已取消')
     const relativePath = workspaceRelativePath(oldRoot, oldPath)
     if (!relativePath) continue
+    let candidate: ReadingRelinkCandidate
     try {
-      const candidate = await inspectWorkspaceRelinkCandidate(newRoot, relativePath)
-      if (cancelled()) throw new Error('核对已取消')
-      const groups = await prepareReadingRelinkBatchForCandidate(oldPath, candidate.displayPath, candidate)
-      files.push({ oldPath, relativePath, groups })
+      candidate = await inspectWorkspaceRelinkCandidate(newRoot, relativePath)
     } catch (error) {
       if (cancelled()) throw error
       files.push({ oldPath, relativePath, groups: [], error: error instanceof Error ? error.message : String(error) })
+      continue
     }
+    if (cancelled()) throw new Error('核对已取消')
+    const groups = await prepareReadingRelinkBatchForCandidate(oldPath, candidate.displayPath, candidate)
+    files.push({ oldPath, relativePath, groups })
   }
   return files
 }

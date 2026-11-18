@@ -90,14 +90,14 @@ async function main() {
       note: 'Temporary files are retained for inspection.',
     })}\n`)
 
-    await runJsonLineCommands(cdp, fixturePath, sessionId)
+    await runJsonLineCommands(cdp, child, fixturePath, sessionId)
   } finally {
     cdp?.close()
     await stopProcessTree(child)
   }
 }
 
-async function runJsonLineCommands(cdp, fixturePath, sessionId) {
+async function runJsonLineCommands(cdp, child, fixturePath, sessionId) {
   const input = readline.createInterface({ input: process.stdin, crlfDelay: Infinity })
   const requestIds = new Set()
   for await (const line of input) {
@@ -118,8 +118,14 @@ async function runJsonLineCommands(cdp, fixturePath, sessionId) {
       }
       requestIds.add(request.requestId)
       if (request.name === 'bridge.close') {
-        writeResponse({ requestId: request.requestId, status: 'ok', result: { closed: true } })
         input.close()
+        try {
+          await closeDesktop(cdp, child, sessionId)
+          writeResponse({ requestId: request.requestId, status: 'ok', result: { closed: true } })
+        } catch (error) {
+          writeResponse({ requestId: request.requestId, status: 'error', error: { code: 'graceful_close_failed', message: error.message } })
+          process.exitCode = 1
+        }
         break
       }
 
@@ -141,6 +147,19 @@ async function runJsonLineCommands(cdp, fixturePath, sessionId) {
       }
     }
   }
+}
+
+async function closeDesktop(cdp, child, sessionId) {
+  if (child.exitCode !== null) return
+  try {
+    await cdp.evaluate(`(() => {
+      if (window.__GUANMO_DEBUG_BRIDGE__?.sessionId !== ${JSON.stringify(sessionId)}) throw new Error('Bridge session identity mismatch')
+      return window.__TAURI_INTERNALS__.invoke('plugin:window|close', { label: window.__TAURI_INTERNALS__.metadata.currentWindow.label })
+    })()`)
+  } catch (error) {
+    if (error?.code !== 'cdp_disconnected') throw error
+  }
+  await waitUntil(() => child.exitCode !== null, 10_000)
 }
 
 async function invoke(cdp, name, args, requestId = crypto.randomUUID(), sessionId) {

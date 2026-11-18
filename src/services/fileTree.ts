@@ -4,6 +4,7 @@ export interface FileNode {
   type: 'file' | 'directory'
   children?: FileNode[]
   extension?: string
+  fileIdentity?: string
 }
 
 const WORKSPACE_FILE_EXTENSIONS = new Set(['md'])

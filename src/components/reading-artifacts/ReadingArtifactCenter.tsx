@@ -1,5 +1,6 @@
 import { ArtifactFilterMenu } from './ArtifactFilterMenu'
-import { ChevronDown, ChevronLeft, ChevronRight, ExternalLink, FileText, Filter } from 'lucide-react'
+import { ArrowRight, Check, ChevronDown, ChevronLeft, ChevronRight, CircleMinus, ExternalLink, Files, FileText, Filter, FolderOpen, Link2, X } from 'lucide-react'
+import { Button } from 'animal-island-ui'
 import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefCallback } from 'react'
 import { createPortal } from 'react-dom'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
@@ -893,6 +894,8 @@ export function ReadingArtifactCenter({
     />
   )
 
+  const recoverableBatchKeys = relink?.batch?.filter((group) => group.locations.some((entry) => entry.anchor)).map((group) => group.item.key) ?? []
+
   return (
     <CardOrganizationContext.Provider value={cardOrganization}>
     <div ref={rootRef} data-product-tour="reading-artifact-center" className="flex h-full min-h-0 flex-col bg-gm-canvas text-gm-text">
@@ -998,16 +1001,33 @@ export function ReadingArtifactCenter({
           )}
       </div>
       {relink && createPortal(<div className={`gm-settings-mask gm-ai-shortcut-dialog-mask fixed inset-0 z-[1100] flex items-center justify-center p-4 ${relinkClosing ? 'is-closing pointer-events-none' : ''}`} onMouseDown={(event) => { if (event.target === event.currentTarget && !relink.busy && !relinkClosing) closeRelink() }}>
-        <div className={`gm-settings-modal gm-ai-shortcut-dialog-panel w-full max-w-[560px] ${relinkClosing ? 'is-closing' : ''}`} role="dialog" aria-modal="true" aria-labelledby="reading-relink-title">
-          <div className="max-h-[calc(100vh-32px)] overflow-y-auto">
-            <div className="flex items-center justify-between border-b border-gm-border-subtle pb-3"><h3 id="reading-relink-title" className="font-bold">重新关联来源</h3><button type="button" aria-label="关闭重新关联" disabled={relink.busy} onClick={closeRelink}>关闭</button></div>
-            <div className="space-y-4 py-4 text-caption">
-              <p className="break-all">原路径：{relink.ref.filePath || '未知'}</p>
-              <p className="whitespace-pre-wrap break-words">原引文：{relink.prepared ? (relink.prepared.quote || '没有可核验的原文选区') : (relink.item.source === 'user' ? relink.item.quote : '选择文件后核验历史选区')}</p>
-              {relink.item.anchor && <p className="whitespace-pre-wrap break-words text-gm-text-secondary">原上下文：{relink.item.anchor.contextBefore}【{relink.item.anchor.quote}】{relink.item.anchor.contextAfter}</p>}
-              <button autoFocus type="button" disabled={relink.busy} onClick={() => void chooseRelink()} className="rounded-md border border-gm-border px-3 py-1.5">选择 Markdown 文件</button>
+        <div className={`gm-settings-modal gm-ai-shortcut-dialog-panel w-full max-w-[560px] ${relinkClosing ? 'is-closing' : ''}`}>
+          <div role="dialog" aria-modal="true" aria-labelledby="reading-relink-title" className="flex max-h-[calc(100dvh-64px)] flex-col overflow-hidden">
+            <header className="flex shrink-0 items-center justify-between gap-3 border-b border-gm-border-subtle pb-3">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-gm-primary/10 text-gm-primary"><Link2 size={16} aria-hidden="true" /></span>
+                <h3 id="reading-relink-title" className="text-heading font-bold text-gm-text">重新关联来源</h3>
+              </div>
+              <button type="button" aria-label="关闭重新关联" disabled={relink.busy} onClick={closeRelink} className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-gm-text-secondary hover:bg-gm-surface-hover hover:text-gm-text disabled:opacity-50"><X size={16} aria-hidden="true" /></button>
+            </header>
+            <div className="-mx-4 min-h-0 space-y-4 overflow-y-auto px-4 py-4 text-caption">
+              <section className="space-y-2 rounded-xl border border-gm-border-subtle bg-gm-canvas p-3">
+                <h4 className="flex items-center gap-2 font-bold text-gm-text"><FileText size={15} className="text-gm-text-tertiary" aria-hidden="true" />原文件</h4>
+                <p className="break-all text-micro text-gm-text-tertiary">{relink.ref.filePath || '原路径未知'}</p>
+                {relink.item.anchor
+                  ? <RelinkExcerpt before={relink.item.anchor.contextBefore} quote={relink.item.anchor.quote} after={relink.item.anchor.contextAfter} />
+                  : <RelinkExcerpt quote={relink.prepared ? (relink.prepared.quote || '没有可核验的原文选区') : (relink.item.source === 'user' ? relink.item.quote : '选择文件后核验历史选区')} />}
+              </section>
+              <section className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h4 className="font-bold text-gm-text">选择新来源</h4>
+                  <p className="mt-1 text-micro text-gm-text-tertiary">取消关联后，所选文件的访问授权仍会保留。</p>
+                </div>
+                <button autoFocus type="button" disabled={relink.busy} onClick={() => void chooseRelink()} className="inline-flex items-center gap-2 rounded-lg border border-gm-primary/25 bg-gm-primary/10 px-3 py-2 font-medium text-gm-primary hover:bg-gm-primary/15 focus-visible:outline focus-visible:outline-1 focus-visible:outline-gm-primary disabled:opacity-50"><FolderOpen size={15} aria-hidden="true" />选择 Markdown 文件</button>
+              </section>
               {relink.item.source === 'ai' && <section className="space-y-2 rounded-lg border border-gm-border-subtle p-3">
-                <p className="text-sm text-gm-text-secondary">只搜索单个已授权工作区，并按完整文件 SHA-256 推荐版本相同的候选；选择后仍需核验原文位置并确认关联。</p>
+                <h4 className="font-bold text-gm-text">从工作区查找</h4>
+                <p className="text-caption text-gm-text-secondary">在一个已授权的工作区查找内容完全相同的文件。选中后仍需核对原文。</p>
                 {!relink.ref.contentHash || !/^[a-f\d]{64}$/i.test(relink.ref.contentHash)
                   ? <p className="text-sm text-gm-text-tertiary">此来源没有可信的完整文件版本，仍可手动选择文件核对。</p>
                   : workspaceRoots.length === 0
@@ -1032,18 +1052,95 @@ export function ReadingArtifactCenter({
                       </div>}
                     </>}
               </section>}
-              <p className="text-gm-text-tertiary">选择文件后会保留访问权限，取消关联不会撤销该授权。</p>
-              {relink.prepared && <><p className="break-all">候选文件：{relink.prepared.candidate.displayPath}</p><p>文件可用；{relink.prepared.anchor ? '原文位置已核验' : relink.prepared.failureReason || '未找到唯一可靠位置，不能关联'}</p>{relink.prepared.anchor && <p className="whitespace-pre-wrap break-words text-gm-text-secondary">候选上下文：{relink.prepared.anchor.contextBefore}【{relink.prepared.anchor.quote}】{relink.prepared.anchor.contextAfter}</p>}</>}
-              {relink.prepared && <button type="button" disabled={relink.busy} onClick={() => void checkOtherRelinks()}>检查此旧文件的其他成果</button>}
-              {relink.batch && <div className="space-y-2"><p>可恢复 {relink.batch.reduce((sum, group) => sum + group.locations.filter((entry) => entry.anchor).length, 0)} 处；需人工核对 {relink.batch.reduce((sum, group) => sum + group.locations.filter((entry) => !entry.anchor).length, 0)} 处</p>{relink.batch.map((group) => <div key={group.item.key}><label className="block"><input type="checkbox" disabled={relink.busy || !group.locations.some((entry) => entry.anchor)} checked={relink.selected?.includes(group.item.key) ?? false} onChange={(event) => setRelink((current) => current ? { ...current, selected: event.target.checked ? [...(current.selected ?? []), group.item.key] : (current.selected ?? []).filter((key) => key !== group.item.key) } : current)} /> {group.item.title}：可恢复 {group.locations.filter((entry) => entry.anchor).length} 处，需人工核对 {group.locations.filter((entry) => !entry.anchor).length} 处</label>{group.locations.map((entry, index) => <p key={index} className="break-words text-sm text-gm-text-secondary">{entry.anchor ? '已核验' : '需人工核对'}：{entry.quote || '没有可核验的原文选区'}{entry.anchor && `（${entry.anchor.contextBefore}【${entry.anchor.quote}】${entry.anchor.contextAfter}）`}</p>)}</div>)}</div>}
-              {relink.error && <p role="alert" className="text-gm-error">{relink.error}</p>}
+              {relink.prepared && (
+                <section className="space-y-2 rounded-xl border border-gm-border-subtle bg-gm-surface-elevated p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h4 className="font-bold text-gm-text">候选文件</h4>
+                    {relink.prepared.anchor && <span className="inline-flex items-center gap-1 rounded-md bg-gm-success/10 px-2 py-1 text-micro font-medium text-gm-success"><Check size={12} aria-hidden="true" />原文位置已核验</span>}
+                  </div>
+                  <p className="break-all text-micro text-gm-text-secondary">{relink.prepared.candidate.displayPath}</p>
+                  {relink.prepared.anchor
+                    ? <RelinkExcerpt before={relink.prepared.anchor.contextBefore} quote={relink.prepared.anchor.quote} after={relink.prepared.anchor.contextAfter} />
+                    : <p className="text-gm-warning">{relink.prepared.failureReason || '未找到唯一可靠位置，不能关联'}</p>}
+                </section>
+              )}
+              {relink.prepared && !relink.batch && (
+                <button type="button" disabled={relink.busy} aria-label="检查此旧文件的其他成果" onClick={() => void checkOtherRelinks()} className="flex w-full items-center gap-2.5 rounded-xl border border-gm-primary/25 bg-gm-primary/5 p-3 text-left hover:bg-gm-primary/10 focus-visible:outline focus-visible:outline-1 focus-visible:outline-gm-primary disabled:opacity-50">
+                  <Files size={17} className="shrink-0 text-gm-primary" aria-hidden="true" />
+                  <span className="min-w-0 flex-1">
+                    <span className="block font-bold text-gm-primary">检查此旧文件的其他成果</span>
+                    <span className="mt-0.5 block text-micro text-gm-text-secondary">一次核对同一文件的成果，勾选后批量恢复。</span>
+                  </span>
+                  <ArrowRight size={15} className="shrink-0 text-gm-primary" aria-hidden="true" />
+                </button>
+              )}
+              {relink.batch && (
+                <section className="space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h4 className="font-bold text-gm-text">批量恢复阅读成果</h4>
+                      <p className="mt-1 text-micro text-gm-text-secondary">可恢复 {relink.batch.reduce((sum, group) => sum + group.locations.filter((entry) => entry.anchor).length, 0)} 处 · 无法恢复 {relink.batch.reduce((sum, group) => sum + group.locations.filter((entry) => !entry.anchor).length, 0)} 处</p>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <Button type="default" size="small" disabled={relink.busy || recoverableBatchKeys.every((key) => relink.selected?.includes(key))} onClick={() => setRelink((current) => current ? { ...current, selected: recoverableBatchKeys } : current)}>全选可恢复项</Button>
+                      <Button type="default" size="small" disabled={relink.busy} onClick={() => void checkOtherRelinks()}>重新核对</Button>
+                    </div>
+                  </div>
+                  {relink.batch.length === 0 && <p className="rounded-lg border border-gm-border-subtle px-3 py-2 text-gm-text-secondary">没有找到此文件的阅读成果。</p>}
+                  {relink.batch.map((group) => {
+                    const recoverable = group.locations.filter((entry) => entry.anchor).length
+                    const selected = relink.selected?.includes(group.item.key) ?? false
+                    return (
+                      <div key={group.item.key} className={`space-y-2 rounded-lg border p-2.5 ${!recoverable ? 'border-dashed border-gm-border bg-gm-canvas' : selected ? 'border-gm-primary/40 bg-gm-primary/5' : 'border-gm-border-subtle bg-gm-surface-elevated'}`}>
+                        {recoverable ? (
+                          <label className="flex items-start gap-2">
+                            <input type="checkbox" className="mt-0.5 shrink-0 accent-gm-primary" disabled={relink.busy} checked={selected} onChange={(event) => setRelink((current) => current ? { ...current, selected: event.target.checked ? [...(current.selected ?? []), group.item.key] : (current.selected ?? []).filter((key) => key !== group.item.key) } : current)} />
+                            <span className="min-w-0 break-words font-medium text-gm-text">{group.item.title} <span className="text-micro font-normal text-gm-text-tertiary">可恢复 {recoverable} 处{recoverable < group.locations.length && ` · 无法恢复 ${group.locations.length - recoverable} 处`}</span></span>
+                          </label>
+                        ) : (
+                          <p className="flex items-center gap-2 text-gm-text-secondary"><CircleMinus size={14} className="shrink-0" aria-hidden="true" /><span className="min-w-0 flex-1 break-words">{group.item.title}</span><span className="shrink-0 text-micro text-gm-warning">无法恢复</span></p>
+                        )}
+                        {group.locations.map((entry, index) => (
+                          <div key={index} className="space-y-1 pl-5">
+                            {entry.anchor ? (
+                              <>
+                                <p className="text-micro text-gm-success">已核验</p>
+                                <RelinkExcerpt before={entry.anchor.contextBefore} quote={entry.anchor.quote} after={entry.anchor.contextAfter} />
+                              </>
+                            ) : (
+                              <>
+                                {(entry.quote || group.item.content) && <p className="line-clamp-3 whitespace-pre-wrap break-words text-caption text-gm-text-secondary">{entry.quote || group.item.content}</p>}
+                                <p className="whitespace-pre-wrap break-words text-micro text-gm-text-tertiary">{entry.failureReason || '在候选文件中找不到可核验的原文位置'}</p>
+                              </>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )
+                  })}
+                </section>
+              )}
+              {relink.error && <p role="alert" className="break-words rounded-lg border border-gm-error/20 bg-gm-error/5 p-2.5 text-gm-error">{relink.error}</p>}
             </div>
-            <div className="flex justify-end gap-2 border-t border-gm-border-subtle pt-3"><button type="button" disabled={relink.busy} onClick={closeRelink}>取消</button>{relink.batch ? <button type="button" disabled={relink.busy || !relink.selected?.length} onClick={() => void confirmBatchRelink()} className="rounded-md bg-gm-primary px-3 py-1.5 text-white disabled:opacity-50">恢复选中成果</button> : <button type="button" disabled={relink.busy || !relink.prepared?.anchor} onClick={() => void confirmRelink()} className="rounded-md bg-gm-primary px-3 py-1.5 text-white disabled:opacity-50">确认关联</button>}</div>
+            <footer className="flex shrink-0 justify-end gap-2 border-t border-gm-border-subtle pt-3">
+              <Button type="default" size="small" disabled={relink.busy} onClick={closeRelink}>取消</Button>
+              {relink.batch
+                ? <Button type="primary" size="small" disabled={relink.busy || !relink.selected?.length} onClick={() => void confirmBatchRelink()}>恢复选中成果</Button>
+                : <Button type="primary" size="small" disabled={relink.busy || !relink.prepared?.anchor} onClick={() => void confirmRelink()}>确认关联</Button>}
+            </footer>
           </div>
         </div>
       </div>, document.body)}
     </div>
     </CardOrganizationContext.Provider>
+  )
+}
+
+function RelinkExcerpt({ before, quote, after }: { before?: string; quote?: string; after?: string }) {
+  return (
+    <blockquote className="whitespace-pre-wrap break-words rounded-r-md border-l-2 border-gm-primary/30 bg-gm-primary/5 px-2.5 py-1.5 text-caption text-gm-text-secondary">
+      {before}<mark className="rounded bg-gm-primary/10 text-gm-text">{quote}</mark>{after}
+    </blockquote>
   )
 }
 

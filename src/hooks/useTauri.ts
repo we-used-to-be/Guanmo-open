@@ -321,18 +321,20 @@ export interface DirEntry {
   name: string
   isDirectory: boolean
   isFile: boolean
+  fileIdentity?: string
 }
 
-export async function readDir(path: string): Promise<DirEntry[]> {
+export async function readDir(path: string, includeFileIdentity = false): Promise<DirEntry[]> {
   if (!isTauri()) throw new Error('Not running in Tauri')
   await waitForFileAccessRestore()
   const nativePath = toNativeFilePath(path)
   const { invoke } = await import('@tauri-apps/api/core')
-  const entries = await invoke<DirEntry[]>('read_dir_by_path', { path: nativePath })
+  const entries = await invoke<DirEntry[]>('read_dir_by_path', { path: nativePath, ...(includeFileIdentity ? { includeFileIdentity } : {}) })
   return entries.map((e) => ({
     name: e.name,
     isDirectory: e.isDirectory,
     isFile: e.isFile,
+    ...(e.fileIdentity ? { fileIdentity: e.fileIdentity } : {}),
   }))
 }
 

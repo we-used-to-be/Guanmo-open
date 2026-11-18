@@ -177,6 +177,8 @@ struct DirectoryEntry {
     is_directory: bool,
     #[serde(rename = "isFile")]
     is_file: bool,
+    #[serde(rename = "fileIdentity", skip_serializing_if = "Option::is_none")]
+    file_identity: Option<String>,
 }
 
 fn ensure_allowed_text_file_path(path: &Path) -> Result<(), String> {
@@ -1133,6 +1135,74 @@ fn relink_path_from_handle(file: &fs::File) -> Result<PathBuf, String> {
     )))
 }
 
+#[cfg(windows)]
+fn workspace_file_identity(file: &fs::File) -> Option<String> {
+    use std::os::windows::{fs::MetadataExt, io::AsRawHandle};
+    use windows_sys::Win32::Storage::FileSystem::{
+        FileIdInfo, GetFileInformationByHandleEx, FILE_ID_INFO,
+    };
+    let metadata = file.metadata().ok()?;
+    if !metadata.is_file() || workspace_search::is_link(&metadata) {
+        return None;
+    }
+    let mut info = std::mem::MaybeUninit::<FILE_ID_INFO>::uninit();
+    let ok = unsafe {
+        GetFileInformationByHandleEx(
+            file.as_raw_handle(),
+            FileIdInfo,
+            info.as_mut_ptr().cast(),
+            std::mem::size_of::<FILE_ID_INFO>() as u32,
+        )
+    };
+    if ok == 0 {
+        return None;
+    }
+    let info = unsafe { info.assume_init() };
+    let id = u128::from_le_bytes(info.FileId.Identifier);
+    (id != 0).then(|| {
+        format!(
+            "{:x}:{:032x}:{:x}",
+            info.VolumeSerialNumber,
+            id,
+            metadata.creation_time()
+        )
+    })
+}
+
+#[cfg(not(windows))]
+fn workspace_file_identity(_file: &fs::File) -> Option<String> {
+    None
+}
+
+#[cfg(windows)]
+fn directory_entry_file_identity(path: &Path) -> Option<String> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ,
+        FILE_SHARE_WRITE,
+    };
+    let file = OpenOptions::new()
+        .access_mode(FILE_READ_ATTRIBUTES)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)
+        .ok()?;
+    // 连接点在枚举后变化时，不能向前端提供其他路径的身份。
+    let actual = relink_path_from_handle(&file).ok()?;
+    if !actual
+        .to_string_lossy()
+        .eq_ignore_ascii_case(&path.to_string_lossy())
+    {
+        return None;
+    }
+    workspace_file_identity(&file)
+}
+
+#[cfg(not(windows))]
+fn directory_entry_file_identity(_path: &Path) -> Option<String> {
+    None
+}
+
 fn open_relink_candidate(
     app: &tauri::AppHandle,
     path: &str,
@@ -1498,7 +1568,12 @@ mod tests {
         ));
         let renamed = file.with_extension("moved.md");
         std::fs::write(&file, "匿名原文").unwrap();
+        let identity = super::directory_entry_file_identity(&file.canonicalize().unwrap()).unwrap();
         let guard = super::open_relink_read_guard(&file).unwrap();
+        assert_eq!(
+            super::workspace_file_identity(&guard).as_deref(),
+            Some(identity.as_str())
+        );
         let actual = super::relink_path_from_handle(&guard).unwrap();
         assert!(actual
             .to_string_lossy()
@@ -1507,8 +1582,18 @@ mod tests {
         assert!(std::fs::rename(&file, &renamed).is_err());
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "匿名原文");
         drop(guard);
-        std::fs::write(&file, "锁已释放").unwrap();
+        std::fs::rename(&file, &renamed).unwrap();
+        assert_eq!(
+            super::directory_entry_file_identity(&renamed.canonicalize().unwrap()).as_deref(),
+            Some(identity.as_str())
+        );
+        std::fs::copy(&renamed, &file).unwrap();
+        assert_ne!(
+            super::directory_entry_file_identity(&file.canonicalize().unwrap()).as_deref(),
+            Some(identity.as_str())
+        );
         std::fs::remove_file(&file).unwrap();
+        std::fs::remove_file(&renamed).unwrap();
     }
 
     #[test]
@@ -1850,10 +1935,26 @@ fn rename_text_file_by_path(
 }
 
 #[tauri::command]
-fn read_dir_by_path(app: tauri::AppHandle, path: String) -> Result<Vec<DirectoryEntry>, String> {
+async fn read_dir_by_path(
+    app: tauri::AppHandle,
+    path: String,
+    include_file_identity: Option<bool>,
+) -> Result<Vec<DirectoryEntry>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        read_directory(&app, &path, include_file_identity.unwrap_or(false))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+fn read_directory(
+    app: &tauri::AppHandle,
+    path: &str,
+    include_file_identity: bool,
+) -> Result<Vec<DirectoryEntry>, String> {
     let state = app.state::<FsAccessState>();
     wait_for_file_access_restore_state(state.inner());
-    let canonical = ensure_allowed_dir(&state, &PathBuf::from(path), FileAction::ReadDir)
+    let canonical = ensure_allowed_dir(&state, Path::new(path), FileAction::ReadDir)
         .inspect_err(|_| report_file_access_failure("read.directory-authorize"))?;
     let entries = fs::read_dir(canonical).map_err(|err| {
         report_file_access_failure("read.directory");
@@ -1863,10 +1964,21 @@ fn read_dir_by_path(app: tauri::AppHandle, path: String) -> Result<Vec<Directory
         .map(|entry| {
             let entry = entry.map_err(|err| err.to_string())?;
             let file_type = entry.file_type().map_err(|err| err.to_string())?;
+            let file_identity = if include_file_identity && file_type.is_file() {
+                let path = entry.path();
+                if is_markdown_file_path(&path) {
+                    directory_entry_file_identity(&path)
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
             Ok(DirectoryEntry {
                 name: entry.file_name().to_string_lossy().to_string(),
                 is_directory: file_type.is_dir(),
                 is_file: file_type.is_file(),
+                file_identity,
             })
         })
         .collect()

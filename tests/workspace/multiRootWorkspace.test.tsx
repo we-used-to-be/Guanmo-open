@@ -1,7 +1,11 @@
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const { listDirectory } = vi.hoisted(() => ({ listDirectory: vi.fn() }))
+const { listDirectory, relinkWorkspaceRenames } = vi.hoisted(() => ({ listDirectory: vi.fn(), relinkWorkspaceRenames: vi.fn() }))
+const database = vi.hoisted(() => ({
+  status: 'ready',
+  listeners: new Set<(state: { status: string }) => void>(),
+}))
 
 vi.mock('@/services/fileSystem', () => ({
   listDirectory,
@@ -15,6 +19,15 @@ vi.mock('@/hooks/useTauri', () => ({
 vi.mock('@/services/persistedFileAccess', () => ({
   recoverRememberedWorkspace: async <T,>(_path: string, operation: () => Promise<T>) => operation(),
 }))
+vi.mock('@/services/workspaceRenameRelink', () => ({ relinkWorkspaceRenames }))
+vi.mock('@/services/database/db', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/services/database/db')>(),
+  getDatabaseRuntimeState: () => ({ status: database.status }),
+  subscribeDatabaseRuntimeState: (listener: (state: { status: string }) => void) => {
+    database.listeners.add(listener)
+    return () => database.listeners.delete(listener)
+  },
+}))
 
 import {
   migratePersistedAppState,
@@ -25,6 +38,7 @@ import {
 import { useWorkspaceFileTree } from '@/hooks/useWorkspaceFileTree'
 import { useEditorStore } from '@/stores/editorStore'
 import { workspaceRelativePath } from '@/services/workspaceIdentity'
+import { rememberWorkspaceRenameSnapshot } from '@/services/workspaceRenameSnapshot'
 
 describe('multi-root workspace state', () => {
   beforeEach(() => {
@@ -227,6 +241,66 @@ describe('multi-root workspace loading', () => {
   beforeEach(() => {
     useAppStore.setState({ workspaceRoots: [] })
     listDirectory.mockReset()
+    relinkWorkspaceRenames.mockReset()
+    database.status = 'ready'
+    database.listeners.clear()
+  })
+
+  it('only compares the old and new tree when a user explicitly refreshes the root', async () => {
+    const root = 'D:/workspace'
+    useAppStore.getState().addWorkspaceRoot(root)
+    listDirectory
+      .mockResolvedValueOnce([{ name: 'old.md', isFile: true, fileIdentity: 'same' }])
+      .mockResolvedValueOnce([{ name: 'moved.md', isFile: true, fileIdentity: 'same' }])
+      .mockResolvedValueOnce([{ name: 'last.md', isFile: true, fileIdentity: 'same' }])
+    const { result } = renderHook(() => useWorkspaceFileTree())
+    const id = result.current.workspaceRoots[0].id
+    await waitFor(() => expect(result.current.workspaceTrees[id]?.nodes[0]?.name).toBe('old.md'))
+    await act(async () => { await result.current.refreshWorkspaceRoot(id) })
+    expect(relinkWorkspaceRenames).not.toHaveBeenCalled()
+    await act(async () => { await result.current.refreshWorkspaceRoot(id, true) })
+    expect(relinkWorkspaceRenames).toHaveBeenCalledWith(root,
+      [expect.objectContaining({ path: 'D:/workspace/moved.md', fileIdentity: 'same' })],
+      [expect.objectContaining({ name: 'last.md', fileIdentity: 'same' })],
+      expect.any(Function))
+  })
+
+  it('uses the saved pre-exit tree on first load and waits for SQLite before relinking', async () => {
+    database.status = 'initializing'
+    const path = 'D:/restart'
+    useAppStore.getState().addWorkspaceRoot(path)
+    const root = useAppStore.getState().workspaceRoots[0]
+    const oldFile = { name: 'old.md', path: path + '/old.md', type: 'file' as const, fileIdentity: 'same' }
+    rememberWorkspaceRenameSnapshot(root, [oldFile])
+    listDirectory.mockResolvedValue([{ name: 'new.md', isFile: true, fileIdentity: 'same' }])
+
+    const { result } = renderHook(() => useWorkspaceFileTree())
+    await waitFor(() => expect(result.current.workspaceTrees[root.id]?.nodes[0]?.name).toBe('new.md'))
+    expect(relinkWorkspaceRenames).not.toHaveBeenCalled()
+
+    await act(async () => {
+      database.status = 'ready'
+      for (const listener of database.listeners) listener({ status: 'ready' })
+    })
+    await waitFor(() => expect(relinkWorkspaceRenames).toHaveBeenCalledWith(path,
+      [expect.objectContaining({ path: oldFile.path, fileIdentity: 'same' })],
+      [expect.objectContaining({ name: 'new.md', fileIdentity: 'same' })],
+      expect.any(Function)))
+    expect(database.listeners.size).toBe(0)
+  })
+
+  it('cancels a restart comparison waiting for SQLite when the tree unmounts', async () => {
+    database.status = 'initializing'
+    const path = 'D:/closing-workspace'
+    useAppStore.getState().addWorkspaceRoot(path)
+    const root = useAppStore.getState().workspaceRoots[0]
+    rememberWorkspaceRenameSnapshot(root, [{ name: 'old.md', path: path + '/old.md', type: 'file', fileIdentity: 'same' }])
+    listDirectory.mockResolvedValue([{ name: 'new.md', isFile: true, fileIdentity: 'same' }])
+    const { unmount } = renderHook(() => useWorkspaceFileTree())
+    await waitFor(() => expect(database.listeners.size).toBe(1))
+    unmount()
+    expect(database.listeners.size).toBe(0)
+    expect(relinkWorkspaceRenames).not.toHaveBeenCalled()
   })
 
   it('keeps successful roots available when another root cannot be read', async () => {

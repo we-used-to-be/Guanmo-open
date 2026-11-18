@@ -2580,10 +2580,17 @@ pub async fn commit_reading_relink(
 pub async fn commit_reading_relink_batch(
     app: AppHandle,
     requests: Vec<RelinkRequest>,
+    expected_file_identity: Option<String>,
 ) -> Result<Vec<String>, String> {
     let pool = open_write_pool(database_path(&app)?).await?;
     run_reading_relink_batch(&pool, requests, |path| {
-        crate::open_relink_candidate(&app, path)
+        let (candidate, guard) = crate::open_relink_candidate(&app, path)?;
+        if let Some(expected) = expected_file_identity.as_deref() {
+            if crate::workspace_file_identity(&guard).as_deref() != Some(expected) {
+                return Err("候选文件身份已变化，请重新核对".into());
+            }
+        }
+        Ok((candidate, guard))
     })
     .await
 }

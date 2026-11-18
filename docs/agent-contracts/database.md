@@ -38,6 +38,10 @@
 - `reading_marks` 为独立表，SQLite/Rust 命令提供按 ID、按文档、全量分页读取、upsert 与删除；Rust 校验枚举、路径与 offset，并由 Rust 刷新 `updated_at`、保留 `created_at`。
 - 备份 v1 的 `readingMarks` 为可选输入、导出始终包含；导入与现有会话、成果和提醒在同一事务中恢复，旧备份缺少该字段必须兼容为空数组。
 
+## 工作区来源重关联恢复
+
+- 确认迁移前，在 SQLite `settings` 中按工作区 ID 保存旧根、新根和待恢复状态。成功提交已选成果后，仅在仍有可恢复项时保留恢复入口；重新核对确认没有可恢复项时也应关闭入口。核对或提交异常时保留恢复记录。打开工作区时仅向同 ID、路径仍对应旧根或新根的现有记录应用检查点，旧 WebView 恢复记录仍可继续使用。
+
 ## 阅读成果收藏与分类
 
 - schema v4 的 `reading_artifact_organization` 按 `mark:<id>` / `ai:<id>` 保存收藏和分类 ID，`reading_artifact_categories` 保存分类名称；不复制成果内容。旧成果没有整理记录时默认未收藏、未分类。

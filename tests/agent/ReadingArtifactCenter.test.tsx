@@ -210,7 +210,10 @@ describe('ReadingArtifactCenter', () => {
     const prepared = { kind: 'mark', id: readingMark.id, oldPath: readingMark.documentPath, expectedSnapshot: 'snapshot', candidatePath: 'C:/anonymous/new.md', candidate: { canonicalPath: 'canonical', displayPath: 'C:/anonymous/new.md', contentHash: 'hash', content: '匿名原文' }, quote: '匿名原文', anchor: readingMark.anchor }
     const group = { item: adaptReadingMark(readingMark), locations: [prepared] }
     mocks.prepareRelink.mockResolvedValue(prepared)
-    mocks.prepareBatch.mockResolvedValue([group])
+    mocks.prepareBatch.mockResolvedValue([group, {
+      item: { ...group.item, key: 'mark:unrecoverable', title: '无法匹配的批注' },
+      locations: [{ ...prepared, quote: '原引文仍然可见', anchor: null }],
+    }])
     mocks.commitBatch.mockResolvedValue([{ kind: 'mark', mark: { ...readingMark, documentPath: 'C:/anonymous/new.md', documentId: 'path:c:/anonymous/new.md' } }])
     render(<ReadingArtifactCenter onOpenAiSource={vi.fn()} />)
     fireEvent.click(await screen.findByRole('button', { name: /A\.md · 来源文档不可用 · 重新关联/ }))
@@ -219,7 +222,11 @@ describe('ReadingArtifactCenter', () => {
     fireEvent.click(await within(dialog).findByRole('button', { name: '检查此旧文件的其他成果' }))
     const checkbox = await within(dialog).findByRole('checkbox')
     expect(within(dialog).getByRole('button', { name: '恢复选中成果' })).toBeDisabled()
-    fireEvent.click(checkbox)
+    expect(within(dialog).getByText('无法匹配的批注')).toBeInTheDocument()
+    expect(within(dialog).getByText('原引文仍然可见')).toBeInTheDocument()
+    expect(within(dialog).getAllByRole('checkbox')).toHaveLength(1)
+    fireEvent.click(within(dialog).getByRole('button', { name: '全选可恢复项' }))
+    expect(checkbox).toBeChecked()
     fireEvent.click(within(dialog).getByRole('button', { name: '恢复选中成果' }))
     await waitFor(() => expect(mocks.commitBatch).toHaveBeenCalledWith([group]))
   })

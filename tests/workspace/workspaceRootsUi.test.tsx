@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   indexWorkspaceDocuments: vi.fn(),
   prepareRelocation: vi.fn(),
   commitRelocation: vi.fn(),
+  saveCheckpoint: vi.fn(),
   rootError: null as string | null,
 }))
 
@@ -44,6 +45,10 @@ vi.mock('@/hooks/useTauri', () => ({ isTauri: () => true }))
 vi.mock('@/services/fileSystem', () => ({ pickDirectory: mocks.pickDirectory }))
 vi.mock('@/services/workspaceIndex', () => ({ indexWorkspaceDocuments: mocks.indexWorkspaceDocuments }))
 vi.mock('@/services/readingArtifactCenter', () => ({ prepareWorkspaceRelink: mocks.prepareRelocation, commitWorkspaceRelink: mocks.commitRelocation }))
+vi.mock('@/services/workspaceRelinkCheckpoint', () => ({
+  restoreWorkspaceRelinkCheckpoints: async () => undefined,
+  saveWorkspaceRelinkCheckpoint: mocks.saveCheckpoint,
+}))
 vi.mock('@/services/toast', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 vi.mock('@/components/file-tree/FileTree', () => ({
   FileTree: ({ workspacePath }: { workspacePath: string }) => <div data-testid={`tree-${workspacePath}`} />,
@@ -65,16 +70,51 @@ describe('WorkspaceRoots', () => {
     mocks.rootError = '文件夹不存在'
     mocks.pickDirectory.mockResolvedValue('G:/NewNotes')
     const file = { oldPath: 'D:/Notes/a.md', relativePath: 'a.md', groups: [{ locations: [{ anchor: {}, candidate: { displayPath: 'G:/NewNotes/a.md' } }] }] }
-    mocks.prepareRelocation.mockResolvedValue([file])
+    mocks.prepareRelocation.mockResolvedValue([file, { oldPath: 'D:/Notes/missing.md', relativePath: 'missing.md', groups: [], error: 'not found' }])
     mocks.commitRelocation.mockResolvedValue([])
     render(<WorkspaceRoots onOpenFile={vi.fn()} />)
     fireEvent.click(screen.getByRole('button', { name: '选择新位置' }))
     await screen.findByText('a.md')
     expect(useAppStore.getState().workspaceRoots[0].path).toBe('D:/Notes')
-    fireEvent.click(screen.getByRole('checkbox', { name: /a\.md/ }))
+    expect(screen.getByRole('checkbox', { name: /a\.md/ })).toBeChecked()
     fireEvent.click(screen.getByRole('button', { name: '确认迁移' }))
     await waitFor(() => expect(mocks.commitRelocation).toHaveBeenCalledWith('D:/Notes', 'G:/NewNotes', [file]), { timeout: 10000 })
     expect(useAppStore.getState().workspaceRoots[0]).toMatchObject({ id: 'root-a', path: 'G:/NewNotes' })
+    const checkpoint = { oldPath: 'D:/Notes', newPath: 'G:/NewNotes' }
+    expect(mocks.saveCheckpoint).toHaveBeenNthCalledWith(1, 'root-a', { ...checkpoint, pending: true })
+    await waitFor(() => expect(mocks.saveCheckpoint).toHaveBeenNthCalledWith(2, 'root-a', { ...checkpoint, pending: false }))
+    expect(mocks.saveCheckpoint.mock.invocationCallOrder[0]).toBeLessThan(mocks.commitRelocation.mock.invocationCallOrder[0])
+    expect(mocks.saveCheckpoint.mock.invocationCallOrder[1]).toBeGreaterThan(mocks.commitRelocation.mock.invocationCallOrder[0])
+    expect(useAppStore.getState().workspaceRelinkRecovery['root-a']).toBeUndefined()
+  })
+
+  it('继续恢复时没有可恢复文件则清除提示并禁用重试', async () => {
+    const state = useAppStore.getState()
+    state.replaceWorkspaceRoot('root-a', 'D:/Notes', 'G:/NewNotes')
+    mocks.prepareRelocation.mockResolvedValue([{ oldPath: 'D:/Notes/missing.md', relativePath: 'missing.md', groups: [], error: 'not found' }])
+    render(<WorkspaceRoots onOpenFile={vi.fn()} />)
+
+    fireEvent.click(screen.getByRole('button', { name: '继续恢复' }))
+    await screen.findByText(/missing\.md · 缺失或不可读取/)
+    expect(screen.getByRole('button', { name: '重试关联' })).toBeDisabled()
+    expect(screen.queryByRole('button', { name: '继续恢复' })).not.toBeInTheDocument()
+    expect(mocks.saveCheckpoint).toHaveBeenCalledWith('root-a', { oldPath: 'D:/Notes', newPath: 'G:/NewNotes', pending: false })
+    expect(mocks.commitRelocation).not.toHaveBeenCalled()
+  })
+
+  it('检查点写入失败时保留旧根且不提交成果事务', async () => {
+    mocks.rootError = '文件夹不存在'
+    mocks.pickDirectory.mockResolvedValue('G:/NewNotes')
+    mocks.prepareRelocation.mockResolvedValue([])
+    mocks.saveCheckpoint.mockRejectedValueOnce(new Error('无法保存恢复记录'))
+    render(<WorkspaceRoots onOpenFile={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: '选择新位置' }))
+    await screen.findByText(/可恢复 0 个文件/)
+    fireEvent.click(screen.getByRole('button', { name: '确认迁移' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('无法保存恢复记录')
+    expect(useAppStore.getState().workspaceRoots[0].path).toBe('D:/Notes')
+    expect(mocks.commitRelocation).not.toHaveBeenCalled()
   })
 
   it('核对期间取消会忽略迟到结果且不修改工作区', async () => {
@@ -102,16 +142,17 @@ describe('WorkspaceRoots', () => {
     render(<WorkspaceRoots onOpenFile={vi.fn()} />)
     fireEvent.click(screen.getByRole('button', { name: '选择新位置' }))
     await screen.findByText('a.md')
-    fireEvent.click(screen.getByRole('checkbox', { name: /a\.md/ }))
+    expect(screen.getByRole('checkbox', { name: /a\.md/ })).toBeChecked()
     fireEvent.click(screen.getByRole('button', { name: '确认迁移' }))
     await screen.findByRole('alert')
+    expect(mocks.saveCheckpoint).toHaveBeenCalledExactlyOnceWith('root-a', { oldPath: 'D:/Notes', newPath: 'G:/NewNotes', pending: true })
     expect(useAppStore.getState().workspaceRoots[0]).toMatchObject({ id: 'root-a', path: 'G:/NewNotes' })
     expect(useAppStore.getState().workspaceRelinkRecovery['root-a']).toEqual({ oldPath: 'D:/Notes', newPath: 'G:/NewNotes' })
 
     fireEvent.click(screen.getByRole('button', { name: '关闭工作区迁移' }))
     fireEvent.click(screen.getByRole('button', { name: '继续恢复' }))
     await screen.findByText('a.md')
-    fireEvent.click(screen.getByRole('checkbox', { name: /a\.md/ }))
+    expect(screen.getByRole('checkbox', { name: /a\.md/ })).toBeChecked()
     fireEvent.click(screen.getByRole('button', { name: '重试关联' }))
     await waitFor(() => expect(useAppStore.getState().workspaceRelinkRecovery['root-a']).toBeUndefined())
     expect(mocks.prepareRelocation).toHaveBeenCalledTimes(2)
