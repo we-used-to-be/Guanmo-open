@@ -33,6 +33,7 @@ import './styles/tokens/official-light.css'
 import './styles/startupShell.css'
 import { requestProductTour } from './features/productTour/productTourEvents'
 import { hasShownProductTourInvite, markProductTourInviteShown } from './features/productTour/productTourStorage'
+import { requestOpenAiChat } from '@/services/aiPanelNavigation'
 import { markStartupPoint, waitForStartupPoint } from './services/startupPerformance'
 import { hasBootSnapshotContent } from './services/bootSnapshot'
 import { scheduleRagWarmupAfterFirstSurface } from './services/rag/startupWarmup'
@@ -399,6 +400,40 @@ function App() {
   const themeId = useSettingsStore((s) => s.appearance.themeId)
   useExternalFileOpen(appReady)
   useUsageTracking(appReady)
+
+  useEffect(() => {
+    if (!import.meta.env.DEV || import.meta.env.VITE_GUANMO_DEBUG_BRIDGE !== '1' || !isTauri()) return
+    let cancelled = false
+    let uninstall: (() => void) | null = null
+    let unregister: (() => void) | null = null
+
+    void import('@/services/debugBridge').then((bridgeModule) => {
+      if (cancelled) return
+      uninstall = bridgeModule.installDebugBridge()
+      if (!uninstall) return
+      unregister = bridgeModule.registerDebugCommands({
+        'ai.open': async () => {
+          const appState = useAppStore.getState()
+          if (!appState.aiPanelOpen) appState.toggleAiPanel()
+          requestOpenAiChat()
+          const deadline = Date.now() + 5_000
+          while (Date.now() < deadline) {
+            if (bridgeModule.hasDebugCommand('ai.send')) return { opened: true, ready: true }
+            await new Promise((resolvePromise) => window.setTimeout(resolvePromise, 25))
+          }
+          throw Object.assign(new Error('AI panel commands did not become ready'), { code: 'ai_panel_not_ready' })
+        },
+      })
+    }).catch((error: unknown) => {
+      console.error('[DebugBridge] Installation failed', error instanceof Error ? error.message : 'unknown error')
+    })
+
+    return () => {
+      cancelled = true
+      unregister?.()
+      uninstall?.()
+    }
+  }, [])
 
   useEffect(() => {
     if (!appReady || !isTauri() || hasShownProductTourInvite()) return

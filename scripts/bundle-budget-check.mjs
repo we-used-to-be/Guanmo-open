@@ -23,6 +23,10 @@ const fileSizes = new Map(await Promise.all(files.map(async (file) => [file, (aw
 const totalBytes = (names) => names.reduce((sum, file) => sum + (fileSizes.get(file) || 0), 0)
 const jsBytes = totalBytes(jsFiles)
 const cssBytes = totalBytes(cssFiles)
+const jsSources = await Promise.all(jsFiles.map((file) => readFile(join(dist, 'assets', file), 'utf8')))
+const bundle = jsSources.join('\n')
+assert.ok(!jsFiles.some((file) => /^debugBridge-/i.test(file)), '正式构建不得产出 Debug Bridge chunk')
+assert.doesNotMatch(bundle, /__GUANMO_DEBUG_BRIDGE__|VITE_GUANMO_DEBUG_BRIDGE|document\.snapshot|debug_record_not_owned/, '正式构建不得包含 Debug Bridge 入口或指令')
 
 if (mode === 'web') {
   // Web 端现在复用桌面编辑器、预览和布局；预算与桌面首屏/总包保持同一量级。
@@ -30,11 +34,9 @@ if (mode === 'web') {
   assert.ok(jsBytes <= 7_500_000, `Web JS 总量超出 7.5 MB：${jsBytes} bytes`)
   assert.ok(cssBytes <= 180_000, `Web CSS 总量超出 180 KB：${cssBytes} bytes`)
   assert.ok(!html.includes('modulepreload'), 'Web 构建不应预加载桌面模块')
-  const webSources = await Promise.all(jsFiles.map((file) => readFile(join(dist, 'assets', file), 'utf8')))
-  const webBundle = webSources.join('\n')
-  assert.doesNotMatch(webBundle, /@tauri-apps|tauri:\/\//i, 'Web 构建不得包含 Tauri 运行时')
-  assert.doesNotMatch(webBundle, /indexedDB|indexeddb/i, 'Web 构建不得包含 IndexedDB')
-  assert.doesNotMatch(webBundle, /sqlite:/i, 'Web 构建不得包含 SQLite 数据库连接')
+  assert.doesNotMatch(bundle, /@tauri-apps|tauri:\/\//i, 'Web 构建不得包含 Tauri 运行时')
+  assert.doesNotMatch(bundle, /indexedDB|indexeddb/i, 'Web 构建不得包含 IndexedDB')
+  assert.doesNotMatch(bundle, /sqlite:/i, 'Web 构建不得包含 SQLite 数据库连接')
 } else {
   const oversized = jsFiles.filter((file) => (fileSizes.get(file) || 0) > 1_350_000)
   const preloadFiles = Array.from(html.matchAll(/rel="modulepreload"[^>]+href="\.\/assets\/([^"]+\.js)"/g), (match) => match[1])

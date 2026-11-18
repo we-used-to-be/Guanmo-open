@@ -176,6 +176,7 @@ async function connectCdp(wsUrl) {
     const request = pending.get(message.id)
     if (!request) return
     pending.delete(message.id)
+    clearTimeout(request.timer)
     if (message.error) {
       request.reject(new Error(message.error.message || 'CDP 请求失败'))
     } else {
@@ -185,27 +186,40 @@ async function connectCdp(wsUrl) {
 
   socket.addEventListener('close', () => {
     closed = true
-    for (const request of pending.values()) request.reject(new Error('WebView2 DevTools 连接已关闭'))
+    for (const request of pending.values()) {
+      clearTimeout(request.timer)
+      request.reject(Object.assign(new Error('WebView2 DevTools 连接已关闭'), { code: 'cdp_disconnected' }))
+    }
     pending.clear()
   })
 
   await opened
 
-  const call = (method, params = {}) => {
-    if (closed) return Promise.reject(new Error('WebView2 DevTools 连接已关闭'))
+  const call = (method, params = {}, requestTimeoutMs = 5_000) => {
+    if (closed) return Promise.reject(Object.assign(new Error('WebView2 DevTools 连接已关闭'), { code: 'cdp_disconnected' }))
     const id = nextId++
     return new Promise((resolvePromise, reject) => {
-      pending.set(id, { resolve: resolvePromise, reject })
-      socket.send(JSON.stringify({ id, method, params }))
+      const timer = setTimeout(() => {
+        pending.delete(id)
+        reject(Object.assign(new Error('WebView2 DevTools 请求超时'), { code: 'cdp_timeout' }))
+      }, requestTimeoutMs)
+      pending.set(id, { resolve: resolvePromise, reject, timer })
+      try {
+        socket.send(JSON.stringify({ id, method, params }))
+      } catch (error) {
+        clearTimeout(timer)
+        pending.delete(id)
+        reject(error)
+      }
     })
   }
 
-  const evaluate = async (expression) => {
+  const evaluate = async (expression, requestTimeoutMs) => {
     const result = await call('Runtime.evaluate', {
       expression,
       awaitPromise: true,
       returnByValue: true,
-    })
+    }, requestTimeoutMs)
     if (result?.exceptionDetails) {
       const detail = result.exceptionDetails.exception?.description
         ?? result.exceptionDetails.text
@@ -224,8 +238,8 @@ async function connectCdp(wsUrl) {
   }
 }
 
-async function connectPage(port, child) {
-  const deadline = Date.now() + timeoutMs
+async function connectPage(port, child, timeoutOverrideMs = timeoutMs) {
+  const deadline = Date.now() + timeoutOverrideMs
   while (Date.now() < deadline) {
     if (child.exitCode !== null) throw new Error(`测试进程提前退出，exit code=${child.exitCode}`)
     try {

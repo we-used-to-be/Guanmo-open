@@ -5,8 +5,10 @@ import { useEditorStore, type ViewMode } from '@/stores/editorStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { AiShortcutMenuItems } from './AiShortcutMenuItems'
 import { useFileOperations } from '@/hooks/useFileOperations'
+import { useDebugBridgeCommands } from '@/hooks/useDebugBridgeCommands'
+import { MAX_OPEN_MARKDOWN_BYTES } from '@/services/markdownOpenLimits'
 import { useActiveHeading, type ActiveHeadingGeometry } from '@/hooks/useActiveHeading'
-import { saveActiveDocument, persistDocumentContent } from '@/services/documentSave'
+import { saveActiveDocument, persistDocumentContent, saveDocument } from '@/services/documentSave'
 import { extractToc, type TocItem } from '@/services/markdownToc'
 import { toggleMarkdownTaskAtLine } from '@/services/markdownTasks'
 import { saveExternalImageForMarkdown, saveImageFileForMarkdown } from '@/services/markdownImages'
@@ -23,8 +25,10 @@ import { EditorContextMenu } from './EditorContextMenu'
 import { MarkdownToc } from './MarkdownToc'
 import type { MarkdownBlockCommitRequest, MarkdownPreviewHandle } from './markdownPreviewTypes'
 import type { PreviewSelectionSnapshot } from './markdownPreviewTypes'
-import { readingDocumentId, type ReadingMark, type ReadingMarkColor } from '@/services/readingMarks'
+import { getReadingMarkById, readingDocumentId, type ReadingMark, type ReadingMarkColor } from '@/services/readingMarks'
 import { useReadingMarksStore } from '@/stores/readingMarksStore'
+import { createMarkdownPreviewModel } from '@/services/markdownPreviewModel'
+import { buildDocumentRangeInfo, getTextForSourceRange } from '@/services/previewHighlight'
 import { CodeMirrorEditor } from './CodeMirrorEditor'
 import type { MarkdownDiffViewHandle } from './MarkdownDiffView'
 import { SearchOverlay, type SearchRequest } from './SearchOverlay'
@@ -249,6 +253,183 @@ export function EditorArea({ databaseReady = true }: EditorAreaProps) {
   }, [isFullscreen])
 
   const activeTab = tabs.find((t) => t.id === activeTabId)
+
+  useDebugBridgeCommands(import.meta.env.DEV && import.meta.env.VITE_GUANMO_DEBUG_BRIDGE === '1' ? {
+    'document.snapshot': (args) => {
+      const options = isRecord(args) ? args : {}
+      const state = useEditorStore.getState()
+      const tab = state.tabs.find((item) => item.id === state.activeTabId)
+      if (!tab) throw debugBridgeError('document_not_open', 'No active document is open')
+
+      const editor = editorViewRef.current
+      const preview = leftPreviewRef.current?.querySelector<HTMLElement>('[data-md-render-mode]')
+        ?? rightPreviewRef.current?.querySelector<HTMLElement>('[data-md-render-mode]')
+      const previewText = preview?.textContent ?? ''
+      const includeContent = options.includeContent === true
+      return {
+        activeTabId: tab.id,
+        title: tab.title,
+        filePath: tab.filePath,
+        viewMode: state.viewMode,
+        contentLength: tab.content.length,
+        modified: tab.modified,
+        editorContentMatchesStore: !editor || editor.state.doc.toString() === tab.content,
+        content: includeContent ? tab.content.slice(0, 16_000) : undefined,
+        contentTruncated: includeContent && tab.content.length > 16_000,
+        savedContent: includeContent ? tab.savedContent.slice(0, 16_000) : undefined,
+        surfaces: {
+          editorVisible: isVisible(editor?.contentDOM ?? null),
+          editorContains: editor?.contentDOM.textContent ?? '',
+          previewVisible: isVisible(preview ?? null),
+          previewContains: previewText,
+        },
+      }
+    },
+    'document.edit': async (args) => {
+      if (!isRecord(args) || typeof args.tabId !== 'string' || typeof args.content !== 'string') {
+        throw debugBridgeError('invalid_document_edit', 'tabId and content are required')
+      }
+      if (new TextEncoder().encode(args.content).length > MAX_OPEN_MARKDOWN_BYTES) {
+        throw debugBridgeError('document_too_large', 'Edited content exceeds the Markdown open limit')
+      }
+      const tab = requireActiveDebugTab(args.tabId)
+      if (useEditorStore.getState().viewMode !== 'edit') setViewMode('edit')
+      const view = await waitForDebugValue(() => {
+        const active = useEditorStore.getState()
+        if (active.activeTabId !== args.tabId) throw debugBridgeError('document_changed', 'The active document changed')
+        const currentTab = active.tabs.find((item) => item.id === args.tabId)
+        const editor = searchEditorRef.current
+        return editor && editor.documentKey === args.tabId && currentTab && editor.view.state.doc.toString() === currentTab.content
+          ? editor.view
+          : null
+      }, 'editor_not_ready')
+      requireActiveDebugTab(tab.id)
+      view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: args.content } })
+      const updated = await waitForDebugValue(() => {
+        const current = useEditorStore.getState()
+        if (current.activeTabId !== args.tabId) throw debugBridgeError('document_changed', 'The active document changed')
+        const updated = current.tabs.find((item) => item.id === args.tabId)
+        return updated?.content === args.content ? updated : null
+      }, 'document_edit_timeout')
+      return { tabId: tab.id, modified: updated.modified, contentLength: args.content.length }
+    },
+    'document.setMode': async (args) => {
+      if (!isRecord(args) || typeof args.tabId !== 'string' || !isViewMode(args.mode)) {
+        throw debugBridgeError('invalid_document_mode', 'tabId and a supported mode are required')
+      }
+      requireActiveDebugTab(args.tabId)
+      useEditorStore.getState().setViewMode(args.mode)
+      await waitForDebugValue(() => {
+        const state = useEditorStore.getState()
+        if (state.activeTabId !== args.tabId) throw debugBridgeError('document_changed', 'The active document changed')
+        return state.viewMode === args.mode ? true : null
+      }, 'document_mode_timeout')
+      return { tabId: args.tabId, viewMode: args.mode }
+    },
+    'document.save': async (args) => {
+      if (!isRecord(args) || typeof args.tabId !== 'string') throw debugBridgeError('invalid_document_save', 'tabId is required')
+      const tab = requireActiveDebugTab(args.tabId)
+      await waitForDebugValue(() => {
+        const current = useEditorStore.getState()
+        if (current.activeTabId !== args.tabId) throw debugBridgeError('document_changed', 'The active document changed')
+        const currentTab = current.tabs.find((item) => item.id === args.tabId)
+        const view = editorViewRef.current
+        if (view && view.state.doc.toString() !== currentTab?.content) return null
+        return currentTab
+      }, 'editor_content_sync_timeout')
+      requireActiveDebugTab(tab.id)
+      const receipt = await saveDocument(tab.id, 'manual')
+      if (!receipt) throw debugBridgeError('document_save_no_receipt', 'The save operation did not return a receipt')
+      return receipt
+    },
+    'reading.marks.list': async (args) => {
+      if (!isRecord(args) || typeof args.tabId !== 'string') throw debugBridgeError('invalid_reading_mark_list', 'tabId is required')
+      const tab = requireActiveDebugTab(args.tabId)
+      if (!tab.filePath) throw debugBridgeError('file_not_saved', 'Reading marks require a saved Markdown file')
+      const marks = await loadReadingMarksForDocument(tab.filePath)
+      return {
+        tabId: tab.id,
+        documentPath: tab.filePath,
+        total: marks.length,
+        marks: marks.map((mark) => ({
+          id: mark.id,
+          type: mark.type,
+          color: mark.color,
+          note: mark.note,
+          quote: mark.anchor.quote,
+          range: mark.anchor.range,
+          startOffset: mark.anchor.startOffset,
+          endOffset: mark.anchor.endOffset,
+          createdAt: mark.createdAt,
+          updatedAt: mark.updatedAt,
+        })),
+      }
+    },
+    'reading.marks.create': async (args) => {
+      if (!isRecord(args) || typeof args.tabId !== 'string'
+        || typeof args.from !== 'number' || !Number.isInteger(args.from)
+        || typeof args.to !== 'number' || !Number.isInteger(args.to)) {
+        throw debugBridgeError('invalid_reading_mark', 'tabId, from and to are required')
+      }
+      const tab = requireActiveDebugTab(args.tabId)
+      if (!tab.filePath) throw debugBridgeError('file_not_saved', 'Reading marks require a saved Markdown file')
+      if (args.from < 0 || args.to <= args.from || args.to > tab.content.length) {
+        throw debugBridgeError('selection_out_of_range', 'The reading mark range is outside the current document')
+      }
+      const color = args.color === undefined ? 'yellow' : args.color
+      if (!['yellow', 'green', 'blue', 'pink'].includes(String(color))) throw debugBridgeError('invalid_reading_mark_color', 'Unsupported reading mark color')
+      if (args.note !== undefined && (typeof args.note !== 'string' || args.note.length > 2_000)) {
+        throw debugBridgeError('invalid_reading_mark_note', 'note must be a string of at most 2000 characters')
+      }
+      const model = createMarkdownPreviewModel(tab.content)
+      const range = buildDocumentRangeInfo(model, args.from, args.to)
+      const text = getTextForSourceRange(model, args.from, args.to)
+      if (!range || !text.trim()) throw debugBridgeError('selection_not_visible', 'The selected source range has no visible Markdown text')
+      if (typeof args.expectedText === 'string' && args.expectedText !== text) {
+        throw debugBridgeError('selection_changed', 'The selected text no longer matches expectedText')
+      }
+      const result = await handleCreateReadingMark({
+        range: range.range,
+        from: args.from,
+        to: args.to,
+        text,
+        startLine: range.startLine,
+        endLine: range.endLine,
+      }, color as ReadingMarkColor, typeof args.note === 'string' ? args.note.trim() || undefined : undefined, model)
+      if (result.status === 'conflict') throw debugBridgeError('reading_mark_conflict', `A reading mark already exists for this selection (${result.kind})`)
+      return result.mark
+    },
+    'reading.marks.update': async (args) => {
+      if (!isRecord(args) || typeof args.id !== 'string' || !isRecord(args.patch)) {
+        throw debugBridgeError('invalid_reading_mark_update', 'id and patch are required')
+      }
+      const mark = await getReadingMarkById(args.id)
+      const patch: { color?: ReadingMarkColor; note?: string } = {}
+      if (args.patch.color !== undefined) {
+        if (!['yellow', 'green', 'blue', 'pink'].includes(String(args.patch.color))) {
+          throw debugBridgeError('invalid_reading_mark_color', 'Unsupported reading mark color')
+        }
+        patch.color = args.patch.color as ReadingMarkColor
+      }
+      if (args.patch.note !== undefined) {
+        if (typeof args.patch.note !== 'string' || args.patch.note.length > 2_000) {
+          throw debugBridgeError('invalid_reading_mark_note', 'note must be a string of at most 2000 characters')
+        }
+        patch.note = args.patch.note
+      }
+      if (!Object.keys(patch).length) throw debugBridgeError('empty_reading_mark_update', 'At least one supported field must change')
+      return updateReadingMarkInStore(mark.id, mark.documentPath, patch)
+    },
+    'reading.marks.delete': async (args) => {
+      if (!isRecord(args) || typeof args.id !== 'string') throw debugBridgeError('invalid_reading_mark_id', 'id is required')
+      const mark = await getReadingMarkById(args.id)
+      await removeReadingMarkInStore(mark.id, mark.documentPath)
+      const remaining = await loadReadingMarksForDocument(mark.documentPath)
+      if (remaining.some((item) => item.id === mark.id)) throw debugBridgeError('reading_mark_delete_unconfirmed', 'The reading mark is still present after deletion')
+      return { id: mark.id, deleted: true }
+    },
+  } : undefined)
+
   const selectedRightTab = rightPaneTabId ? tabs.find((t) => t.id === rightPaneTabId) : null
   const dualRightTab = !rightPaneUserSelected
     ? activeTab
@@ -2081,4 +2262,38 @@ function ActionItem({
       <kbd className="flex-shrink-0 font-mono text-micro text-gm-text-tertiary">{shortcut}</kbd>
     </button>
   )
+}
+
+function requireActiveDebugTab(tabId: string) {
+  const state = useEditorStore.getState()
+  if (state.activeTabId !== tabId) throw debugBridgeError('document_changed', 'The active document changed')
+  const tab = state.tabs.find((item) => item.id === tabId)
+  if (!tab) throw debugBridgeError('document_not_open', 'The requested document is not open')
+  return tab
+}
+
+async function waitForDebugValue<T>(read: () => T | null | undefined | false, code: string): Promise<T> {
+  const deadline = Date.now() + 5_000
+  while (Date.now() < deadline) {
+    const value = read()
+    if (value) return value as T
+    await new Promise((resolvePromise) => window.setTimeout(resolvePromise, 25))
+  }
+  throw debugBridgeError(code, 'Timed out waiting for the requested document state')
+}
+
+function debugBridgeError(code: string, message: string): Error {
+  return Object.assign(new Error(message), { code })
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function isViewMode(value: unknown): value is ViewMode {
+  return value === 'edit' || value === 'preview' || value === 'edit-preview' || value === 'dual-preview' || value === 'diff-preview'
+}
+
+function isVisible(element: HTMLElement | null): boolean {
+  return Boolean(element?.getClientRects().length)
 }

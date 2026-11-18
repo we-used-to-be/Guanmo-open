@@ -26,6 +26,7 @@
     "scripts": {
         "dev": "vite --mode web",
         "dev:desktop": "vite --mode desktop",
+        "debug:bridge": "node scripts/debug-bridge.mjs",
         "lint": "eslint src tests vite.config.ts vitest.config.ts",
         "typecheck": "tsc -b --pretty false",
         "test": "vitest run",

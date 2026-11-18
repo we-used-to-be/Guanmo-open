@@ -6,6 +6,7 @@ import { useChatStore } from '@/stores/chatStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import type { RagSource, TimelineItem, PendingEdit } from '@/stores/chatStore'
 import { useAiChat } from '@/hooks/useAiChat'
+import { useDebugBridgeCommands } from '@/hooks/useDebugBridgeCommands'
 import { Button } from 'animal-island-ui'
 import ReactMarkdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
@@ -31,7 +32,7 @@ import type {
 } from '@/services/ai/types'
 import { resolveStoredSourceReferences, type SourceReferenceId } from '@/services/ai/sourceReferences'
 import { buildOriginalSelections, type OriginalSelectionSnapshot } from '@/services/originalSelections'
-import { AI_SHORTCUT_SUBMIT_EVENT } from '@/services/aiContext'
+import { addFileContextTag, addSelectionContextTag, AI_SHORTCUT_SUBMIT_EVENT } from '@/services/aiContext'
 import {
   consumePendingPanelNavigation,
   OPEN_AI_CHAT_EVENT,
@@ -60,6 +61,8 @@ import {
   getReadingArtifactReferences,
   buildReadingArtifactReferences,
   resolveAnnotationPosition,
+  loadReadingArtifactItemByKeyCommand,
+  loadReadingArtifactItemsPageCommand,
 } from '@/services/agent/artifactCommands'
 import {
   cancelReadingReminder,
@@ -76,6 +79,11 @@ import {
 import { getRuntimeCapabilities } from '@/services/runtimeCapabilities'
 import { createMorphingSurfaceMotion } from '@/components/common/useMorphingMotion'
 import { getEffectiveReadingArtifactSource, getReadingArtifactRelinkProjection } from '@/services/database/readingArtifacts'
+import { createMarkdownPreviewModel } from '@/services/markdownPreviewModel'
+import { buildDocumentRangeInfo, getTextForSourceRange } from '@/services/previewHighlight'
+import { loadChatMessages } from '@/services/database/persistence'
+import { navigateToReadingMark } from '@/services/readingMarkNavigation'
+import { getReadingMarkById } from '@/services/readingMarks'
 
 type AiPanelProps = {
   productTourActive?: boolean
@@ -97,6 +105,11 @@ const SEND_ANIMATION_DURATION_MS = 260
 const SEND_ANIMATION_FADE_MS = 120
 const SEND_ANIMATION_REVEAL_MS = 360
 const SEND_ANIMATION_POINT_SIZE = 12
+
+const DEBUG_AI_PLACEHOLDERS = new Set(['正在读取上下文...', '正在准备 AI 请求...', '正在初始化模型连接...'])
+const DEBUG_ARTIFACT_TYPES = ['summary', 'question_set', 'ai_explanation', 'reading_note', 'highlight', 'annotation']
+
+type DebugAiRequest = { userMessageId: string; sessionId: string; cancelled: boolean }
 
 type SendAnimationPhase = 'waiting' | 'flying' | 'arrived' | 'cancelled'
 
@@ -150,6 +163,84 @@ export function buildUserSelectionMap(messages: ChatMessage[]): Map<string, Orig
     .map((message) => [message.id!, buildOriginalSelections(message.tags)]))
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function debugText(value: string | undefined, limit = 12_000) {
+  const text = value ?? ''
+  return { text: text.slice(0, limit), truncated: text.length > limit }
+}
+
+function debugBridgeError(code: string, message: string): Error {
+  return Object.assign(new Error(message), { code })
+}
+
+async function waitForDebugCondition<T>(read: () => T | null | undefined | false, code: string): Promise<T> {
+  const deadline = Date.now() + 5_000
+  while (Date.now() < deadline) {
+    const value = read()
+    if (value) return value as T
+    await new Promise((resolvePromise) => window.setTimeout(resolvePromise, 25))
+  }
+  throw debugBridgeError(code, 'Timed out waiting for the reading source to open')
+}
+
+type DebugAiOutcome =
+  | { status: 'completed'; user: ChatMessage; assistant: ChatMessage }
+  | { status: 'failed'; error: string; user?: ChatMessage; assistant?: ChatMessage }
+  | { status: 'cancelled' | 'superseded' | 'timeout'; user?: ChatMessage; assistant?: ChatMessage }
+
+function waitForDebugAiOutcome(
+  userMessageId: string,
+  sessionId: string,
+  timeoutMs: number,
+  isCancelled: () => boolean,
+): Promise<DebugAiOutcome> {
+  return new Promise((resolve) => {
+    let done = false
+    let unsubscribe = () => {}
+    let timer: number | undefined
+    const finish = (outcome: DebugAiOutcome) => {
+      if (done) return
+      done = true
+      unsubscribe()
+      if (timer !== undefined) window.clearTimeout(timer)
+      resolve(outcome)
+    }
+    const inspect = () => {
+      const state = useChatStore.getState()
+      const user = state.messages.find((message) => message.id === userMessageId && message.role === 'user')
+      const assistant = state.messages.find((message) => message.parentId === userMessageId && message.role === 'assistant')
+      if (state.currentSessionId !== sessionId) {
+        finish({ status: 'superseded', user, assistant })
+        return
+      }
+      if (state.streaming) return
+      if (isCancelled()) {
+        finish({ status: 'cancelled', user, assistant })
+        return
+      }
+      if (state.error) {
+        finish({ status: 'failed', error: state.error, user, assistant })
+        return
+      }
+      if (!assistant) {
+        finish({ status: 'cancelled', user })
+        return
+      }
+      if (user && !DEBUG_AI_PLACEHOLDERS.has(assistant.content)) {
+        finish({ status: 'completed', user, assistant })
+        return
+      }
+      finish({ status: 'failed', error: 'AI stream ended without a final answer', user, assistant })
+    }
+    unsubscribe = useChatStore.subscribe(inspect)
+    timer = window.setTimeout(() => finish({ status: 'timeout' }), timeoutMs)
+    inspect()
+  })
+}
+
 export function AiPanel({ fullscreenDragHandleProps, productTourActive = false }: AiPanelProps = {}) {
   const toggleAiPanel = useAppStore((s) => s.toggleAiPanel)
   const aiPanelOpen = useAppStore((s) => s.aiPanelOpen)
@@ -180,6 +271,7 @@ export function AiPanel({ fullscreenDragHandleProps, productTourActive = false }
   const returnToChatScrollFrameRef = useRef<number | null>(null)
   const shouldScrollAfterReturnRef = useRef(false)
   const sendAnimationRef = useRef<SendAnimationState | null>(null)
+  const debugAiRequestRef = useRef<DebugAiRequest | null>(null)
   const sendAnimationTokenRef = useRef(0)
   const sendAnimationFrameRef = useRef<number | null>(null)
   const sendAnimationTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -917,10 +1009,10 @@ export function AiPanel({ fullscreenDragHandleProps, productTourActive = false }
   ) => {
     if (!databaseEnabled) {
       toast.error('阅读成果仅桌面版可用')
-      return
+      return undefined
     }
     const trimmed = content.trim()
-    if (!trimmed) return
+    if (!trimmed) return undefined
 
     // 批注：必须有本地来源锚点；批注正文为 AI 回答，引用快照取来源标题或行号
     if (type === 'annotation') {
@@ -949,13 +1041,15 @@ export function AiPanel({ fullscreenDragHandleProps, productTourActive = false }
         })
         if (saved) {
           toast.success('已保存为 AI 解读')
+          return saved
         } else {
           toast.error('保存 AI 解读失败')
+          return undefined
         }
       } catch (err) {
         toast.error(err instanceof Error ? err.message : '保存 AI 解读失败')
+        return undefined
       }
-      return
     }
 
     const title = deriveArtifactTitle(type, trimmed)
@@ -973,13 +1067,276 @@ export function AiPanel({ fullscreenDragHandleProps, productTourActive = false }
       })
       if (saved) {
         toast.success(`已保存为${ARTIFACT_TYPE_LABELS[type]}`)
+        return saved
       } else {
         toast.error('保存阅读成果失败')
+        return undefined
       }
     } catch (err) {
       toast.error(err instanceof Error ? err.message : '保存阅读成果失败')
+      return undefined
     }
   }, [databaseEnabled, saveArtifactFromMessage])
+
+  useDebugBridgeCommands(import.meta.env.DEV && import.meta.env.VITE_GUANMO_DEBUG_BRIDGE === '1' ? {
+    'ai.context.selection': (args) => {
+      if (!isRecord(args) || typeof args.tabId !== 'string'
+        || typeof args.from !== 'number' || !Number.isInteger(args.from)
+        || typeof args.to !== 'number' || !Number.isInteger(args.to)) {
+        throw debugBridgeError('invalid_selection', 'tabId, from and to are required')
+      }
+      const state = useEditorStore.getState()
+      const tab = state.tabs.find((item) => item.id === state.activeTabId)
+      if (!tab || tab.id !== args.tabId) throw debugBridgeError('document_changed', 'The requested document is no longer active')
+      const from = args.from as number
+      const to = args.to as number
+      if (from < 0 || to <= from || to > tab.content.length) throw debugBridgeError('selection_out_of_range', 'The selection is outside the current document')
+      const model = createMarkdownPreviewModel(tab.content)
+      const range = buildDocumentRangeInfo(model, from, to)
+      const text = getTextForSourceRange(model, from, to)
+      if (!range || !text.trim()) throw debugBridgeError('selection_not_visible', 'The selected source range has no visible Markdown text')
+      if (typeof args.expectedText === 'string' && args.expectedText !== text) {
+        throw debugBridgeError('selection_changed', 'The selected text no longer matches expectedText')
+      }
+      addSelectionContextTag({
+        title: tab.title,
+        filePath: tab.filePath,
+        text,
+        startLine: range.startLine,
+        endLine: range.endLine,
+        selectionFrom: from,
+        selectionTo: to,
+      })
+      const tag = useChatStore.getState().contextTags.find((item) => item.type === 'selection'
+        && item.filePath === (tab.filePath ?? null)
+        && item.selectionFrom === from && item.selectionTo === to)
+      if (!tag) throw debugBridgeError('context_limit_reached', 'The selection could not be added to the AI context')
+      return { tagId: tag.id, title: tag.title, text: tag.content, startLine: tag.startLine, endLine: tag.endLine, selectionFrom: from, selectionTo: to }
+    },
+    'ai.context.file': (args) => {
+      if (!isRecord(args) || typeof args.tabId !== 'string') throw debugBridgeError('invalid_file_context', 'tabId is required')
+      const state = useEditorStore.getState()
+      const tab = state.tabs.find((item) => item.id === state.activeTabId)
+      if (!tab || tab.id !== args.tabId) throw debugBridgeError('document_changed', 'The requested document is no longer active')
+      if (!tab.filePath) throw debugBridgeError('file_not_saved', 'Only a saved, open Markdown document can be attached')
+      if (args.filePath !== undefined && (typeof args.filePath !== 'string' || !isSameFilePath(args.filePath, tab.filePath))) {
+        throw debugBridgeError('file_not_authorized', 'Only the active, already-open document can be attached')
+      }
+      addFileContextTag({ title: tab.title, filePath: tab.filePath })
+      const tag = [...useChatStore.getState().contextTags].reverse().find((item) => item.type === 'file' && isSameFilePath(item.filePath, tab.filePath))
+      if (!tag) throw debugBridgeError('context_limit_reached', 'The file could not be added to the AI context')
+      return { tagId: tag.id, title: tag.title, filePath: tag.filePath, preview: tag.preview }
+    },
+    'ai.context.remove': (args) => {
+      if (!isRecord(args) || typeof args.tagId !== 'string') throw debugBridgeError('invalid_context_tag', 'tagId is required')
+      const state = useChatStore.getState()
+      if (!state.contextTags.some((tag) => tag.id === args.tagId)) throw debugBridgeError('context_tag_not_found', 'The context tag does not exist')
+      state.removeContextTag(args.tagId)
+      return { tagId: args.tagId, remaining: useChatStore.getState().contextTags.length }
+    },
+    'ai.send': (args) => {
+      if (args !== undefined && args !== null && (!isRecord(args) || (args.prompt !== undefined && typeof args.prompt !== 'string'))) {
+        throw debugBridgeError('invalid_ai_send', 'prompt must be a string')
+      }
+      const before = useChatStore.getState()
+      if (before.streaming) throw debugBridgeError('ai_busy', 'An AI response is already in progress')
+      const prompt = isRecord(args) && typeof args.prompt === 'string' ? args.prompt : undefined
+      if (prompt !== undefined) setDraftInput(prompt)
+      const current = useChatStore.getState()
+      if (!current.draftInput.trim() && current.contextTags.length === 0) throw debugBridgeError('empty_ai_request', 'A prompt or context tag is required')
+      const previousIds = new Set(current.messages.map((message) => message.id).filter((id): id is string => Boolean(id)))
+      const sessionId = current.currentSessionId
+      setPanelView('chat')
+      handleSend()
+      const sent = useChatStore.getState()
+      const user = [...sent.messages].reverse().find((message) => message.role === 'user' && message.id && !previousIds.has(message.id))
+      if (!user?.id) throw debugBridgeError('ai_send_not_accepted', 'The production send handler did not accept the request')
+      const assistant = sent.messages.find((message) => message.parentId === user.id && message.role === 'assistant')
+      debugAiRequestRef.current = { userMessageId: user.id, sessionId, cancelled: false }
+      return {
+        status: 'sent',
+        userMessageId: user.id,
+        assistantMessageId: assistant?.id,
+        sessionId,
+        promptLength: current.draftInput.length,
+        contextTagCount: current.contextTags.length,
+        remainingContextTags: sent.contextTags.length,
+      }
+    },
+    'ai.cancel': (args) => {
+      if (!isRecord(args) || typeof args.userMessageId !== 'string') throw debugBridgeError('invalid_ai_cancel', 'userMessageId is required')
+      const request = debugAiRequestRef.current
+      if (!request || request.userMessageId !== args.userMessageId) throw debugBridgeError('ai_request_not_owned', 'The request was not started through this Debug Bridge session')
+      const state = useChatStore.getState()
+      const latestUser = [...state.messages].reverse().find((message) => message.role === 'user')
+      if (!state.streaming || state.currentSessionId !== request.sessionId || latestUser?.id !== request.userMessageId) {
+        return { cancelled: false, status: 'already_finished', userMessageId: request.userMessageId }
+      }
+      request.cancelled = true
+      cancelStream()
+      return { cancelled: true, userMessageId: request.userMessageId }
+    },
+    'ai.wait': async (args) => {
+      if (!isRecord(args) || typeof args.userMessageId !== 'string') throw debugBridgeError('invalid_ai_wait', 'userMessageId is required')
+      const request = debugAiRequestRef.current
+      const state = useChatStore.getState()
+      const user = state.messages.find((message) => message.id === args.userMessageId && message.role === 'user')
+      if (!user) throw debugBridgeError('ai_message_not_found', 'The requested user message is not available in this session')
+      const sessionId = request?.userMessageId === args.userMessageId ? request.sessionId : state.currentSessionId
+      const timeoutMs = Number.isInteger(args.timeoutMs) ? Math.min(Math.max(args.timeoutMs as number, 100), 180_000) : 90_000
+      const outcome = await waitForDebugAiOutcome(
+        args.userMessageId,
+        sessionId,
+        timeoutMs,
+        () => {
+          const current = debugAiRequestRef.current
+          return current !== null && current.userMessageId === args.userMessageId && current.cancelled
+        },
+      )
+      if (outcome.status !== 'completed') {
+        return {
+          status: outcome.status,
+          userMessageId: args.userMessageId,
+          sessionId,
+          error: outcome.status === 'failed' ? outcome.error : undefined,
+          assistantMessageId: outcome.assistant?.id,
+        }
+      }
+
+      let persisted = false
+      let persistenceError: string | undefined
+      try {
+        await useChatStore.getState().saveCurrentSession()
+        const rows = await loadChatMessages(sessionId)
+        persisted = rows.some((row) => row.id === outcome.user.id && row.role === 'user')
+          && rows.some((row) => row.id === outcome.assistant.id && row.role === 'assistant' && row.parent_id === outcome.user.id)
+      } catch (error) {
+        persistenceError = error instanceof Error ? error.message : 'Chat persistence check failed'
+      }
+      const answer = debugText(outcome.assistant.content)
+      return {
+        status: 'completed',
+        userMessageId: outcome.user.id,
+        assistantMessageId: outcome.assistant.id,
+        sessionId,
+        answer: answer.text,
+        answerTruncated: answer.truncated,
+        sources: outcome.assistant.sources?.slice(0, 20) ?? [],
+        persisted,
+        persistenceError,
+      }
+    },
+    'reading.artifacts.list': async (args) => {
+      const options = isRecord(args) ? args : {}
+      const limit = Number.isInteger(options.limit) ? Math.min(Math.max(options.limit as number, 1), 50) : 20
+      const offset = Number.isInteger(options.offset) ? Math.max(options.offset as number, 0) : 0
+      const types = Array.isArray(options.types)
+        ? options.types.filter((type): type is string => typeof type === 'string' && DEBUG_ARTIFACT_TYPES.includes(type))
+        : DEBUG_ARTIFACT_TYPES
+      const page = await loadReadingArtifactItemsPageCommand({
+        view: 'recent',
+        independent: false,
+        types,
+        query: typeof options.query === 'string' ? options.query.slice(0, 200) : undefined,
+        sort: options.sort === 'source' ? 'source' : 'time',
+        limit,
+        offset,
+      })
+      return {
+        total: page.total,
+        hasMore: page.hasMore,
+        items: page.items.map((item) => {
+          const content = debugText(item.content, 3_000)
+          return {
+            key: item.key,
+            id: item.id,
+            backing: item.backing,
+            source: item.source,
+            type: item.type,
+            title: item.title,
+            documentRefs: item.documentRefs,
+            conversationId: item.conversationId,
+            createdAt: item.createdAt,
+            updatedAt: item.updatedAt,
+            content: content.text,
+            contentTruncated: content.truncated,
+          }
+        }),
+      }
+    },
+    'reading.artifacts.get': async (args) => {
+      if (!isRecord(args) || typeof args.key !== 'string') throw debugBridgeError('invalid_artifact_key', 'key is required')
+      const detail = await loadReadingArtifactItemByKeyCommand(args.key)
+      if (!detail) throw debugBridgeError('reading_artifact_not_found', 'The requested reading result does not exist')
+      const itemContent = debugText(detail.item.content, 12_000)
+      const artifactContent = debugText(detail.artifact?.content, 12_000)
+      return {
+        item: { ...detail.item, content: itemContent.text, contentTruncated: itemContent.truncated },
+        artifact: detail.artifact ? { ...detail.artifact, content: artifactContent.text, contentTruncated: artifactContent.truncated } : undefined,
+      }
+    },
+    'reading.artifacts.save': async (args) => {
+      if (!isRecord(args) || typeof args.messageId !== 'string'
+        || !['summary', 'question_set', 'annotation', 'note'].includes(String(args.type))) {
+        throw debugBridgeError('invalid_artifact_save', 'messageId and a supported reading result type are required')
+      }
+      const messages = useChatStore.getState().messages
+      const message = messages.find((item) => item.id === args.messageId && item.role === 'assistant')
+      if (!message || !message.content.trim() || useChatStore.getState().streaming) {
+        throw debugBridgeError('assistant_message_not_ready', 'A completed assistant message is required')
+      }
+      const parent = messages.find((item) => item.id === message.parentId && item.role === 'user')
+      const saved = await handleSaveAssistantAsArtifact(
+        args.type as ReadingArtifactType,
+        message.content,
+        message.sources,
+        message.contextMeta,
+        message.id,
+        parent?.displayContent ?? parent?.content,
+        parent ? buildOriginalSelections(parent.tags) : undefined,
+        message.referencedSourceIds,
+      )
+      if (!saved) throw debugBridgeError('artifact_save_failed', 'The assistant message could not be saved as a reading result')
+      return saved
+    },
+    'reading.artifacts.delete': async (args) => {
+      if (!isRecord(args) || typeof args.id !== 'string') throw debugBridgeError('invalid_artifact_id', 'id is required')
+      await useReadingArtifactsStore.getState().deleteArtifact(args.id)
+      const item = await loadReadingArtifactItemByKeyCommand(`ai:${args.id}`)
+      if (item) throw debugBridgeError('artifact_delete_unconfirmed', 'The reading result is still present after deletion')
+      return { id: args.id, deleted: true }
+    },
+    'reading.source.navigate': async (args) => {
+      if (!isRecord(args) || typeof args.key !== 'string') throw debugBridgeError('invalid_reading_source', 'key is required')
+      if (args.key.startsWith('mark:')) {
+        const markId = args.key.slice('mark:'.length)
+        if (!markId) throw debugBridgeError('invalid_reading_source', 'A reading mark ID is required')
+        const mark = await getReadingMarkById(markId)
+        const opened = await navigateToReadingMark(markId)
+        if (!opened) throw debugBridgeError('reading_source_not_opened', 'The reading mark source could not be opened')
+        return waitForDebugCondition(() => {
+          const state = useEditorStore.getState()
+          const tab = state.tabs.find((item) => item.filePath && isSameFilePath(item.filePath, mark.documentPath))
+          return tab && state.activeTabId === tab.id && state.viewMode === 'preview'
+            ? { tabId: tab.id, filePath: tab.filePath, viewMode: state.viewMode }
+            : null
+        }, 'reading_source_not_ready')
+      }
+      if (!args.key.startsWith('ai:')) throw debugBridgeError('invalid_reading_source', 'Unsupported reading result key')
+      const detail = await loadReadingArtifactItemByKeyCommand(args.key)
+      if (!detail?.artifact) throw debugBridgeError('reading_artifact_not_found', 'The requested AI reading result does not exist')
+      const documentRef = detail.item.documentRefs.find((reference) => reference.filePath)
+      if (!documentRef) throw debugBridgeError('reading_source_missing', 'The reading result has no local source file')
+      await handleOpenArtifactSource(detail.artifact, documentRef, documentRef.locations[0])
+      return waitForDebugCondition(() => {
+        const state = useEditorStore.getState()
+        const tab = state.tabs.find((item) => item.filePath && isSameFilePath(item.filePath, documentRef.filePath))
+        return tab && state.activeTabId === tab.id && state.viewMode === 'preview'
+          ? { tabId: tab.id, filePath: tab.filePath, viewMode: state.viewMode }
+          : null
+      }, 'reading_source_not_ready')
+    },
+  } : undefined)
 
   const handleDeleteSession = useCallback(async (sessionId: string) => {
     if (!databaseEnabled) {
