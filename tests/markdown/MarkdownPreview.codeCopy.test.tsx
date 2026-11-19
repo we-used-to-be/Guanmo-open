@@ -1,6 +1,11 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MarkdownPreview } from '@/components/editor/MarkdownPreview'
+import { createRef } from 'react'
+import type { MarkdownPreviewHandle } from '@/components/editor/markdownPreviewTypes'
+import { buildDocumentRangeInfo, previewHighlightRegistry } from '@/services/previewHighlight'
+import { createMarkdownPreviewModel } from '@/services/markdownPreviewModel'
+import { createReadingMarkAnchor, readingDocumentId, type ReadingMark } from '@/services/readingMarks'
 
 const originalClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
 
@@ -10,6 +15,55 @@ afterEach(() => {
 })
 
 describe('MarkdownPreview 代码块复制', () => {
+  it.each(['', 'jsx'])('代码块语言 %s 保留源码高亮映射', (language) => {
+    const content = `\`\`\`${language}\n// ❌ 每次渲染都会执行 computeExpensiveValue，即使值被忽略\nconst [data, setData] = useState(computeExpensiveValue());\n\n// ✅ 只在首次渲染时执行\nconst [data, setData] = useState(() => computeExpensiveValue());\n\`\`\``
+    const { container } = render(<MarkdownPreview content={content} />)
+    const spans = Array.from(container.querySelectorAll('code [data-gm-src-from]'))
+    expect(spans.map((span) => span.textContent).join('')).toBe(content.slice(content.indexOf('\n') + 1, content.lastIndexOf('\n')))
+  })
+  it.each(['', 'jsx'])('代码块语言 %s 注册搜索高亮', (language) => {
+    const content = `\`\`\`${language}\nconst target = 1\n\`\`\``
+    const ref = createRef<MarkdownPreviewHandle>()
+    const sync = vi.spyOn(previewHighlightRegistry, 'syncBlock')
+    render(<MarkdownPreview content={content} ref={ref} />)
+    ref.current?.setSearchState({ query: 'target', activeOffset: content.indexOf('target') })
+    const ranges = sync.mock.calls.flatMap(([, , values]) => values.searchActive ?? [])
+    expect(ranges.map((range) => range.toString()).join('')).toBe('target')
+    expect(ranges.every((range) => range.startContainer.isConnected)).toBe(true)
+    sync.mockRestore()
+  })
+  it.each(['', 'jsx'])('CRLF 文档中代码块语言 %s 注册搜索高亮', (language) => {
+    const content = `\`\`\`${language}\r\nconst target = 1\r\nreturn target\r\n\`\`\``
+    const ref = createRef<MarkdownPreviewHandle>()
+    const sync = vi.spyOn(previewHighlightRegistry, 'syncBlock')
+    render(<MarkdownPreview content={content} ref={ref} />)
+    ref.current?.setSearchState({ query: 'target', activeOffset: content.indexOf('target') })
+    const ranges = sync.mock.calls.flatMap(([, , values]) => values.searchActive ?? [])
+    expect(ranges.map((range) => range.toString()).join('')).toBe('target')
+    sync.mockClear()
+    ref.current?.setSearchState({ query: 'target', activeOffset: content.lastIndexOf('target') })
+    const secondRanges = sync.mock.calls.flatMap(([, , values]) => values.searchActive ?? [])
+    expect(secondRanges.map((range) => range.toString()).join('')).toBe('target')
+    sync.mockRestore()
+  })
+  it.each(['', 'jsx'])('CRLF 文档中代码块语言 %s 恢复批注高亮', (language) => {
+    const content = `\`\`\`${language}\r\nconst target = 1\r\nreturn target\r\n\`\`\``
+    const model = createMarkdownPreviewModel(content)
+    const from = content.indexOf('target')
+    const to = from + 'target'.length
+    const path = 'C:/temp/anonymous.md'
+    const mark: ReadingMark = {
+      id: 'mark', documentId: readingDocumentId(path), documentPath: path, type: 'annotation', color: 'green', note: 'note',
+      anchor: createReadingMarkAnchor(model, { range: buildDocumentRangeInfo(model, from, to)!.range, from, to, text: 'target', startLine: 2, endLine: 2 }),
+      createdAt: 1, updatedAt: 1,
+    }
+    const sync = vi.spyOn(previewHighlightRegistry, 'syncBlock')
+    const { container } = render(<MarkdownPreview content={content} filePath={path} readingMarks={[mark]} />)
+    const ranges = sync.mock.calls.flatMap(([, , values]) => values.markGreen ?? [])
+    expect(ranges.some((range) => range.toString() === 'target' && range.startContainer.isConnected)).toBe(true)
+    expect(container.querySelector('[data-gm-reading-mark-id="mark"]')).toHaveTextContent('target')
+    sync.mockRestore()
+  })
   it.each([
     ['有语言标记的高亮代码', '```js\nconst answer = 42;\nconsole.log(answer);\n```', '复制 js 代码', 'const answer = 42;\nconsole.log(answer);'],
     ['无语言标记的代码', '```\nplain text\nsecond line\n```', '复制代码', 'plain text\nsecond line'],

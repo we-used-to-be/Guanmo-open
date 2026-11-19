@@ -276,25 +276,30 @@ function createCodeTextMapping(
     const segment = sourceSegments[index]
     if (segment.from >= globalTo) break
     if (segment.from >= globalFrom && segment.to <= globalTo && segment.to > segment.from && segment.text.length > 0) {
-      segments.push(normalizeCodeDisplaySegment(segment))
+      segments.push(segment)
     }
   }
   if (segments.length === 0) return false
-
-  const displaySegments: CodeDisplaySegment[] = []
-  let displayCursor = 0
-  for (const segment of segments) {
-    const displayFrom = displayCursor
-    displayCursor += segment.text.length
-    displaySegments.push({ segment, displayFrom, displayTo: displayCursor })
-  }
 
   const leaves: CodeTextLeaf[] = []
   collectCodeTextLeaves(node, leaves)
   if (leaves.length === 0) return false
   const visible = leaves.map(({ node: leaf }) => leaf.value ?? '').join('')
-  const expected = displaySegments.map(({ segment }) => segment.text).join('')
+  let mappedSegments = segments
+  let expected = mappedSegments.map((segment) => segment.text).join('')
+  if (visible !== expected && visible !== `${expected}\n`) {
+    mappedSegments = segments.map(normalizeCodeDisplaySegment)
+    expected = mappedSegments.map((segment) => segment.text).join('')
+  }
   if (visible !== expected && visible !== `${expected}\n`) return false
+
+  const displaySegments: CodeDisplaySegment[] = []
+  let displayCursor = 0
+  for (const segment of mappedSegments) {
+    const displayFrom = displayCursor
+    displayCursor += segment.text.length
+    displaySegments.push({ segment, displayFrom, displayTo: displayCursor })
+  }
 
   const plans: Array<{ parent: AnnotatableHastNode; index: number; replacement: AnnotatableHastNode[] }> = []
   let leafCursor = 0
