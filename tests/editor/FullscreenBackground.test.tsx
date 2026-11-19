@@ -33,7 +33,7 @@ const local = (count: number) => Array.from({ length: count }, (_, index) => ({ 
 
 afterEach(() => {
   useEditorStore.getState().setViewMode('edit')
-  useSettingsStore.getState().updateAppearanceSettings({ fullscreenBackgroundPath: null, fullscreenBackgroundOpacity: 40, fullscreenBackgroundEnabled: false, fullscreenBackgroundScene: 'custom', fullscreenOptionAnimationEnabled: false })
+  useSettingsStore.getState().updateAppearanceSettings({ fullscreenBackgroundPath: null, fullscreenBackgroundBlur: 0, fullscreenBackgroundEnabled: false, fullscreenBackgroundScene: 'custom', fullscreenOptionAnimationEnabled: false })
   delete document.documentElement.dataset.fullscreenTransitionPhase
   vi.unstubAllGlobals()
   vi.clearAllMocks()
@@ -139,12 +139,29 @@ describe('Fullscreen background', () => {
     }
   })
 
-  it('keeps legacy zero brightness compatible', () => {
+  it('keeps legacy background selections and restores explicitly saved blur', () => {
     const merge = useSettingsStore.persist.getOptions().merge!
-    const restored = merge({ appearance: { fullscreenBackgroundBrightness: 0, fullscreenBackgroundPath: 'C:\\Pictures\\reading.png' } }, useSettingsStore.getState())
-    expect(restored.appearance.fullscreenBackgroundOpacity).toBe(0)
-    expect(restored.appearance.fullscreenBackgroundEnabled).toBe(true)
-    expect(restored.appearance.fullscreenBackgroundScene).toBe('custom')
+    const current = useSettingsStore.getState()
+    const path = 'C:\\Pictures\\reading.png'
+    const restore = (appearance: Record<string, unknown>) =>
+      merge({ appearance: { fullscreenBackgroundPath: path, ...appearance } }, current).appearance
+
+    expect(restore({ fullscreenBackgroundOpacity: 55 })).toMatchObject({
+      fullscreenBackgroundBlur: 0,
+      fullscreenBackgroundEnabled: true,
+      fullscreenBackgroundPath: path,
+      fullscreenBackgroundScene: 'custom',
+    })
+    expect(restore({ fullscreenBackgroundOpacity: 0 }).fullscreenBackgroundEnabled).toBe(false)
+    expect(restore({ fullscreenBackgroundBrightness: 0 }).fullscreenBackgroundEnabled).toBe(false)
+    expect(restore({ fullscreenBackgroundVividness: 0, fullscreenBackgroundEnabled: true })).toMatchObject({
+      fullscreenBackgroundBlur: 0,
+      fullscreenBackgroundEnabled: true,
+    })
+    expect(restore({ fullscreenBackgroundBlur: 65, fullscreenBackgroundOpacity: 0 })).toMatchObject({
+      fullscreenBackgroundBlur: 65,
+      fullscreenBackgroundEnabled: true,
+    })
   })
 
   it.each([0, 1, 2, 3])('shows exactly %i imported cards', async (count) => {
@@ -220,10 +237,17 @@ describe('Fullscreen background', () => {
     expect(await screen.findByLabelText('下载进度 42%')).toBeTruthy()
     finish()
     await waitFor(() => expect(useSettingsStore.getState().appearance.fullscreenBackgroundScene).toBe('snow'))
-    fireEvent.change(screen.getByRole('slider', { name: '图片可见度' }), { target: { value: '0' } })
-    await waitFor(() => expect(document.documentElement.style.getPropertyValue('--gm-fullscreen-background-cover')).toBe('100%'))
+    fireEvent.change(screen.getByRole('slider', { name: '正文保护' }), { target: { value: '0' } })
+    await waitFor(() => expect(document.documentElement.style.getPropertyValue('--gm-fullscreen-reading-blur'))
+      .toBe('0.00px'))
+    expect(document.documentElement.style.getPropertyValue('--gm-fullscreen-glass-cover')).toBe('')
+    fireEvent.change(screen.getByRole('slider', { name: '正文保护' }), { target: { value: '100' } })
+    await waitFor(() => expect(document.documentElement.style.getPropertyValue('--gm-fullscreen-reading-blur'))
+      .toBe('9.00px'))
     fireEvent.click(screen.getByRole('button', { name: '停用背景' }))
     expect(useSettingsStore.getState().appearance.fullscreenBackgroundEnabled).toBe(false)
+    await waitFor(() => expect(document.documentElement.dataset.fullscreenBackgroundReady).toBeUndefined())
+    expect(document.documentElement.style.getPropertyValue('--gm-fullscreen-reading-blur')).toBe('')
   })
 
   it('keeps the old image during a scene fade and fades out when disabled', async () => {
@@ -355,6 +379,8 @@ describe('Fullscreen background', () => {
     expect(URL.revokeObjectURL).not.toHaveBeenCalledWith('blob:exit-2')
     delete document.documentElement.dataset.fullscreenTransitionPhase
     await waitFor(() => expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:exit-1'))
+    await waitFor(() => expect(root.dataset.fullscreenBackgroundReady).toBeUndefined())
+    expect(root.style.getPropertyValue('--gm-fullscreen-reading-blur')).toBe('')
     expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:exit-2')
   })
 })

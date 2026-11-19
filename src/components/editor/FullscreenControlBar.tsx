@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject } from 'react'
-import type { CSSProperties } from 'react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { invoke } from '@tauri-apps/api/core'
 import { Copy, Download, Plus, Trash2 } from 'lucide-react'
@@ -120,7 +119,7 @@ export function FullscreenControlBar({
   const themeId = useSettingsStore((s) => s.appearance.themeId)
   const themeSlots = useSettingsStore((s) => s.appearance.themeSlots)
   const backgroundPath = useSettingsStore((s) => s.appearance.fullscreenBackgroundPath)
-  const backgroundOpacity = useSettingsStore((s) => s.appearance.fullscreenBackgroundOpacity)
+  const readingProtection = useSettingsStore((s) => s.appearance.fullscreenBackgroundBlur)
   const backgroundEnabled = useSettingsStore((s) => s.appearance.fullscreenBackgroundEnabled)
   const backgroundScene = useSettingsStore((s) => s.appearance.fullscreenBackgroundScene)
   const optionAnimationEnabled = useSettingsStore((s) => s.appearance.fullscreenOptionAnimationEnabled)
@@ -491,9 +490,9 @@ export function FullscreenControlBar({
       enabled: backgroundEnabled,
       path: backgroundPath,
       scene: backgroundScene,
-      opacity: backgroundOpacity,
+      protection: readingProtection,
     })
-  }, [backgroundEnabled, backgroundOpacity, backgroundPath, backgroundScene])
+  }, [backgroundEnabled, readingProtection, backgroundPath, backgroundScene])
 
   useEffect(() => () => {
     void releaseFullscreenBackground()
@@ -656,7 +655,6 @@ export function FullscreenControlBar({
           <div
             aria-hidden="true"
             className={`gm-fullscreen-control-glass ${backgroundEnabled ? 'gm-fullscreen-control-glass--background' : ''}`}
-            style={{ '--gm-fullscreen-glass-cover': `${100 - backgroundOpacity * 0.3}%` } as CSSProperties}
           />
           {/* 一级：模式按钮 */}
           <div className={`flex w-full max-w-full items-center gap-2 transition-opacity duration-200 ease-out ${
@@ -877,8 +875,8 @@ export function FullscreenControlBar({
               </div>
             </div>
             <div className="mt-4">
-              <div className="mb-2 text-caption font-semibold text-gm-text-secondary">图片可见度</div>
-              <SettingSlider label="图片可见度" value={backgroundOpacity} min={0} max={100} step={5} onChange={(value) => updateAppearanceSettings({ fullscreenBackgroundOpacity: value })} format={(value) => `${value}%`} />
+              <div className="mb-2 text-caption font-semibold text-gm-text-secondary">正文保护</div>
+              <SettingSlider label="正文保护" value={readingProtection} min={0} max={100} step={5} onChange={(value) => updateAppearanceSettings({ fullscreenBackgroundBlur: value })} format={(value) => `${value}%`} />
             </div>
             <div className="mt-4 border-t border-gm-border-subtle pt-3">
               <div className="mb-2 text-caption font-semibold text-gm-text-secondary">场景</div>

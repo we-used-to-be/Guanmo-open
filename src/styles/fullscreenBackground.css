@@ -10,44 +10,89 @@
   initial-value: 0%;
 }
 
-.gm-fullscreen-preview-content,
-.gm-fullscreen-editor-content,
-.gm-fullscreen-diff-content {
-  background-image: linear-gradient(
-      color-mix(in srgb, var(--gm-surface) var(--gm-fullscreen-background-cover, 90%), transparent),
-      color-mix(in srgb, var(--gm-surface) var(--gm-fullscreen-background-cover, 90%), transparent)
-    ),
+/* 独立背景图片层：挂在 AppLayout 主内容区首子节点，靠 DOM 顺序垫底。
+   图片交叉淡入与可见性沿用 fullscreenBackgroundLayer 写在 <html> 上的变量。 */
+.gm-fullscreen-background-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image: -webkit-cross-fade(
+    linear-gradient(transparent, transparent),
     -webkit-cross-fade(
-      linear-gradient(transparent, transparent),
-      -webkit-cross-fade(
-        var(--gm-fullscreen-background-image-0, linear-gradient(transparent, transparent)),
-        var(--gm-fullscreen-background-image-1, linear-gradient(transparent, transparent)),
-        var(--gm-fullscreen-background-mix, 0%)
-      ),
-      var(--gm-fullscreen-background-visible, 0%)
-    );
+      var(--gm-fullscreen-background-image-0, linear-gradient(transparent, transparent)),
+      var(--gm-fullscreen-background-image-1, linear-gradient(transparent, transparent)),
+      var(--gm-fullscreen-background-mix, 0%)
+    ),
+    var(--gm-fullscreen-background-visible, 0%)
+  );
   background-size: cover;
   background-position: center;
-  background-attachment: fixed;
 }
 
-html[data-fullscreen-background-ready] .gm-fullscreen-preview-content,
-html[data-fullscreen-background-ready] .gm-fullscreen-editor-content,
-html[data-fullscreen-background-ready] .gm-fullscreen-diff-content {
+html[data-fullscreen-background-ready] .gm-fullscreen-background-layer {
   transition: --gm-fullscreen-background-mix 380ms ease, --gm-fullscreen-background-visible 380ms ease;
 }
 
-.gm-fullscreen-editor-content .cm-editor {
+html[data-fullscreen-background-ready] .gm-fullscreen-background-layer::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  backdrop-filter: blur(var(--gm-fullscreen-reading-blur, 0px));
+  background-color: color-mix(in srgb, var(--gm-fullscreen-reading-tint, #fff) var(--gm-fullscreen-reading-shade, 0%), transparent);
+  mask-image: linear-gradient(to right, transparent 2%, #000 12%, #000 88%, transparent 98%);
+}
+
+html[data-theme='dark'] {
+  --gm-fullscreen-reading-tint: #000;
+}
+
+/* 纯预览和对照阅读共用一个正文配色。编辑和 Diff 保留主题的语法配色。 */
+html[data-fullscreen-reading-contrast][data-fullscreen-reading-tone='dark']
+  :has(> .gm-fullscreen-background-layer):has(.gm-fullscreen-preview-content:not(.hidden)):not(:has(.gm-fullscreen-editor-content:not(.hidden))) {
+  --gm-fullscreen-reading-tint: #000;
+  --gm-fullscreen-reading-ink: #f8fafc;
+  --gm-fullscreen-reading-link: #cce6ff;
+}
+
+html[data-fullscreen-reading-contrast][data-fullscreen-reading-tone='light']
+  :has(> .gm-fullscreen-background-layer):has(.gm-fullscreen-preview-content:not(.hidden)):not(:has(.gm-fullscreen-editor-content:not(.hidden))) {
+  --gm-fullscreen-reading-tint: #fff;
+  --gm-fullscreen-reading-ink: #13181e;
+  --gm-fullscreen-reading-link: #102b52;
+}
+
+html[data-fullscreen-background-ready][data-fullscreen-reading-contrast]
+  .gm-fullscreen-preview-content .gm-markdown-preview :is(p, li, h1, h2, h3, h4, h5, h6, strong, em):not(:is(blockquote, table, details, .gm-code-block) *) {
+  color: var(--gm-fullscreen-reading-ink, var(--gm-text));
+}
+
+html[data-fullscreen-background-ready][data-fullscreen-reading-contrast]
+  .gm-fullscreen-preview-content .gm-markdown-preview a:not(:is(blockquote, table, details, .gm-code-block) *) {
+  color: var(--gm-fullscreen-reading-link, var(--gm-primary));
+  text-decoration: underline;
+}
+
+/* 背景就绪后，定位且不透明的内容容器与包装层让出底图：
+   非定位的 canvas 底色天然位于图层之下，无需处理。 */
+html[data-fullscreen-background-ready] .gm-fullscreen-preview-content,
+html[data-fullscreen-background-ready] .gm-fullscreen-editor-content,
+html[data-fullscreen-background-ready] .gm-fullscreen-diff-content,
+html[data-fullscreen-background-ready] .gm-fullscreen-shell {
+  background-color: transparent;
+}
+
+html[data-fullscreen-background-ready] .gm-fullscreen-editor-content .cm-editor {
   background-color: transparent !important;
 }
 
-.gm-fullscreen-editor-content .cm-gutters {
+html[data-fullscreen-background-ready] .gm-fullscreen-editor-content .cm-gutters {
   background-color: color-mix(in srgb, var(--gm-canvas) 55%, transparent) !important;
 }
 
+/* 内容容器的不透明度独立于正文保护。 */
 html[data-fullscreen-background-ready] .gm-fullscreen-preview-content .gm-code-block,
 html[data-fullscreen-background-ready] .gm-fullscreen-preview-content .gm-markdown-preview div:has(> table) {
-  background: color-mix(in srgb, var(--gm-code-bg) var(--gm-fullscreen-glass-cover, 100%), transparent);
+  background: color-mix(in srgb, var(--gm-code-bg) 92%, transparent);
   border-color: color-mix(in srgb, var(--gm-border) 70%, transparent);
   backdrop-filter: blur(8px) saturate(110%);
   -webkit-backdrop-filter: blur(8px) saturate(110%);
@@ -55,13 +100,13 @@ html[data-fullscreen-background-ready] .gm-fullscreen-preview-content .gm-markdo
 
 html[data-fullscreen-background-ready] .gm-fullscreen-preview-content .gm-markdown-preview blockquote:not(:has(.gm-code-block)) {
   background: linear-gradient(var(--gm-markdown-quote-bg), var(--gm-markdown-quote-bg)),
-    color-mix(in srgb, var(--gm-surface) var(--gm-fullscreen-glass-cover, 100%), transparent);
+    color-mix(in srgb, var(--gm-surface) 92%, transparent);
   backdrop-filter: blur(8px) saturate(110%);
   -webkit-backdrop-filter: blur(8px) saturate(110%);
 }
 
 html[data-fullscreen-background-ready] .gm-fullscreen-preview-content .gm-markdown-preview details:not(:has(.gm-code-block, blockquote)) {
-  background: color-mix(in srgb, var(--gm-surface) var(--gm-fullscreen-glass-cover, 100%), transparent);
+  background: color-mix(in srgb, var(--gm-surface) 92%, transparent);
   border-color: color-mix(in srgb, var(--gm-border) 70%, transparent);
   backdrop-filter: blur(8px) saturate(110%);
   -webkit-backdrop-filter: blur(8px) saturate(110%);
@@ -103,7 +148,5 @@ html[data-fullscreen-background-ready] .gm-fullscreen-preview-content .gm-markdo
 
 @media (prefers-reduced-motion: reduce) {
   .gm-fullscreen-background-scene { transition: none; }
-  .gm-fullscreen-preview-content,
-  .gm-fullscreen-editor-content,
-  .gm-fullscreen-diff-content { transition: none; }
+  .gm-fullscreen-background-layer { transition: none; }
 }

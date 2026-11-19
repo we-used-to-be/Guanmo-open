@@ -1849,7 +1849,7 @@ export function EditorArea({ databaseReady = true }: EditorAreaProps) {
                 </Suspense>
               </div>
             )}
-            <div className={`${viewMode === 'diff-preview' ? 'hidden' : 'flex'} flex-1 overflow-hidden bg-gm-surface relative`}>
+            <div className={`${viewMode === 'diff-preview' ? 'hidden' : 'flex'} flex-1 overflow-hidden bg-gm-surface relative ${isFullscreen ? 'gm-fullscreen-shell' : ''}`}>
             {(editorMounted || editorVisible) && (
             <div className={`${editorVisible ? (viewMode === 'edit-preview' ? 'min-w-0 flex-1 border-r border-gm-border-subtle' : 'flex-1') : 'hidden'} ${isFullscreen ? 'gm-fullscreen-editor-content' : ''} ${isFullscreen && viewMode === 'edit-preview' ? 'gm-fullscreen-content-split-left' : ''} ${fullscreenTocExpanded && viewMode === 'edit' ? `gm-fullscreen-toc-adjacent ${fullscreenTocWidthClass}` : ''} overflow-hidden relative`}>
               {activeTab && (
@@ -2205,7 +2205,7 @@ function WelcomeScreen() {
   const toggleAiPanel = useAppStore((s) => s.toggleAiPanel)
 
   return (
-    <div className="flex-1 flex flex-col items-center justify-center p-8 animate-fadeIn">
+    <div className="relative flex-1 flex flex-col items-center justify-center p-8 animate-fadeIn">
       <div className="mb-5">
         <svg width="56" height="56" viewBox="0 0 24 24" fill="none" stroke="var(--gm-primary)" strokeWidth="1.2">
           <path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z" />

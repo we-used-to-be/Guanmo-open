@@ -770,6 +770,8 @@ export function AppLayout({ databaseReady }: AppLayoutProps) {
 
       {/* Main Content Area */}
       <div className="relative flex flex-1 overflow-hidden">
+        {/* 全屏阅读背景图层：纯展示层，由 fullscreenBackgroundLayer 写在 <html> 上的 CSS 变量驱动 */}
+        {isFullscreen && <div className="gm-fullscreen-background-layer" aria-hidden="true" />}
         {/* Sidebar */}
         {!isFullscreen && (
           <Sidebar

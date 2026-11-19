@@ -210,7 +210,7 @@ body {
 }
 
 .gm-fullscreen-control-glass--background {
-  background: color-mix(in srgb, var(--gm-code-bg) var(--gm-fullscreen-glass-cover), transparent);
+  background: color-mix(in srgb, var(--gm-code-bg) 92%, transparent);
   backdrop-filter: blur(8px) saturate(110%);
   -webkit-backdrop-filter: blur(8px) saturate(110%);
 }

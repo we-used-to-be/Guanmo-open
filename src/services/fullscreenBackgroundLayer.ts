@@ -8,7 +8,31 @@ type BackgroundSelection = {
   enabled: boolean
   path: string | null
   scene: string
-  opacity: number
+  protection: number
+}
+
+function sampleReadingTone(image: HTMLImageElement): 'dark' | 'light' | undefined {
+  if (!image.naturalWidth || !image.naturalHeight) return
+  try {
+    const canvas = document.createElement('canvas')
+    canvas.width = canvas.height = 24
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return
+    const { clientWidth, clientHeight } = document.documentElement
+    const scale = Math.max(clientWidth / image.naturalWidth, clientHeight / image.naturalHeight)
+    const width = clientWidth * 0.76 / scale
+    const height = clientHeight / scale
+    ctx.drawImage(image, (image.naturalWidth - width) / 2, (image.naturalHeight - height) / 2, width, height, 0, 0, 24, 24)
+    const { data } = ctx.getImageData(0, 0, 24, 24)
+    let lightPixels = 0
+    for (let i = 0; i < data.length; i += 4) {
+      if (data[i + 3] < 250) return
+      if (0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2] >= 118) lightPixels++
+    }
+    return lightPixels >= 288 ? 'light' : 'dark'
+  } catch {
+    return
+  }
 }
 
 const layers: [BackgroundLayer, BackgroundLayer] = [{ key: null, url: null }, { key: null, url: null }]
@@ -54,6 +78,8 @@ function pauseFade(): void {
 function clearBackground(): void {
   stopFade()
   const root = document.documentElement
+  delete root.dataset.fullscreenReadingTone
+  delete root.dataset.fullscreenReadingContrast
   delete root.dataset.fullscreenBackgroundReady
   for (const index of [0, 1]) {
     if (layers[index].url) URL.revokeObjectURL(layers[index].url)
@@ -62,8 +88,8 @@ function clearBackground(): void {
   }
   root.style.removeProperty('--gm-fullscreen-background-mix')
   root.style.removeProperty('--gm-fullscreen-background-visible')
-  root.style.removeProperty('--gm-fullscreen-background-cover')
-  root.style.removeProperty('--gm-fullscreen-glass-cover')
+  root.style.removeProperty('--gm-fullscreen-reading-blur')
+  root.style.removeProperty('--gm-fullscreen-reading-shade')
   activeLayer = 0
 }
 
@@ -124,8 +150,12 @@ export async function updateFullscreenBackground(selection: BackgroundSelection)
     clearBackground()
     return
   }
-  root.style.setProperty('--gm-fullscreen-background-cover', `${100 - selection.opacity * 0.75}%`)
-  root.style.setProperty('--gm-fullscreen-glass-cover', `${100 - selection.opacity * 0.3}%`)
+  const protection = Math.min(100, Math.max(0, selection.protection))
+  const blur = Math.min(protection / 50, 1) ** 2 * 9
+  const shade = Math.max(0, protection - 50) * 0.5
+  root.style.setProperty('--gm-fullscreen-reading-blur', `${blur.toFixed(2)}px`)
+  root.style.setProperty('--gm-fullscreen-reading-shade', `${shade}%`)
+  root.toggleAttribute('data-fullscreen-reading-contrast', shade > 0)
   const key = selection.scene === 'custom' ? selection.path : selection.scene
   if (!selection.enabled || !key) {
     if (layers.every((layer) => layer.url === null)) {
@@ -133,7 +163,10 @@ export async function updateFullscreenBackground(selection: BackgroundSelection)
       return
     }
     root.style.setProperty('--gm-fullscreen-background-visible', '0%')
-    startFade(clearBackground)
+    // 淡出期间若已开始新的场景加载（revision 变化），保留已解码图层交给新请求接管。
+    startFade(() => {
+      if (request === revision) clearBackground()
+    })
     return
   }
   if (layers[activeLayer].key === key) {
@@ -182,6 +215,9 @@ export async function updateFullscreenBackground(selection: BackgroundSelection)
       root.style.setProperty('--gm-fullscreen-background-mix', next === 1 ? '100%' : '0%')
       root.style.setProperty('--gm-fullscreen-background-visible', '100%')
       activeLayer = next
+      const tone = sampleReadingTone(image)
+      if (tone) root.dataset.fullscreenReadingTone = tone
+      else delete root.dataset.fullscreenReadingTone
       if (initial) {
         root.dataset.fullscreenBackgroundReady = 'true'
       } else {
@@ -196,7 +232,10 @@ export async function updateFullscreenBackground(selection: BackgroundSelection)
       if (layers.every((layer) => layer.url !== url)) URL.revokeObjectURL(url)
     }
   } catch {
-    if (request === revision) toast.error('背景图片无法读取，请重新选择')
+    if (request === revision) {
+      if (root.style.getPropertyValue('--gm-fullscreen-background-visible') === '0%') clearBackground()
+      toast.error('背景图片无法读取，请重新选择')
+    }
   }
 }
 

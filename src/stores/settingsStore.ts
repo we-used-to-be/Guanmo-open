@@ -67,7 +67,7 @@ interface AppearanceSettings extends AppearanceConfigV1 {
   fullscreenOptionAnimationEnabled: boolean
   lastLightThemeId: NonDarkThemeId
   fullscreenBackgroundPath: string | null
-  fullscreenBackgroundOpacity: number
+  fullscreenBackgroundBlur: number
   fullscreenBackgroundEnabled: boolean
   fullscreenBackgroundScene: 'snow' | 'sea' | 'stars' | 'custom' | `local:${string}`
 }
@@ -171,7 +171,7 @@ const DEFAULT_APPEARANCE_SETTINGS: AppearanceSettings = {
   fullscreenOptionAnimationEnabled: true,
   lastLightThemeId: 'warm',
   fullscreenBackgroundPath: null,
-  fullscreenBackgroundOpacity: 40,
+  fullscreenBackgroundBlur: 0,
   fullscreenBackgroundEnabled: false,
   fullscreenBackgroundScene: 'custom',
 }
@@ -544,6 +544,14 @@ export const useSettingsStore = create<SettingsState>()(
           })(),
           appearance: (() => {
             const savedAppearance = (saved.appearance ?? {}) as unknown as Record<string, unknown>
+            const blur = savedAppearance.fullscreenBackgroundBlur
+            const hasBlur = typeof blur === 'number' && Number.isFinite(blur)
+            const vividness = savedAppearance.fullscreenBackgroundVividness
+            const opacity = savedAppearance.fullscreenBackgroundOpacity
+            const legacyBackgroundHidden = !hasBlur && !(typeof vividness === 'number' && Number.isFinite(vividness))
+              && (typeof opacity === 'number' && Number.isFinite(opacity)
+                ? opacity <= 0
+                : savedAppearance.fullscreenBackgroundBrightness === 0)
             const resolved = resolveAppearanceConfig(savedAppearance)
             const registry = createAppearanceRegistry(resolved.themeSlots)
             setAppearanceRegistry(registry)
@@ -572,14 +580,10 @@ export const useSettingsStore = create<SettingsState>()(
               fullscreenBackgroundPath: typeof savedAppearance.fullscreenBackgroundPath === 'string' && savedAppearance.fullscreenBackgroundPath
                 ? savedAppearance.fullscreenBackgroundPath
                 : null,
-              fullscreenBackgroundOpacity: typeof savedAppearance.fullscreenBackgroundOpacity === 'number' && Number.isFinite(savedAppearance.fullscreenBackgroundOpacity)
-                ? Math.min(100, Math.max(0, savedAppearance.fullscreenBackgroundOpacity))
-                : savedAppearance.fullscreenBackgroundBrightness === 0
-                  ? 0
-                  : current.appearance.fullscreenBackgroundOpacity,
+              fullscreenBackgroundBlur: hasBlur ? Math.min(100, Math.max(0, blur)) : DEFAULT_APPEARANCE_SETTINGS.fullscreenBackgroundBlur,
               fullscreenBackgroundEnabled: typeof savedAppearance.fullscreenBackgroundEnabled === 'boolean'
-                ? savedAppearance.fullscreenBackgroundEnabled
-                : Boolean(savedAppearance.fullscreenBackgroundPath),
+                ? savedAppearance.fullscreenBackgroundEnabled && !legacyBackgroundHidden
+                : Boolean(savedAppearance.fullscreenBackgroundPath) && !legacyBackgroundHidden,
               fullscreenBackgroundScene: resolveFullscreenBackgroundScene(savedAppearance.fullscreenBackgroundScene),
               ...resolved,
               themeId,
