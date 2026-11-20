@@ -1,5 +1,5 @@
 import { act, render } from '@testing-library/react'
-import { createRef } from 'react'
+import { createRef, Profiler } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MarkdownPreview } from '@/components/editor/MarkdownPreview'
 import type { MarkdownPreviewHandle } from '@/components/editor/markdownPreviewTypes'
@@ -193,15 +193,22 @@ describe('MarkdownPreview Front Matter 布局', () => {
     try {
       act(() => { host.scrollTop = 100; host.dispatchEvent(new Event('scroll')) })
       expect(caret).toHaveBeenCalledTimes(1)
+      act(() => {
+        host.scrollTop = 110
+        host.dispatchEvent(new Event('scroll'))
+        host.scrollTop = 120
+        host.dispatchEvent(new Event('scroll'))
+      })
+      expect(caret).toHaveBeenCalledTimes(1)
       const observer = TestResizeObserver.instances.find((instance) => instance.targets.has(host))!
       act(() => { viewportWidth = 400; observer.trigger() })
-      expect(host.scrollTop).toBe(170)
+      expect(host.scrollTop).toBe(190)
       expect(caret).toHaveBeenCalledTimes(1)
       act(() => { viewportWidth = 500; observer.trigger() })
-      expect(host.scrollTop).toBe(130)
+      expect(host.scrollTop).toBe(150)
       await act(async () => { await new Promise((resolve) => setTimeout(resolve, 250)) })
       act(() => { viewportWidth = 400; observer.trigger() })
-      expect(host.scrollTop).toBe(170)
+      expect(host.scrollTop).toBe(190)
       expect(caret).toHaveBeenCalledTimes(1)
       act(() => {
         host.dispatchEvent(new WheelEvent('wheel', { deltaY: 100 }))
@@ -214,6 +221,74 @@ describe('MarkdownPreview Front Matter 布局', () => {
       delete (document as Document & { caretRangeFromPoint?: unknown }).caretRangeFromPoint
       delete (Range.prototype as Range & { getClientRects?: unknown }).getClientRects
     }
+  })
+
+  it('可视块范围不变时不因 scroll 事件提交 React 更新', async () => {
+    const content = Array.from({ length: 80 }, (_, index) => `匿名段落 ${index}`).join('\n\n')
+    const host = createPreviewHost(() => 600)
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this === host) return rect(600, 800, -host.scrollTop)
+      if (this.dataset.mdBlockIndex !== undefined) {
+        return rect(600, 100, Number.parseFloat(this.style.top || '0') - host.scrollTop)
+      }
+      return rect(600, 0)
+    })
+    let commits = 0
+    const onRender = () => { commits += 1 }
+
+    render(
+      <Profiler id="markdown-preview" onRender={onRender}>
+        <MarkdownPreview content={content} />
+      </Profiler>,
+      { container: host },
+    )
+    await act(async () => { await Promise.resolve() })
+    await act(async () => { host.dispatchEvent(new Event('scroll')) })
+    const initialCommits = commits
+
+    await act(async () => {
+      host.scrollTop = 1
+      host.dispatchEvent(new Event('scroll'))
+    })
+
+    expect(commits).toBe(initialCommits)
+
+    await act(async () => {
+      host.scrollTop = 1200
+      host.dispatchEvent(new Event('scroll'))
+    })
+
+    expect(commits).toBeGreaterThan(initialCommits)
+  })
+
+  it('虚拟范围重叠时复用已测块高度并实测新挂载块', async () => {
+    const content = Array.from({ length: 80 }, (_, index) => `匿名段落 ${index}`).join('\n\n')
+    const host = createPreviewHost(() => 600)
+    const readsByIndex = new Map<number, number>()
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this === host) return rect(600, 800)
+      const blockIndex = this.dataset.mdBlockIndex
+      if (blockIndex !== undefined) {
+        const index = Number(blockIndex)
+        readsByIndex.set(index, (readsByIndex.get(index) ?? 0) + 1)
+        return rect(600, 100, Number.parseFloat(this.style.top || '0') - host.scrollTop)
+      }
+      return rect(600, 0)
+    })
+
+    render(<MarkdownPreview content={content} />, { container: host })
+    await act(async () => { await Promise.resolve() })
+    await act(async () => { host.dispatchEvent(new Event('scroll')) })
+    const readsBeforeScroll = new Map(readsByIndex)
+    expect(readsBeforeScroll.has(15)).toBe(true)
+
+    await act(async () => {
+      host.scrollTop = 2000
+      host.dispatchEvent(new Event('scroll'))
+    })
+
+    expect(readsByIndex.get(15)).toBe(readsBeforeScroll.get(15))
+    expect([...readsByIndex.entries()].some(([index, reads]) => !readsBeforeScroll.has(index) && reads > 0)).toBe(true)
   })
 
   it('向上滚动挂载新块并完成实测后保持当前视口锚点', async () => {

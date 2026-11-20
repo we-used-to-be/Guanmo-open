@@ -137,6 +137,7 @@ interface PendingPreviewPatch {
 
 const ALT_CLICK_MOVE_THRESHOLD = 6
 const USER_SCROLL_ACTIVITY_MS = 240
+const RESIZE_ANCHOR_CAPTURE_INTERVAL_MS = 16
 
 function normalizeMeasuredBlockHeight(height: number): number {
   const deviceScale = Math.max(1, window.devicePixelRatio || 1)
@@ -594,6 +595,7 @@ export const MarkdownPreview = memo(forwardRef(function MarkdownPreview({
   const pendingObservedHeightsRef = useRef<Map<number, { blockId: string; height: number }>>(new Map())
   const lastObservedScrollTopRef = useRef(0)
   const resizeAnchorRef = useRef<{ offset: number; viewportTop: number } | null>(null)
+  const resizeAnchorCaptureRef = useRef({ at: Number.NEGATIVE_INFINITY, scrollTop: initialScrollTarget })
   const resizeInProgressRef = useRef(false)
   const userScrollRef = useRef<{ direction: 'up' | 'down' | null; activeUntil: number }>({ direction: null, activeUntil: 0 })
   const scrollAnchorGenerationRef = useRef(0)
@@ -1419,8 +1421,49 @@ export const MarkdownPreview = memo(forwardRef(function MarkdownPreview({
         }, 200)
         return
       }
-      setScrollState(nextState)
-      if (!resizeInProgressRef.current && (el.scrollTop !== previousScrollTop || !resizeAnchorRef.current)) captureResizeAnchor()
+      if (!resizeInProgressRef.current && (el.scrollTop !== previousScrollTop || !resizeAnchorRef.current)) {
+        const anchor = resizeAnchorRef.current
+        const lastCapture = resizeAnchorCaptureRef.current
+        if (anchor && now - lastCapture.at < RESIZE_ANCHOR_CAPTURE_INTERVAL_MS) {
+          anchor.viewportTop -= el.scrollTop - lastCapture.scrollTop
+          resizeAnchorCaptureRef.current = { ...lastCapture, scrollTop: el.scrollTop }
+        } else {
+          captureResizeAnchor()
+          resizeAnchorCaptureRef.current = { at: now, scrollTop: el.scrollTop }
+        }
+      }
+      const previousState = scrollStateRef.current
+      const viewportChanged = previousState.viewportHeight !== nextState.viewportHeight
+        || previousState.viewportWidth !== nextState.viewportWidth
+      let visibleRangeChanged = false
+      if (
+        !viewportChanged
+        && !requiresWholeDocumentRender
+        && nextState.scrollTop !== previousState.scrollTop
+      ) {
+        const estimate = (block: PreviewBlock) => estimatePreviewBlockHeight(block, fontSize, lineHeight)
+        const previousVisible = computeVisibleRange(
+          model,
+          previousState.scrollTop,
+          previousState.scrollTop + previousState.viewportHeight,
+          measuredHeightsRef.current,
+          estimate,
+          overscanBlocks,
+        )
+        const nextVisible = computeVisibleRange(
+          model,
+          nextState.scrollTop,
+          nextState.scrollTop + nextState.viewportHeight,
+          measuredHeightsRef.current,
+          estimate,
+          overscanBlocks,
+        )
+        visibleRangeChanged = previousVisible.startIndex !== nextVisible.startIndex
+          || previousVisible.endIndex !== nextVisible.endIndex
+      }
+      if (viewportChanged || visibleRangeChanged || pendingSearchCorrectionRef.current) {
+        setScrollState(nextState)
+      }
     }
     update()
     const ro = new ResizeObserver(update)
@@ -1912,6 +1955,7 @@ export const MarkdownPreview = memo(forwardRef(function MarkdownPreview({
       const el = blockRefs.current.get(i)
       const blk = model.blocks[i]
       if (!el || !blk) continue
+      if (nextHeights.has(blk.blockId)) continue
       const h = normalizeMeasuredBlockHeight(el.getBoundingClientRect().height)
       if (h > 0 && nextHeights.get(blk.blockId) !== h) {
         nextHeights.set(blk.blockId, h)
