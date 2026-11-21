@@ -671,7 +671,6 @@ interface BlockHighlightEntry {
 class PreviewHighlightRegistry {
   private highlights = new Map<PreviewHighlightKind, Highlight>()
   private blocks = new Map<string, BlockHighlightEntry>()
-
   private ensureHighlight(kind: PreviewHighlightKind): Highlight | null {
     if (typeof CSS === 'undefined' || !CSS.highlights || typeof Highlight === 'undefined') return null
     let highlight = this.highlights.get(kind)

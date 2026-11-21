@@ -1557,6 +1557,7 @@ export function AiPanel({ fullscreenDragHandleProps, productTourActive = false }
                   isLast={i === visibleMessages.length - 1}
                   animateAvatar={i === visibleMessages.length - 1 && aiPanelOpen && panelView === 'chat'}
                   streaming={streaming}
+                  streamingAnimationEnabled={sendMessageAnimationEnabled}
                   visualId={assistantVisualId}
                   sources={msg.sources}
                   referencedSourceIds={msg.referencedSourceIds}
@@ -2344,6 +2345,7 @@ export const ChatBubble = memo(function ChatBubble({
   content,
   isLast,
   streaming,
+  streamingAnimationEnabled = true,
   animateAvatar = true,
   visualId,
   sources,
@@ -2362,6 +2364,7 @@ export const ChatBubble = memo(function ChatBubble({
   content: string
   isLast: boolean
   streaming: boolean
+  streamingAnimationEnabled?: boolean
   animateAvatar?: boolean
   visualId?: string | null
   sources?: ChatMessageSource[]
@@ -2478,7 +2481,7 @@ export const ChatBubble = memo(function ChatBubble({
             </div>
           ) : isUser || (isLast && streaming) ? (
             <div className={`whitespace-pre-wrap overflow-wrap-anywhere ${isAssistantStreaming ? 'gm-streaming-text' : ''}`} style={{ wordBreak: 'normal' }}>
-              {isAssistantStreaming ? <SmoothStreamingText content={content} /> : <span>{content}</span>}
+              {isAssistantStreaming && streamingAnimationEnabled ? <SmoothStreamingText content={content} /> : <span>{content}</span>}
               {isAssistantStreaming && <span className="gm-streaming-caret" aria-hidden="true" />}
             </div>
           ) : (

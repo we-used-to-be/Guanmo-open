@@ -92,6 +92,18 @@ describe('SmoothStreamingText', () => {
     expect(view.container.querySelector('.gm-streaming-caret')).toBeNull()
   })
 
+  it('关闭消息动画时立即显示流式内容并取消待展示帧', () => {
+    vi.spyOn(window, 'matchMedia').mockReturnValue({ matches: false } as MediaQueryList)
+    vi.spyOn(window, 'requestAnimationFrame').mockReturnValue(42)
+    const cancel = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {})
+    const view = render(<ChatBubble role="assistant" content="开" isLast streaming />)
+    view.rerender(<ChatBubble role="assistant" content="开始完整回答" isLast streaming />)
+    view.rerender(<ChatBubble role="assistant" content="开始完整回答" isLast streaming streamingAnimationEnabled={false} />)
+    expect(view.container.textContent).toContain('开始完整回答')
+    expect(view.container.querySelector('.gm-streaming-word')).toBeNull()
+    expect(cancel).toHaveBeenCalledWith(42)
+  })
+
   it('只在输出期间测量自然高度，结束及卸载时释放观察器', () => {
     const observe = vi.spyOn(ResizeObserver.prototype, 'observe')
     const disconnect = vi.spyOn(ResizeObserver.prototype, 'disconnect')

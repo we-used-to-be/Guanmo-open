@@ -27,9 +27,6 @@
   );
   background-size: cover;
   background-position: center;
-}
-
-html[data-fullscreen-background-ready] .gm-fullscreen-background-layer {
   transition: --gm-fullscreen-background-mix 380ms ease, --gm-fullscreen-background-visible 380ms ease;
 }
 

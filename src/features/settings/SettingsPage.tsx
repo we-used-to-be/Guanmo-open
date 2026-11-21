@@ -1748,7 +1748,7 @@ function GeneralSettings() {
       <SettingField label="全屏选项展开动画" description="边距、主题和背景面板从对应按钮展开；系统启用减少动态效果时会自动跳过">
         <Switch checked={appearance.fullscreenOptionAnimationEnabled} onChange={(v) => updateAppearanceSettings({ fullscreenOptionAnimationEnabled: v })} />
       </SettingField>
-      <SettingField label="发送消息动画" description="发送时让光点从按钮飞出并展开为消息；滚动消息列表会立即结束动画">
+      <SettingField label="消息动画" description="控制发送消息动画和 AI 回复文字的模糊显现；滚动消息列表会立即结束发送动画">
         <Switch checked={appearance.sendMessageAnimationEnabled} onChange={(v) => updateAppearanceSettings({ sendMessageAnimationEnabled: v })} />
       </SettingField>
       </div>
