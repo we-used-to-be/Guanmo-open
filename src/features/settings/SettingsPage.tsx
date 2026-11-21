@@ -1355,6 +1355,15 @@ function EditorSettings() {
       </SettingField>
       <Sep />
       <SectionTitle>行为</SectionTitle>
+      <SettingField label="目录样式" description="浮动目录在右侧显示当前位置附近的章节，可滚动浏览并点击跳转">
+        <SegmentedTabs
+          ariaLabel="目录样式"
+          className="w-[168px]"
+          items={[{ value: 'list', label: '列表' }, { value: 'overview', label: '浮动目录' }]}
+          value={editor.tocStyle}
+          onChange={(tocStyle) => updateEditorSettings({ tocStyle })}
+        />
+      </SettingField>
       <SettingField label="默认打开模式" description="通过文件关联冷启动打开文件时，默认使用编辑或预览模式；已启动时不改变当前模式">
         <SegmentedTabs
           ariaLabel="默认打开模式"
@@ -1539,6 +1548,7 @@ function GeneralSettings() {
       timeout: DEFAULT_REQUEST_TIMEOUT_MS,
     })
     updateEditorSettings({
+      tocStyle: 'list',
       fontSize: 14,
       lineHeight: 1.65,
       tabSize: 2,

@@ -1,6 +1,9 @@
 import type { TocItem } from '@/services/markdownToc'
+import { useSettingsStore } from '@/stores/settingsStore'
+import { HeadingOverview } from './HeadingOverview'
+import './headingOverview.css'
 
-interface MarkdownTocSection {
+export interface MarkdownTocSection {
   key: string
   title: string
   toc: TocItem[]
@@ -24,6 +27,7 @@ export function MarkdownToc({
   sections?: MarkdownTocSection[]
   activeHeading?: string | null
 }) {
+  const tocStyle = useSettingsStore((state) => state.editor.tocStyle)
   const explicitSections = sections && sections.length > 0
     ? sections.slice(0, 2)
     : null
@@ -33,16 +37,18 @@ export function MarkdownToc({
       ? [{ key: 'toc', title: '目录', toc, onHeadingClick: onHeadingClick ?? (() => {}) }]
       : []
   const dualColumn = visibleSections.length > 1
+  const overview = tocStyle === 'overview'
+  const tocClassName = overview
+    ? 'gm-markdown-toc gm-markdown-toc--overview'
+    : `gm-markdown-toc relative h-full flex-shrink-0 ${dualColumn ? 'gm-markdown-toc--dual' : ''} ${
+      collapsed ? 'w-0' : 'gm-markdown-toc--expanded border-l border-gm-border-subtle bg-gm-surface'
+    }`
 
   if (visibleSections.length === 0) return null
 
   return (
-    <aside
-      className={`gm-markdown-toc relative h-full flex-shrink-0 ${dualColumn ? 'gm-markdown-toc--dual' : ''} ${
-        collapsed ? 'w-0' : 'gm-markdown-toc--expanded border-l border-gm-border-subtle bg-gm-surface'
-      }`}
-    >
-      <button
+    <aside className={tocClassName}>
+      {!overview && <button
         type="button"
         onClick={onToggle}
         aria-label={collapsed ? '展开目录' : '收起目录'}
@@ -53,8 +59,11 @@ export function MarkdownToc({
         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
           <path d={collapsed ? 'M15 18l-6-6 6-6' : 'M9 18l6-6-6-6'} />
         </svg>
-      </button>
-      {!collapsed && (
+      </button>}
+      {overview && (
+        <HeadingOverview sections={visibleSections} activeHeading={activeHeading} />
+      )}
+      {!collapsed && !overview && (
         <nav aria-label="文档目录" className="h-full pl-4 pr-0 py-3 text-micro text-gm-text-tertiary">
           <div className={dualColumn ? 'flex h-full gap-3 overflow-hidden' : 'max-h-full space-y-4 overflow-y-auto'}>
             {visibleSections.map((section) => (
