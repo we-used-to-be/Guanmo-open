@@ -82,6 +82,13 @@ interface UsageTrackingSettings {
   enabled: boolean
 }
 
+interface ProactiveCareSettings {
+  enabled: boolean
+  durationEnabled: boolean
+  holidayEnabled: boolean
+  systemNotificationsEnabled: boolean
+}
+
 interface SettingsState {
   statusDisplay: StatusDisplay
   updateStatusDisplay: (settings: Partial<StatusDisplay>) => void
@@ -91,6 +98,7 @@ interface SettingsState {
   webSearch: WebSearchConfig
   knowledge: KnowledgeSettings
   usageTracking: UsageTrackingSettings
+  proactiveCare: ProactiveCareSettings
   aiShortcutActions: AiShortcutAction[]
   customChatPresets: CustomPreset[]
   customEmbeddingPresets: CustomPreset[]
@@ -105,6 +113,7 @@ interface SettingsState {
   applyWebRuntimeApiKeys: (keys: { chatApiKey: string; webSearchApiKey: string }) => void
   applyDesktopCredentialStatus: (kind: ApiConnection['kind'], configured: boolean, revision: number) => void
   updateUsageTrackingSettings: (settings: Partial<UsageTrackingSettings>) => void
+  updateProactiveCareSettings: (settings: Partial<ProactiveCareSettings>) => void
   setAiShortcutActions: (actions: AiShortcutAction[]) => void
   resetAiShortcutActions: () => void
   addCustomChatPreset: (preset: CustomPreset) => void
@@ -201,6 +210,13 @@ const DEFAULT_USAGE_TRACKING_SETTINGS: UsageTrackingSettings = {
   enabled: true,
 }
 
+const DEFAULT_PROACTIVE_CARE_SETTINGS: ProactiveCareSettings = {
+  enabled: true,
+  durationEnabled: true,
+  holidayEnabled: true,
+  systemNotificationsEnabled: false,
+}
+
 export function resolveAiAvatarStyle(
   appearance: unknown,
   current: { appearance: AppearanceSettings },
@@ -226,6 +242,7 @@ export const useSettingsStore = create<SettingsState>()(
       webSearch: DEFAULT_WEB_SEARCH,
       knowledge: DEFAULT_KNOWLEDGE_SETTINGS,
       usageTracking: DEFAULT_USAGE_TRACKING_SETTINGS,
+      proactiveCare: DEFAULT_PROACTIVE_CARE_SETTINGS,
       aiShortcutActions: createDefaultAiShortcutActions(),
       customChatPresets: [],
       customEmbeddingPresets: [],
@@ -283,6 +300,9 @@ export const useSettingsStore = create<SettingsState>()(
 
       updateUsageTrackingSettings: (settings) =>
         set((s) => ({ usageTracking: { ...s.usageTracking, ...settings } })),
+
+      updateProactiveCareSettings: (settings) =>
+        set((s) => ({ proactiveCare: { ...s.proactiveCare, ...settings } })),
 
       setAiShortcutActions: (actions) =>
         set({ aiShortcutActions: actions.map((action) => ({ ...action })) }),
@@ -601,6 +621,19 @@ export const useSettingsStore = create<SettingsState>()(
             ...current.usageTracking,
             ...(saved.usageTracking || {}),
           },
+          proactiveCare: (() => {
+            const savedCare = (saved.proactiveCare ?? {}) as Partial<ProactiveCareSettings>
+            return {
+              enabled: typeof savedCare.enabled === 'boolean' ? savedCare.enabled : current.proactiveCare.enabled,
+              durationEnabled: typeof savedCare.durationEnabled === 'boolean' ? savedCare.durationEnabled : current.proactiveCare.durationEnabled,
+              holidayEnabled: typeof savedCare.holidayEnabled === 'boolean'
+                ? savedCare.holidayEnabled
+                : current.proactiveCare.holidayEnabled,
+              systemNotificationsEnabled: typeof savedCare.systemNotificationsEnabled === 'boolean'
+                ? savedCare.systemNotificationsEnabled
+                : current.proactiveCare.systemNotificationsEnabled,
+            }
+          })(),
           aiShortcutActions: Object.prototype.hasOwnProperty.call(saved, 'aiShortcutActions')
             ? normalizeAiShortcutActions(saved.aiShortcutActions)
             : current.aiShortcutActions,

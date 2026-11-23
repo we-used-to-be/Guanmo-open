@@ -85,11 +85,18 @@ fn escape_xml_text(value: &str) -> String {
 }
 
 #[cfg(any(windows, test))]
-fn reminder_xml(title: &str, body: &str) -> String {
+fn reminder_xml(title: &str, body: &str, icon_uri: Option<&str>) -> String {
+    let icon = icon_uri.map_or_else(String::new, |uri| {
+        format!(
+            "<image placement=\"appLogoOverride\" src=\"{}\"/>",
+            escape_xml_text(uri)
+        )
+    });
     format!(
-        "<toast><visual><binding template=\"ToastGeneric\"><text>{}</text><text>{}</text></binding></visual></toast>",
+        "<toast><visual><binding template=\"ToastGeneric\"><text>{}</text><text>{}</text>{}</binding></visual></toast>",
         escape_xml_text(title),
         escape_xml_text(body),
+        icon,
     )
 }
 
@@ -113,25 +120,56 @@ mod platform {
         Data::Xml::Dom::XmlDocument,
         Foundation::DateTime,
         UI::Notifications::{
-            ScheduledToastNotification, ToastNotification, ToastNotificationManager, ToastNotifier,
+            NotificationSetting, ScheduledToastNotification, ToastNotification,
+            ToastNotificationManager, ToastNotifier,
         },
     };
     use windows_registry::CURRENT_USER;
 
     const REGISTRY_PATH: &str = r"Software\Classes\AppUserModelId\com.guanmo.app";
+    const ICON: &[u8] = include_bytes!("../icons/128x128.png");
+
+    fn icon_file_path() -> Option<std::path::PathBuf> {
+        let directory = std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA")?)
+            .join("com.guanmo.app")
+            .join("notification-assets");
+        std::fs::create_dir_all(&directory).ok()?;
+        let path = directory.join("icon-v3.png");
+        if !path.exists() {
+            use std::io::Write;
+            let mut file = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&path)
+                .ok()?;
+            file.write_all(ICON).ok()?;
+        }
+        if std::fs::read(&path).ok()?.as_slice() != ICON {
+            return None;
+        }
+        Some(path)
+    }
+
+    fn icon_uri() -> Option<String> {
+        url::Url::from_file_path(icon_file_path()?)
+            .ok()
+            .map(Into::into)
+    }
 
     pub fn ensure_registration() -> Result<(), String> {
-        let icon_path = std::env::current_exe()
-            .map_err(|_| "notification_registration_failed")?
-            .to_string_lossy()
-            .into_owned();
         let key = CURRENT_USER
             .create(REGISTRY_PATH)
             .map_err(|_| "notification_registration_failed")?;
-        key.set_string("DisplayName", APP_DISPLAY_NAME)
+        key.set_expand_string("DisplayName", APP_DISPLAY_NAME)
             .map_err(|_| "notification_registration_failed")?;
-        key.set_string("IconUri", &icon_path)
-            .map_err(|_| "notification_registration_failed")?;
+        if key
+            .values()
+            .map_err(|_| "notification_registration_failed")?
+            .any(|(name, _)| name == "IconUri")
+        {
+            key.remove_value("IconUri")
+                .map_err(|_| "notification_registration_failed")?;
+        }
         key.set_string("IconBackgroundColor", "0")
             .map_err(|_| "notification_registration_failed")?;
         Ok(())
@@ -156,11 +194,23 @@ mod platform {
         validate_text(&input.body, 2_000, "notification_body_invalid")?;
         let document = XmlDocument::new().map_err(|_| "notification_show_failed")?;
         document
-            .LoadXml(&HSTRING::from(reminder_xml(&input.title, &input.body)))
+            .LoadXml(&HSTRING::from(reminder_xml(
+                &input.title,
+                &input.body,
+                icon_uri().as_deref(),
+            )))
             .map_err(|_| "notification_show_failed".to_string())?;
         let notification = ToastNotification::CreateToastNotification(&document)
             .map_err(|_| "notification_show_failed".to_string())?;
-        notifier("notification_show_failed")?
+        let notifier = notifier("notification_show_failed")?;
+        if notifier
+            .Setting()
+            .map_err(|_| "notification_permission_status_failed".to_string())?
+            != NotificationSetting::Enabled
+        {
+            return Err("notification_permission_denied".into());
+        }
+        notifier
             .Show(&notification)
             .map_err(|_| "notification_show_failed".to_string())
     }
@@ -215,7 +265,11 @@ mod platform {
 
         let document = XmlDocument::new().map_err(|_| "notification_schedule_failed")?;
         document
-            .LoadXml(&HSTRING::from(reminder_xml(&input.title, &input.body)))
+            .LoadXml(&HSTRING::from(reminder_xml(
+                &input.title,
+                &input.body,
+                icon_uri().as_deref(),
+            )))
             .map_err(|_| "notification_schedule_failed".to_string())?;
         let notification = ScheduledToastNotification::CreateScheduledToastNotification(
             &document,
@@ -359,9 +413,11 @@ mod tests {
     #[test]
     fn escapes_untrusted_notification_text() {
         assert_eq!(
-            reminder_xml("A < B & C", "</text><text>injected"),
+            reminder_xml("A < B & C", "</text><text>injected", None),
             "<toast><visual><binding template=\"ToastGeneric\"><text>A &lt; B &amp; C</text><text>&lt;/text&gt;&lt;text&gt;injected</text></binding></visual></toast>"
         );
+        assert!(reminder_xml("title", "body", Some("file:///C:/a&b.png"))
+            .contains("<image placement=\"appLogoOverride\" src=\"file:///C:/a&amp;b.png\"/>"));
     }
 
     #[test]

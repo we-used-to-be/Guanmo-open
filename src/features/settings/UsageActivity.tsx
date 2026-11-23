@@ -202,6 +202,11 @@ function getUsageStatus(
 
 export function UsageActivity() {
   const enabled = useSettingsStore((s) => s.usageTracking.enabled)
+  const proactiveCareEnabled = useSettingsStore((s) => s.proactiveCare.enabled)
+  const durationCareEnabled = useSettingsStore((s) => s.proactiveCare.durationEnabled)
+  const holidayCareEnabled = useSettingsStore((s) => s.proactiveCare.holidayEnabled)
+  const systemNotificationsEnabled = useSettingsStore((s) => s.proactiveCare.systemNotificationsEnabled)
+  const updateProactiveCareSettings = useSettingsStore((s) => s.updateProactiveCareSettings)
   const themeId = useSettingsStore((s) => s.appearance.themeId)
   const initialSnapshot = useMemo(() => getUsageSnapshot(), [])
 
@@ -419,6 +424,22 @@ export function UsageActivity() {
               <label className="gm-usage-record-setting">
                 <span>记录使用时长</span>
                 <Switch size="small" checked={enabled} onChange={handleToggle} />
+              </label>
+              <label className="gm-usage-record-setting">
+                <span>主动关怀</span>
+                <Switch size="small" checked={proactiveCareEnabled} onChange={(value) => updateProactiveCareSettings({ enabled: value })} />
+              </label>
+              <label className="gm-usage-record-setting">
+                <span>时长温馨提示</span>
+                <Switch size="small" checked={durationCareEnabled} disabled={!enabled || !proactiveCareEnabled} onChange={(value) => updateProactiveCareSettings({ durationEnabled: value })} />
+              </label>
+              <label className="gm-usage-record-setting">
+                <span>节日祝福</span>
+                <Switch size="small" checked={holidayCareEnabled} disabled={!proactiveCareEnabled} onChange={(value) => updateProactiveCareSettings({ holidayEnabled: value })} />
+              </label>
+              <label className="gm-usage-record-setting" title="系统通知不可用时会改用应用内提示">
+                <span>使用系统通知</span>
+                <Switch size="small" checked={systemNotificationsEnabled} disabled={!proactiveCareEnabled || !isTauri()} onChange={(value) => updateProactiveCareSettings({ systemNotificationsEnabled: value })} />
               </label>
               <div className="gm-usage-menu-action"><Button type="text" size="small" loading={refreshBusy} disabled={receiptBusy || clearBusy} onClick={handleRefresh}>刷新统计</Button></div>
               <div className="gm-usage-menu-action"><Button type="text" size="small" disabled={receiptBusy || refreshBusy} onClick={() => setShowClearDialog(true)}>清空使用数据</Button></div>

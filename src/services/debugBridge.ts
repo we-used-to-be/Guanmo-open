@@ -40,6 +40,13 @@ const allowedCommands = new Set([
   'reading.marks.update',
   'reading.marks.delete',
   'reading.source.navigate',
+  'care.prepare',
+  'care.advance',
+  'care.snapshot',
+  'care.setDate',
+  'care.resetHoliday',
+  'care.resetCooldown',
+  'care.check',
 ])
 
 const commands = new Map<string, DebugCommand>()

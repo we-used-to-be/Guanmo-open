@@ -199,12 +199,15 @@ export async function queryUsageTotal(): Promise<number> {
  * 查询今日使用秒数。
  */
 export async function queryUsageToday(): Promise<number> {
+  return queryUsageByDate(getLocalDateKey())
+}
+
+async function queryUsageByDate(date: string): Promise<number> {
   try {
     const db = getDatabase()
-    const today = getLocalDateKey()
     const rows = await db.select<{ seconds: number }>(
       `SELECT foreground_seconds AS seconds FROM usage_daily WHERE date = $1`,
-      [today],
+      [date],
     )
     const seconds = rows[0]?.seconds ?? 0
     clearTrackingError('database_read')
@@ -213,6 +216,20 @@ export async function queryUsageToday(): Promise<number> {
     setTrackingError({ kind: 'database_read' })
     throw error
   }
+}
+
+/**
+ * Query a date's persisted and pending usage after lifecycle writes have settled.
+ */
+export async function queryUsageTodayWithPending(date = getLocalDateKey(), onRead?: () => void): Promise<number> {
+  let seconds = 0
+  await enqueueLifecycle(async () => {
+    const persistedSeconds = await queryUsageByDate(date)
+    const pendingSeconds = getPendingSnapshot().get(date) ?? 0
+    seconds = persistedSeconds + pendingSeconds
+    onRead?.()
+  })
+  return seconds
 }
 
 /**
