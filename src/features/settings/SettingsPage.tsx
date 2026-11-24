@@ -1450,10 +1450,13 @@ function GeneralSettings() {
   const {
     appearance,
     editor,
+    proactiveCare,
+    usageTracking,
     updateAiConfig,
     updateEmbeddingConfig,
     updateEditorSettings,
     updateAppearanceSettings,
+    updateProactiveCareSettings,
     updateWebSearchConfig,
     updateUsageTrackingSettings,
     resetAiShortcutActions,
@@ -1700,6 +1703,41 @@ function GeneralSettings() {
       {isTauri() && (
         <>
           <UsageActivity />
+          <Sep />
+          <section aria-label="主动关怀">
+            <SectionTitle>主动关怀</SectionTitle>
+            <SettingField label="启用主动关怀">
+              <label>
+                <span className="sr-only">启用主动关怀</span>
+                <Switch checked={proactiveCare.enabled} onChange={(enabled) => updateProactiveCareSettings({ enabled })} />
+              </label>
+            </SettingField>
+            <SettingField
+              label="时长温馨提示"
+              description={usageTracking.enabled ? '根据累计和连续使用时长发送提示。' : '请在上方「使用统计 → 统计设置」中开启记录使用时长。'}
+            >
+              <label>
+                <span className="sr-only">时长温馨提示</span>
+                <Switch
+                  checked={proactiveCare.durationEnabled}
+                  disabled={!proactiveCare.enabled || !usageTracking.enabled}
+                  onChange={(durationEnabled) => updateProactiveCareSettings({ durationEnabled })}
+                />
+              </label>
+            </SettingField>
+            <SettingField label="节日祝福">
+              <label>
+                <span className="sr-only">节日祝福</span>
+                <Switch checked={proactiveCare.holidayEnabled} disabled={!proactiveCare.enabled} onChange={(holidayEnabled) => updateProactiveCareSettings({ holidayEnabled })} />
+              </label>
+            </SettingField>
+            <SettingField label="使用系统通知" description="系统通知不可用时，改用应用内提示。">
+              <label>
+                <span className="sr-only">使用系统通知</span>
+                <Switch checked={proactiveCare.systemNotificationsEnabled} disabled={!proactiveCare.enabled} onChange={(systemNotificationsEnabled) => updateProactiveCareSettings({ systemNotificationsEnabled })} />
+              </label>
+            </SettingField>
+          </section>
           <Sep />
         </>
       )}

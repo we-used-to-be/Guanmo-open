@@ -1,5 +1,5 @@
 import { performance as nodePerformance } from 'node:perf_hooks'
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { clearMocks, mockConvertFileSrc, mockIPC, mockWindows } from '@tauri-apps/api/mocks'
@@ -265,6 +265,49 @@ describe('Core Smoke（真实 Desktop React Tree，隔离原生 I/O）', () => {
     await checkpoint(expectChatFocused)
     await user.click(screen.getByTitle('退出全屏'))
     await checkpoint(() => expect(useAppStore.getState().isFullscreen).toBe(false))
+  }, 30000)
+
+  it('通用设置的主动关怀独立显示，时长提示随使用统计启停', async () => {
+    const user = userEvent.setup()
+    const settings = useSettingsStore.getState()
+    settings.updateUsageTrackingSettings({ enabled: true })
+    settings.updateProactiveCareSettings({ enabled: true, durationEnabled: true })
+    await boot()
+    await user.click(screen.getByTitle('设置'))
+    await checkpoint(() => expect(screen.getByRole('tab', { name: /通用/ })).toBeVisible())
+    await user.click(screen.getByRole('tab', { name: /通用/ }))
+
+    const care = within(await screen.findByRole('region', { name: '主动关怀' }))
+    const master = care.getByRole('switch', { name: '启用主动关怀' })
+    const duration = care.getByRole('switch', { name: '时长温馨提示' })
+    const holiday = care.getByRole('switch', { name: '节日祝福' })
+    const notifications = care.getByRole('switch', { name: '使用系统通知' })
+    await user.click(screen.getByLabelText('统计设置'))
+    const usageMenu = within(screen.getByLabelText('统计设置').parentElement!)
+    expect(usageMenu.getAllByRole('switch')).toHaveLength(1)
+    const tracking = usageMenu.getByRole('switch', { name: '记录使用时长' })
+
+    expect(duration).toBeEnabled()
+    await user.click(tracking)
+    await checkpoint(() => {
+      expect(duration).toBeDisabled()
+      expect(care.getByText(/开启记录使用时长/)).toBeVisible()
+      expect(holiday).toBeEnabled()
+      expect(notifications).toBeEnabled()
+    })
+    await user.click(tracking)
+    await checkpoint(() => {
+      expect(duration).toBeEnabled()
+      expect(duration).toBeChecked()
+    })
+    await user.click(master)
+    await checkpoint(() => {
+      expect(duration).toBeDisabled()
+      expect(holiday).toBeDisabled()
+      expect(notifications).toBeDisabled()
+    })
+    await user.click(master)
+    expect(duration).toBeEnabled()
   }, 30000)
 
   it('Markdown 编辑/预览/分屏/全屏、侧栏、AI/阅读成果、设置/知识库和 Tab 往返', async () => {
