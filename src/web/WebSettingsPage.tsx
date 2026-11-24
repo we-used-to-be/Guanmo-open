@@ -280,19 +280,19 @@ function WebAiSettings() {
       </div>
       <WebApiKeySettings />
       <SectionTitle>对话 API 配置</SectionTitle>
-      <SettingField label="协议类型" description="Web 端使用 OpenAI-compatible Chat Completions">
+      <SettingField label="协议类型">
         <Select options={[{ key: 'openai-chat', label: 'OpenAI Chat Completions' }]} value={ai.protocol} onChange={(value) => updateAiConfig({ protocol: value as ChatProtocol, provider: 'custom' })} />
       </SettingField>
-      <SettingField label="服务预设" description="选择后自动填入服务商、地址和模型">
+      <SettingField label="服务预设">
         <Select options={chatPresetOptions} value={currentChatPreset} onChange={selectChatPreset} />
       </SettingField>
-      <SettingField label="API Base URL" description="OpenAI-compatible API 地址">
+      <SettingField label="API Base URL">
         <Input aria-label="对话 API 地址" value={ai.baseUrl} onChange={(event) => updateAiConfig({ baseUrl: event.target.value })} placeholder="https://api.openai.com/v1" />
       </SettingField>
       <SettingField label="API Key" description="填写后在顶部选择保存方式">
         <ApiKeyInput ariaLabel="对话 API Key" value={ai.apiKey} onChange={(event) => updateAiConfig({ apiKey: event.target.value })} placeholder="sk-..." disabled={!runtime.unlocked} />
       </SettingField>
-      <SettingField label="对话模型" description="用于当前会话对话的模型">
+      <SettingField label="对话模型">
         <Input aria-label="对话模型" value={ai.chatModel} onChange={(event) => updateAiConfig({ chatModel: event.target.value })} placeholder="gpt-4o-mini" />
       </SettingField>
       <div className="flex items-center gap-2 py-1">
@@ -317,12 +317,12 @@ function WebAiSettings() {
       )}
       <Sep />
       <SectionTitle>对话参数</SectionTitle>
-      <SettingField label="AI 创造性" description="值越高回答越发散，低值更精确稳定">
-        <SettingSlider label="AI 创造性" value={ai.temperature} min={0} max={1} step={0.1} onChange={(value) => updateAiConfig({ temperature: value })} />
+      <SettingField label="Temperature" description="值越高回答越发散，低值更精确稳定">
+        <SettingSlider label="Temperature" value={ai.temperature} min={0} max={1} step={0.1} onChange={(value) => updateAiConfig({ temperature: value })} />
       </SettingField>
       <SettingField label="流式输出" description="实时显示 AI 回复"><Switch checked={ai.streamEnabled} onChange={(value) => updateAiConfig({ streamEnabled: value })} /></SettingField>
-      <SettingField label="联网搜索" description="允许 Agent 使用 Web 搜索工具"><Switch checked={ai.webSearchEnabled} onChange={(value) => updateAiConfig({ webSearchEnabled: value })} /></SettingField>
-      <SettingField label="用户偏好提示词" description="只影响回答风格和偏好，不覆盖安全与工具规则">
+      <SettingField label="联网搜索"><Switch checked={ai.webSearchEnabled} onChange={(value) => updateAiConfig({ webSearchEnabled: value })} /></SettingField>
+      <SettingField label="用户偏好提示词">
         <textarea aria-label="用户偏好提示词" value={ai.customPreferencePrompt} onChange={(event) => updateAiConfig({ customPreferencePrompt: event.target.value })} placeholder="例如：回答更简洁；优先用中文。" rows={3} className="w-full resize-y rounded-lg border border-gm-border-subtle bg-gm-surface px-3 py-2 text-body text-gm-text placeholder:text-gm-text-tertiary focus:border-gm-primary focus:outline-none" />
       </SettingField>
       <Sep />
@@ -330,11 +330,11 @@ function WebAiSettings() {
       <div className="rounded-xl border border-gm-border bg-gm-surface-elevated p-3"><p className="text-caption text-gm-text-tertiary">Embedding 在 Web 端固定禁用。</p></div>
       <Sep />
       <SectionTitle>Web 搜索</SectionTitle>
-      <SettingField label="搜索引擎" description="Agent 联网搜索时使用的引擎">
+      <SettingField label="搜索引擎">
         <Select options={[{ key: 'tavily', label: 'Tavily' }, { key: 'serper', label: 'Serper（Google）' }, { key: 'brave', label: 'Brave Search' }, { key: 'custom', label: '自定义' }]} value={webSearch.provider} onChange={(value) => updateWebSearchConfig({ provider: value as WebSearchConfig['provider'] })} />
       </SettingField>
-      {webSearch.provider === 'custom' && <SettingField label="搜索 URL" description="搜索 API 的完整地址"><Input value={webSearch.customUrl || ''} onChange={(event) => updateWebSearchConfig({ customUrl: event.target.value })} placeholder="https://api.example.com/search" /></SettingField>}
-      <SettingField label="搜索 API Key" description="填写后在顶部选择保存方式"><ApiKeyInput ariaLabel="联网搜索 API Key" value={webSearch.apiKey} onChange={(event) => updateWebSearchConfig({ apiKey: event.target.value })} placeholder={webSearch.provider === 'tavily' ? 'tvly-...' : '...'} disabled={!runtime.unlocked} /></SettingField>
+      {webSearch.provider === 'custom' && <SettingField label="API Base URL"><Input value={webSearch.customUrl || ''} onChange={(event) => updateWebSearchConfig({ customUrl: event.target.value })} placeholder="https://api.example.com/search" /></SettingField>}
+      <SettingField label="搜索 API Key"><ApiKeyInput ariaLabel="联网搜索 API Key" value={webSearch.apiKey} onChange={(event) => updateWebSearchConfig({ apiKey: event.target.value })} placeholder={webSearch.provider === 'tavily' ? 'tvly-...' : '...'} disabled={!runtime.unlocked} /></SettingField>
       <div className="flex items-center gap-2 py-1">
         <Button type="default" size="small" loading={searchTesting} onClick={() => void testSearch()}>测试连接</Button>
         {searchTestResult && <span className={searchTestResult.ok ? 'text-caption text-gm-success' : 'text-caption text-gm-error'}>{searchTestResult.ok ? '连接成功' : searchTestResult.message || '连接失败'}</span>}
@@ -353,17 +353,16 @@ function WebEditorSettings() {
   return (
     <div className="w-full pb-6">
       <SectionTitle>外观</SectionTitle>
-      <SettingField label="字号" description="编辑区与预览区文字大小"><SettingSlider label="字号" value={editor.fontSize} min={10} max={24} step={1} onChange={(value) => updateEditorSettings({ fontSize: Math.round(value) })} format={(value) => `${value}px`} debounceMs={150} /></SettingField>
-      <SettingField label="行高" description="编辑区与预览区行间距倍数"><SettingSlider label="行高" value={editor.lineHeight} min={1.2} max={2} step={0.05} onChange={(value) => updateEditorSettings({ lineHeight: value })} format={(value) => value.toFixed(2)} debounceMs={150} /></SettingField>
-      <SettingField label="Tab 大小" description="按 Tab 键插入的空格数"><Select options={[{ key: '2', label: '2 空格' }, { key: '4', label: '4 空格' }]} value={String(editor.tabSize)} onChange={(value) => updateEditorSettings({ tabSize: Number(value) })} /></SettingField>
+      <SettingField label="字号"><SettingSlider label="字号" value={editor.fontSize} min={10} max={24} step={1} onChange={(value) => updateEditorSettings({ fontSize: Math.round(value) })} format={(value) => `${value}px`} debounceMs={150} /></SettingField>
+      <SettingField label="行高"><SettingSlider label="行高" value={editor.lineHeight} min={1.2} max={2} step={0.05} onChange={(value) => updateEditorSettings({ lineHeight: value })} format={(value) => value.toFixed(2)} debounceMs={150} /></SettingField>
+      <SettingField label="Tab 大小"><Select options={[{ key: '2', label: '2 空格' }, { key: '4', label: '4 空格' }]} value={String(editor.tabSize)} onChange={(value) => updateEditorSettings({ tabSize: Number(value) })} /></SettingField>
       <Sep />
       <SectionTitle>行为</SectionTitle>
       <SettingField label="默认打开模式" description="打开 Markdown 时默认使用编辑或预览模式"><SegmentedTabs ariaLabel="默认打开模式" items={[{ value: 'edit', label: '编辑' }, { value: 'preview', label: '预览' }]} value={editor.defaultOpenMode} onChange={(value) => updateEditorSettings({ defaultOpenMode: value })} /></SettingField>
-      <SettingField label="自动换行" description="长行自动折行显示"><Switch checked={editor.wordWrap} onChange={(value) => updateEditorSettings({ wordWrap: value })} /></SettingField>
-      <SettingField label="行号" description="显示行号"><Switch checked={editor.lineNumbers} onChange={(value) => updateEditorSettings({ lineNumbers: value })} /></SettingField>
+      <SettingField label="自动换行显示"><Switch checked={editor.wordWrap} onChange={(value) => updateEditorSettings({ wordWrap: value })} /></SettingField>
+      <SettingField label="行号"><Switch checked={editor.lineNumbers} onChange={(value) => updateEditorSettings({ lineNumbers: value })} /></SettingField>
       <SettingField label="同步滚动" description="编辑与预览模式下同步滚动"><Switch checked={editor.syncScroll} onChange={(value) => updateEditorSettings({ syncScroll: value })} /></SettingField>
-      <SettingField label="预览内源码编辑" description="按住 Alt 并点击 Markdown 块编辑"><Switch checked={editor.inlinePreviewEdit} onChange={(value) => updateEditorSettings({ inlinePreviewEdit: value })} /></SettingField>
-      <SettingField label="快捷 AI 自动发送" description="快捷 AI 操作后立即发送"><Switch checked={editor.autoSendAiShortcut} onChange={(value) => updateEditorSettings({ autoSendAiShortcut: value })} /></SettingField>
+      <SettingField label="预览模式编辑原文" description="按住 Alt 点击内容即可编辑。"><Switch checked={editor.inlinePreviewEdit} onChange={(value) => updateEditorSettings({ inlinePreviewEdit: value })} /></SettingField>
     </div>
   )
 }
@@ -371,7 +370,7 @@ function WebEditorSettings() {
 function WebShortcutSettings() {
   const conflicts = findShortcutConflicts()
   const categories = Array.from(new Set(SHORTCUTS.map((item) => item.category)))
-  return <div className="w-full pb-6"><SectionTitle>快捷键总览</SectionTitle><div className="mb-3 rounded-xl border border-gm-border bg-gm-surface-elevated px-3 py-2 text-caption text-gm-text-secondary">{conflicts.length > 0 ? `发现快捷键冲突：${conflicts.join('；')}` : '当前没有快捷键冲突。第一版仅支持查看，不支持自定义改键。'}</div>{categories.map((category) => <div key={category} className="mb-4"><h4 className="mb-2 text-caption font-semibold text-gm-text-tertiary">{category}</h4><div className="overflow-hidden rounded-xl border border-gm-border"><table className="w-full text-caption"><tbody>{SHORTCUTS.filter((item) => item.category === category).map((item) => <tr key={item.id} className="border-b border-gm-border-subtle last:border-b-0"><td className="px-3 py-2 text-gm-text">{item.label}</td><td className="px-3 py-2 text-right font-mono text-gm-text-secondary">{item.key}</td></tr>)}</tbody></table></div></div>)}</div>
+  return <div className="w-full pb-6"><SectionTitle>快捷键总览</SectionTitle>{conflicts.length > 0 && <div className="mb-3 rounded-xl border border-gm-error/30 bg-gm-error/5 px-3 py-2 text-caption text-gm-error">发现快捷键冲突：{conflicts.join('；')}</div>}{categories.map((category) => <div key={category} className="mb-4"><h4 className="mb-2 text-caption font-semibold text-gm-text-tertiary">{category}</h4><div className="overflow-hidden rounded-xl border border-gm-border"><table className="w-full text-caption"><tbody>{SHORTCUTS.filter((item) => item.category === category).map((item) => <tr key={item.id} className="border-b border-gm-border-subtle last:border-b-0"><td className="px-3 py-2 text-gm-text">{item.label}</td><td className="px-3 py-2 text-right font-mono text-gm-text-secondary">{item.key}</td></tr>)}</tbody></table></div></div>)}</div>
 }
 
 function WebGeneralSettings() {

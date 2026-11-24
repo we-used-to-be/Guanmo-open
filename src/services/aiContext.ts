@@ -1,11 +1,14 @@
 import { useAppStore } from '@/stores/appStore'
 import { useChatStore } from '@/stores/chatStore'
-import { useSettingsStore } from '@/stores/settingsStore'
 import { MAX_SELECTION_CHARS } from '@/types/contextTag'
 import { requestOpenAiChat } from '@/services/aiPanelNavigation'
 
 const PREVIEW_LENGTH = 160
 export const AI_SHORTCUT_SUBMIT_EVENT = 'guanmo:submit-ai-shortcut'
+let shortcutSubmitPending = false
+
+export function hasPendingAiShortcut(): boolean { return shortcutSubmitPending }
+export function clearPendingAiShortcut(): void { shortcutSubmitPending = false }
 
 function truncateSelection(text: string): string {
   if (text.length <= MAX_SELECTION_CHARS) return text
@@ -120,8 +123,11 @@ export function setAiShortcutPrompt(prompt: string) {
   if (!prompt.trim()) return
   ensureAiPanelOpen()
   useChatStore.getState().setDraftInput(prompt)
-  if (useSettingsStore.getState().editor.autoSendAiShortcut && typeof window !== 'undefined') {
-    window.setTimeout(() => window.dispatchEvent(new Event(AI_SHORTCUT_SUBMIT_EVENT)), 0)
+  shortcutSubmitPending = true
+  if (typeof window !== 'undefined') {
+    window.setTimeout(() => {
+      if (shortcutSubmitPending) window.dispatchEvent(new Event(AI_SHORTCUT_SUBMIT_EVENT))
+    }, 0)
   }
 }
 

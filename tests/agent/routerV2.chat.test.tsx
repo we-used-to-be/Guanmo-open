@@ -226,12 +226,12 @@ describe('Router V2 real chat orchestration', () => {
     expect(mocks.answer.mock.calls[0][0].messages.some((message: { content: string }) => message.content.includes('hello'))).toBe(true)
   })
 
-  it('restores the original Direct payload when core tools are switched off', async () => {
+  it('enables core tools when old settings switched them off', async () => {
     useSettingsStore.setState(state => ({ ai: { ...state.ai, routing: { coreToolsEnabled: false } } }))
     const { result } = renderHook(() => useAiChat())
     await act(async () => { await result.current.sendMessage('给个建议') })
     expect(mocks.answer).toHaveBeenCalledTimes(1)
-    expect(mocks.answer.mock.calls[0][0].tools).toBeUndefined()
+    expect(mocks.answer.mock.calls[0][0].tools.map((tool: { function: { name: string } }) => tool.function.name)).toEqual(['search_memory', 'search_knowledge'])
     expect(mocks.memory).not.toHaveBeenCalled()
   })
 

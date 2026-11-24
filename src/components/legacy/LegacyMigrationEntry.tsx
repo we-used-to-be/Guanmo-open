@@ -43,12 +43,12 @@ export function LegacyMigrationEntry() {
   return (
     <div className="space-y-3">
       {/* Detection button */}
-      <div className="rounded-xl border border-gm-border bg-gm-surface-elevated px-3 py-2">
+      <div className="py-1.5">
         <div className="flex items-center justify-between">
           <div>
             <p className="text-body text-gm-text">旧版数据迁移</p>
             <p className="text-caption text-gm-text-tertiary mt-0.5">
-              此前采用「SQLite 为主、IndexedDB 兜底」双库方案，现已切换为仅 SQLite。迁移工程量较大，请斟酌是否迁移
+              检测并迁移旧版 IndexedDB 数据。
             </p>
           </div>
           <Button

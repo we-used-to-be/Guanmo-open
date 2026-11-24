@@ -1,13 +1,15 @@
+import { createPortal } from 'react-dom'
 import { StatusDisplaySettings } from './StatusDisplaySettings'
 import { DesktopApiKeyControl } from './DesktopApiKeyControl'
-import { MemoryExtractionStatus } from './MemoryExtractionStatus'
-import { MemoryExtractionSimulator } from './MemoryExtractionSimulator'
 import { resolveRouterConfig } from '@/services/agent/routerConfig'
 import { decodeMemoryEvidence, memoryEvidenceReviewQuote, memoryEvidenceText } from '@/services/memory/memoryEvidence'
 import { hasApiCredential, embeddingConnection } from '@/services/apiConnection'
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { Button, Collapse, Divider, Footer, Icon, Input, Modal, Select, Switch, Table, Tabs } from 'animal-island-ui'
 import appIcon from '@/assets/icon-settings.png'
+
+const MemoryExtractionStatus = import.meta.env.DEV ? lazy(() => import('./MemoryExtractionStatus').then((module) => ({ default: module.MemoryExtractionStatus }))) : null
+const MemoryExtractionSimulator = import.meta.env.DEV ? lazy(() => import('./MemoryExtractionSimulator').then((module) => ({ default: module.MemoryExtractionSimulator }))) : null
 
 import { isTauri } from '@/hooks/useTauri'
 import { SegmentedTabs } from '@/components/common/SegmentedTabs'
@@ -31,7 +33,6 @@ import type { WebSearchTestResult } from '@/services/webSearch'
 import {
   embedPendingChunks,
   getEmbeddingJobStats,
-  getKnowledgeIndexStateSummary,
   getRagStatsAsync,
   processEmbeddingQueue,
   retryFailedEmbeddingJobs,
@@ -445,19 +446,19 @@ const MODE_PERFORMANCE_OPTIONS = [
   {
     key: 'memory',
     label: '节省内存',
-    description: '按需加载功能，不提前初始化知识库索引；隐藏的编辑器和预览尽快释放。系统内存紧张时建议选择。',
+    description: '按需加载，减少内存占用。',
     cssClass: 'off',
   },
   {
     key: 'balanced',
     label: '平衡',
-    description: '适度预加载功能，短时保留隐藏的编辑器和预览；符合条件时，在操作暂歇后提前初始化知识库索引，兼顾响应速度与内存占用。',
+    description: '适度预加载，平衡响应速度与内存占用。',
     cssClass: 'smart',
   },
   {
     key: 'speed',
     label: '响应优先',
-    description: '积极预加载功能，尽量保留当前文档的编辑器和预览；已有知识库时提前初始化索引，减少首次使用等待，但会增加启动阶段及常驻内存占用。',
+    description: '提前加载并保留更多内容，提高响应速度，占用更多内存。',
     cssClass: 'turbo',
   },
 ] as const
@@ -524,7 +525,7 @@ function ModePerformanceSlider({
   const labelNodes = useMemo(() => MODE_PERFORMANCE_OPTIONS.map((option, index) => (
     <span
       key={option.key}
-      className="gm-mode-prewarm__label"
+      className="gm-mode-prewarm__label whitespace-nowrap"
       data-active={index === draftIndex}
       style={{ left: MODE_PERFORMANCE_LABEL_POSITIONS[index] }}
     >
@@ -784,7 +785,7 @@ function AiSettings({ onOpenKnowledgeManager }: { onOpenKnowledgeManager: () => 
         </div>
       )}
       {!isTauri() && <WebApiKeySettings />}
-      <SettingField label="AI 使用指南" description="查看能力路由关键词和提问示例">
+      <SettingField label="AI 使用指南">
         <Button
           type="default"
           size="small"
@@ -795,7 +796,7 @@ function AiSettings({ onOpenKnowledgeManager }: { onOpenKnowledgeManager: () => 
       </SettingField>
 
       <SectionTitle>对话 API 配置</SectionTitle>
-      <SettingField label="协议类型" description="决定请求格式，大部分服务选择 OpenAI Chat Completions">
+      <SettingField label="协议类型">
         <Select
           options={CHAT_PROTOCOL_OPTIONS}
           value={ai.protocol}
@@ -804,7 +805,7 @@ function AiSettings({ onOpenKnowledgeManager }: { onOpenKnowledgeManager: () => 
           }}
         />
       </SettingField>
-      <SettingField label="服务预设" description="按协议类型过滤，选择后自动填入">
+      <SettingField label="服务预设">
         <Select
           options={chatPresetOptions}
           value={currentChatPreset}
@@ -831,7 +832,7 @@ function AiSettings({ onOpenKnowledgeManager }: { onOpenKnowledgeManager: () => 
           }}
         />
       </SettingField>
-      <SettingField label="API Base URL" description="OpenAI-compatible API 地址">
+      <SettingField label="API Base URL">
         <Input aria-label="对话 API 地址" value={ai.baseUrl} onChange={(e) => updateAiConfig({ baseUrl: e.target.value })} placeholder="https://api.openai.com/v1" />
       </SettingField>
       {(isTauri() || !isLocalApi(ai.baseUrl)) && (
@@ -840,7 +841,7 @@ function AiSettings({ onOpenKnowledgeManager }: { onOpenKnowledgeManager: () => 
             <ApiKeyInput ariaLabel="对话 API Key" value={ai.apiKey} onChange={(e) => updateAiConfig({ apiKey: e.target.value })} placeholder="sk-..." disabled={!webRuntimeSecrets.unlocked} />}
         </SettingField>
       )}
-      <SettingField label="对话模型" description="用于日常对话和 Agent 执行的模型">
+      <SettingField label="对话模型">
         <Input aria-label="对话模型" value={ai.chatModel} onChange={(e) => updateAiConfig({ chatModel: e.target.value })} placeholder="gpt-4o-mini" />
       </SettingField>
       {/* 测试连接 */}
@@ -908,7 +909,7 @@ function AiSettings({ onOpenKnowledgeManager }: { onOpenKnowledgeManager: () => 
 
       <div className={!isTauri() ? 'pointer-events-none opacity-55' : undefined}>
       <SectionTitle>Embedding 配置</SectionTitle>
-      <SettingField label="协议类型" description="决定 Embedding 请求格式，目前仅支持 OpenAI Embeddings">
+      <SettingField label="协议类型">
         <Select
           options={EMB_PROTOCOL_OPTIONS}
           value={ai.embedding.protocol}
@@ -917,7 +918,7 @@ function AiSettings({ onOpenKnowledgeManager }: { onOpenKnowledgeManager: () => 
           }}
         />
       </SettingField>
-      <SettingField label="服务预设" description="按协议类型过滤，可与对话使用不同服务商">
+      <SettingField label="服务预设">
         <Select
           options={embPresetOptions}
           value={currentEmbeddingPreset}
@@ -944,7 +945,7 @@ function AiSettings({ onOpenKnowledgeManager }: { onOpenKnowledgeManager: () => 
           }}
         />
       </SettingField>
-      <SettingField label="API Base URL" description="Embedding 服务地址">
+      <SettingField label="API Base URL">
         <Input aria-label="Embedding API 地址" value={ai.embedding.baseUrl} onChange={(e) => updateEmbeddingConfig({ baseUrl: e.target.value })} placeholder="https://api.openai.com/v1" />
       </SettingField>
       {(isTauri() || !isLocalApi(ai.embedding.baseUrl)) && (
@@ -1016,32 +1017,27 @@ function AiSettings({ onOpenKnowledgeManager }: { onOpenKnowledgeManager: () => 
       <Sep />
 
       <SectionTitle>对话参数</SectionTitle>
-      <SliderField label="AI 创造性" description="值越高回答越发散，低值更精确稳定" value={ai.temperature} min={0} max={1} step={0.1} onChange={(v) => updateAiConfig({ temperature: v })} />
+      <SliderField label="Temperature" description="值越高回答越发散，低值更精确稳定" value={ai.temperature} min={0} max={1} step={0.1} onChange={(v) => updateAiConfig({ temperature: v })} />
       <SettingField label="流式输出" description="实时显示 AI 回复">
         <Switch checked={ai.streamEnabled} onChange={(v) => updateAiConfig({ streamEnabled: v })} />
       </SettingField>
-      <SettingField label="联网搜索" description="允许 Agent 使用 Web 搜索工具">
+      <SettingField label="联网搜索">
         <Switch checked={ai.webSearchEnabled} onChange={(v) => updateAiConfig({ webSearchEnabled: v })} />
       </SettingField>
       {isTauri() && <>
-        <SettingField label="模糊意图辅助判断" description="仅在意图不明确时使用模型辅助选择；普通问答和明确工具请求保持原路径">
+        <SettingField label="意图辅助判断" description="意图不明确时使用模型辅助判断。">
           <Switch checked={routing.enabled} onChange={(enabled) => updateAiConfig({ routing: { ...routing, enabled } })} />
         </SettingField>
-        {routing.enabled && <>
-          <SettingField label="轻量路由模型" description="留空复用对话模型；填写同一 API 连接支持的快速模型名称">
+        {routing.enabled && <div className="ml-2 border-l border-gm-border-subtle pl-4">
+          <SettingField label="辅助判断模型" description="使用与对话模型同一服务商的模型。">
             <Input aria-label="轻量路由模型" value={routing.model} onChange={(e) => updateAiConfig({ routing: { ...routing, model: e.target.value } })} placeholder="复用对话模型" />
           </SettingField>
-          <SliderField label="辅助判断时限（毫秒）" description="超时即沿用原规则结果" value={routing.timeoutMs} min={100} max={3000} step={100} onChange={(timeoutMs) => updateAiConfig({ routing: { ...routing, timeoutMs } })} />
-          <SliderField label="类别冲突分差" description="有检索线索且类别分数相近时辅助判断" value={routing.conflictMargin} min={0} max={3} step={1} onChange={(conflictMargin) => updateAiConfig({ routing: { ...routing, conflictMargin } })} />
-        </>}
-        <SettingField label="普通聊天核心检索" description="允许模型按需检索长期记忆和知识库；关闭后恢复原有普通聊天流程">
-          <Switch checked={routing.coreToolsEnabled} onChange={(coreToolsEnabled) => updateAiConfig({ routing: { ...routing, coreToolsEnabled } })} />
-        </SettingField>
+        </div>}
         {import.meta.env.DEV && <SettingField label="匿名路由诊断" description="仅在本次运行内保留耗时、触发原因和候选数量，不记录对话或文档内容">
           <Switch checked={routing.diagnostics} onChange={(diagnostics) => updateAiConfig({ routing: { ...routing, diagnostics } })} />
         </SettingField>}
       </>}
-      <SettingField label="用户偏好提示词" description="只影响回答风格和偏好，不覆盖安全、工具、记忆和文件确认规则">
+      <SettingField label="用户偏好提示词">
         <textarea
           value={ai.customPreferencePrompt}
           onChange={(e) => updateAiConfig({ customPreferencePrompt: e.target.value })}
@@ -1054,7 +1050,7 @@ function AiSettings({ onOpenKnowledgeManager }: { onOpenKnowledgeManager: () => 
       <Sep />
 
       <SectionTitle>Web 搜索</SectionTitle>
-      <SettingField label="搜索引擎" description="Agent 联网搜索时使用的引擎">
+      <SettingField label="搜索引擎">
         <Select
           options={[
             { key: 'tavily', label: 'Tavily' },
@@ -1067,7 +1063,7 @@ function AiSettings({ onOpenKnowledgeManager }: { onOpenKnowledgeManager: () => 
         />
       </SettingField>
       {webSearch.provider === 'custom' && (
-        <SettingField label="搜索 URL" description="搜索 API 的完整地址，会自动附加 ?q=关键词 参数">
+        <SettingField label="API Base URL">
           <Input
             value={webSearch.customUrl || ''}
             onChange={(e) => updateWebSearchConfig({ customUrl: e.target.value })}
@@ -1075,7 +1071,7 @@ function AiSettings({ onOpenKnowledgeManager }: { onOpenKnowledgeManager: () => 
           />
         </SettingField>
       )}
-      <SettingField label="搜索 API Key" description={isTauri() ? '同样通过系统安全存储保存' : '填写后在顶部选择保存方式'}>
+      <SettingField label="搜索 API Key">
         {isTauri() ? <DesktopApiKeyControl key={`${webSearch.provider}|${webSearch.customUrl}`} kind="search" configured={webSearch.apiKeyConfigured} label="联网搜索 API Key" /> : (
         <ApiKeyInput
           ariaLabel="联网搜索 API Key"
@@ -1125,7 +1121,7 @@ function AiSettings({ onOpenKnowledgeManager }: { onOpenKnowledgeManager: () => 
           </p>
         </div>
       )}
-      <SettingField label="自动入库" description="打开或保存 Markdown 时自动加入知识库；关闭后需通过标签右键菜单手动加入">
+      <SettingField label="文档自动入库">
         <Switch checked={knowledge.autoIndexEnabled} onChange={(v) => updateKnowledgeSettings({ autoIndexEnabled: v })} disabled={!isTauri()} />
       </SettingField>
       <KnowledgeStats onOpenKnowledgeManager={onOpenKnowledgeManager} />
@@ -1193,17 +1189,14 @@ function KnowledgeStats({ onOpenKnowledgeManager }: { onOpenKnowledgeManager: ()
   const databaseEnabled = getRuntimeCapabilities().database
   const [stats, setStats] = useState({ documents: 0, totalChunks: 0, embeddedChunks: 0, pendingEmbeddings: 0 })
   const [jobStats, setJobStats] = useState({ pending: 0, running: 0, done: 0, failed: 0 })
-  const [stateSummary, setStateSummary] = useState({ PENDING: 0, CHUNKED: 0, EMBEDDING: 0, INDEXED: 0, FAILED: 0 })
   const [embedding, setEmbedding] = useState(false)
   const [message, setMessage] = useState<string | null>(null)
-  const [lastIndexedAt, setLastIndexedAt] = useState<number | null>(null)
   const [dbStatus, setDbStatus] = useState<'loading' | 'ready' | 'error'>('loading')
   const refreshStats = async () => {
     setDbStatus('loading')
     try {
       setStats(await getRagStatsAsync())
       setJobStats(await getEmbeddingJobStats())
-      setStateSummary(await getKnowledgeIndexStateSummary())
       setDbStatus('ready')
     } catch {
       setDbStatus('error')
@@ -1262,7 +1255,6 @@ function KnowledgeStats({ onOpenKnowledgeManager }: { onOpenKnowledgeManager: ()
     try {
       const result = await rebuildWorkspaceDocuments(workspacePaths)
       await refreshStats()
-      setLastIndexedAt(Date.now())
       setMessage(`重建完成：移除 ${result.removed} 个旧索引，重新索引 ${result.indexed} 个文件，失败 ${result.failed} 个`)
     } catch (err) {
       setMessage(err instanceof Error ? err.message : String(err))
@@ -1271,11 +1263,9 @@ function KnowledgeStats({ onOpenKnowledgeManager }: { onOpenKnowledgeManager: ()
     }
   }
 
-  const embeddingProviderLabel = ai.embedding.baseUrl || '未配置'
-
   return (
     <div className="space-y-3 py-2">
-      <div className="grid grid-cols-4 gap-4">
+      <div className="grid grid-cols-2 gap-3">
         <StatItem label="文档" value={stats.documents} />
         <StatItem label="分块" value={stats.totalChunks} />
         <StatItem label="已嵌入" value={stats.embeddedChunks} />
@@ -1284,14 +1274,7 @@ function KnowledgeStats({ onOpenKnowledgeManager }: { onOpenKnowledgeManager: ()
       <div className="rounded-xl border border-gm-border bg-gm-surface-elevated px-3 py-2 text-caption text-gm-text-secondary">
         自动队列：待处理 {jobStats.pending} / 运行中 {jobStats.running} / 已完成 {jobStats.done} / 失败 {jobStats.failed}
       </div>
-      <div className="rounded-xl border border-gm-border bg-gm-surface-elevated px-3 py-2 text-caption text-gm-text-secondary">
-        状态机：PENDING {stateSummary.PENDING} / CHUNKED {stateSummary.CHUNKED} / EMBEDDING {stateSummary.EMBEDDING} / INDEXED {stateSummary.INDEXED} / FAILED {stateSummary.FAILED}
-      </div>
-      <div className="rounded-xl border border-gm-border bg-gm-surface-elevated px-3 py-2 text-caption text-gm-text-secondary">
-        Embedding 提供方：{embeddingProviderLabel}
-        {lastIndexedAt ? ` · 最近重建：${new Date(lastIndexedAt).toLocaleString('zh-CN')}` : ''}
-      </div>
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <Button type="default" size="small" loading={embedding} disabled={!databaseEnabled || stats.pendingEmbeddings === 0 && jobStats.pending === 0} onClick={() => runEmbedding(false)}>
           处理嵌入队列
         </Button>
@@ -1328,8 +1311,8 @@ function KnowledgeStats({ onOpenKnowledgeManager }: { onOpenKnowledgeManager: ()
 
 function StatItem({ label, value }: { label: string; value: number }) {
   return (
-    <div className="text-center">
-      <div className="text-title font-bold text-gm-text tabular-nums">{value}</div>
+    <div className="rounded-xl border border-gm-border bg-gm-surface-elevated px-4 py-3 text-center">
+      <div className="text-2xl font-bold text-gm-text tabular-nums">{value}</div>
       <div className="text-micro text-gm-text-tertiary mt-0.5">{label}</div>
     </div>
   )
@@ -1341,9 +1324,9 @@ function EditorSettings() {
   return (
     <div className="w-full pb-6">
       <SectionTitle>外观</SectionTitle>
-      <SliderField label="字号" description="编辑区与预览区文字大小，推荐 14-16px，Ctrl+滚轮可快捷调节" value={editor.fontSize} min={10} max={24} step={1} onChange={(v) => updateEditorSettings({ fontSize: Math.round(v) })} format={(v) => `${v}px`} debounceMs={150} />
-      <SliderField label="行高" description="编辑区与预览区行间距倍数，影响阅读舒适度" value={editor.lineHeight} min={1.2} max={2.0} step={0.05} onChange={(v) => updateEditorSettings({ lineHeight: v })} format={(v) => v.toFixed(2)} debounceMs={150} />
-      <SettingField label="Tab 大小" description="按 Tab 键插入的空格数">
+      <SliderField label="字号" value={editor.fontSize} min={10} max={24} step={1} onChange={(v) => updateEditorSettings({ fontSize: Math.round(v) })} format={(v) => `${v}px`} debounceMs={150} />
+      <SliderField label="行高" value={editor.lineHeight} min={1.2} max={2.0} step={0.05} onChange={(v) => updateEditorSettings({ lineHeight: v })} format={(v) => v.toFixed(2)} debounceMs={150} />
+      <SettingField label="Tab 大小">
         <Select
           options={[
             { key: '2', label: '2 空格' },
@@ -1355,7 +1338,7 @@ function EditorSettings() {
       </SettingField>
       <Sep />
       <SectionTitle>行为</SectionTitle>
-      <SettingField label="目录样式" description="浮动目录在右侧显示当前位置附近的章节，可滚动浏览并点击跳转">
+      <SettingField label="目录样式">
         <SegmentedTabs
           ariaLabel="目录样式"
           className="w-[168px]"
@@ -1364,7 +1347,7 @@ function EditorSettings() {
           onChange={(tocStyle) => updateEditorSettings({ tocStyle })}
         />
       </SettingField>
-      <SettingField label="默认打开模式" description="通过文件关联冷启动打开文件时，默认使用编辑或预览模式；已启动时不改变当前模式">
+      <SettingField label="默认打开模式" description="从文件启动时使用的模式。">
         <SegmentedTabs
           ariaLabel="默认打开模式"
           className="w-[168px]"
@@ -1376,23 +1359,20 @@ function EditorSettings() {
           onChange={(value) => updateEditorSettings({ defaultOpenMode: value })}
         />
       </SettingField>
-      <SettingField label="自动换行" description="长行自动折行显示">
+      <SettingField label="自动换行显示">
         <Switch checked={editor.wordWrap} onChange={(v) => updateEditorSettings({ wordWrap: v })} />
       </SettingField>
-      <SettingField label="行号" description="显示行号">
+      <SettingField label="行号">
         <Switch checked={editor.lineNumbers} onChange={(v) => updateEditorSettings({ lineNumbers: v })} />
       </SettingField>
       <SettingField label="同步滚动" description="编辑 + 预览模式下同步两侧滚动位置">
         <Switch checked={editor.syncScroll} onChange={(v) => updateEditorSettings({ syncScroll: v })} />
       </SettingField>
       <PreviewScrollSettings value={editor.previewScrollDamping} onChange={(previewScrollDamping) => updateEditorSettings({ previewScrollDamping })} />
-      <SettingField label="预览内源码编辑" description="预览模式下按住 Alt 并点击 Markdown 块，可直接编辑该块源码">
+      <SettingField label="预览模式编辑原文" description="按住 Alt 点击内容即可编辑。">
         <Switch checked={editor.inlinePreviewEdit} onChange={(v) => updateEditorSettings({ inlinePreviewEdit: v })} />
       </SettingField>
-      <SettingField label="快捷 AI 自动发送" description="点击编辑区右键菜单中的快捷 AI 操作后立即发送；关闭时仅填入输入框">
-        <Switch checked={editor.autoSendAiShortcut} onChange={(v) => updateEditorSettings({ autoSendAiShortcut: v })} />
-      </SettingField>
-      <SettingField label="自动保存" description={!isTauri() ? "浏览器模式下自动保存不可用" : "编辑后自动保存"}>
+      <SettingField label="编辑后自动保存">
         <Switch checked={isTauri() && editor.autoSave} onChange={(v) => updateEditorSettings({ autoSave: v })} disabled={!isTauri()} />
       </SettingField>
     </div>
@@ -1406,11 +1386,7 @@ function ShortcutSettings() {
   return (
     <div className="w-full pb-6">
       <SectionTitle>快捷键总览</SectionTitle>
-      <div className={`mb-3 rounded-xl border px-3 py-2 text-caption ${
-        conflicts.length > 0 ? 'border-gm-error/30 bg-gm-error/5 text-gm-error' : 'border-gm-border bg-gm-surface-elevated text-gm-text-secondary'
-      }`}>
-        {conflicts.length > 0 ? `发现快捷键冲突：${conflicts.join('；')}` : '当前没有快捷键冲突。第一版仅支持查看，不支持自定义改键。'}
-      </div>
+      {conflicts.length > 0 && <div className="mb-3 rounded-xl border border-gm-error/30 bg-gm-error/5 px-3 py-2 text-caption text-gm-error">发现快捷键冲突：{conflicts.join('；')}</div>}
       <div className="space-y-5">
         {categories.map((category) => (
           <div key={category}>
@@ -1704,62 +1680,23 @@ function GeneralSettings() {
         <>
           <UsageActivity />
           <Sep />
-          <section aria-label="主动关怀">
-            <SectionTitle>主动关怀</SectionTitle>
-            <SettingField label="启用主动关怀">
-              <label>
-                <span className="sr-only">启用主动关怀</span>
-                <Switch checked={proactiveCare.enabled} onChange={(enabled) => updateProactiveCareSettings({ enabled })} />
-              </label>
-            </SettingField>
-            <SettingField
-              label="时长温馨提示"
-              description={usageTracking.enabled ? '根据累计和连续使用时长发送提示。' : '请在上方「使用统计 → 统计设置」中开启记录使用时长。'}
-            >
-              <label>
-                <span className="sr-only">时长温馨提示</span>
-                <Switch
-                  checked={proactiveCare.durationEnabled}
-                  disabled={!proactiveCare.enabled || !usageTracking.enabled}
-                  onChange={(durationEnabled) => updateProactiveCareSettings({ durationEnabled })}
-                />
-              </label>
-            </SettingField>
-            <SettingField label="节日祝福">
-              <label>
-                <span className="sr-only">节日祝福</span>
-                <Switch checked={proactiveCare.holidayEnabled} disabled={!proactiveCare.enabled} onChange={(holidayEnabled) => updateProactiveCareSettings({ holidayEnabled })} />
-              </label>
-            </SettingField>
-            <SettingField label="使用系统通知" description="系统通知不可用时，改用应用内提示。">
-              <label>
-                <span className="sr-only">使用系统通知</span>
-                <Switch checked={proactiveCare.systemNotificationsEnabled} disabled={!proactiveCare.enabled} onChange={(systemNotificationsEnabled) => updateProactiveCareSettings({ systemNotificationsEnabled })} />
-              </label>
-            </SettingField>
-          </section>
-          <Sep />
         </>
       )}
 
       <div data-product-tour="settings-appearance">
       <SectionTitle>外观</SectionTitle>
       <div className="gm-theme-setting py-1.5">
-        <div>
-          <span className="text-body text-gm-text">主题</span>
-          <p className="mt-0.5 text-caption text-gm-text-tertiary">选择后立即应用到编辑器、预览和应用界面</p>
-        </div>
         <ThemeManager />
       </div>
-      <SettingField label="定制光标" description="使用 animal-island-ui 的手作风光标">
+      <SettingField label="定制光标" description="使用手绘风格的光标。">
         <Switch checked={appearance.customCursorEnabled} onChange={(v) => updateAppearanceSettings({ customCursorEnabled: v })} />
       </SettingField>
-      <SettingField label="AI 头像" description="统一使用简约小球，可预览不同工作状态下的动作表现。点击最新已完成回复的头像可随机触发表情动画">
+      <SettingField label="AI 头像" description="点击最新回复的头像可触发表情动画。">
         <Button type="default" size="small" onClick={() => setSpritePreviewOpen(true)}>
           预览小球样式
         </Button>
       </SettingField>
-      <SettingField label="AI 助手内容字号" description="调整对话、阅读成果、阅读提醒和输入框文字大小（12 / 14 / 16 / 18px）">
+      <SettingField label="AI 助手内容字号" description="对话、阅读成果及提醒的文字大小。">
         <SegmentedTabs
           ariaLabel="AI 助手内容字号"
           className="w-[220px]"
@@ -1780,57 +1717,91 @@ function GeneralSettings() {
       </SettingField>
       <StatusDisplaySettings />
       <SectionTitle>动效</SectionTitle>
-      <SettingField label="全屏过渡动画" description="用轻微失焦遮盖全屏尺寸切换；系统启用减少动态效果时会自动跳过">
+      <SettingField label="全屏过渡动画" description="系统启用减少动态效果时自动跳过。">
         <Switch checked={appearance.fullscreenTransitionEnabled} onChange={(v) => updateAppearanceSettings({ fullscreenTransitionEnabled: v })} />
       </SettingField>
-      <SettingField label="全屏选项展开动画" description="边距、主题和背景面板从对应按钮展开；系统启用减少动态效果时会自动跳过">
+      <SettingField label="全屏选项展开动画" description="系统启用减少动态效果时自动跳过。">
         <Switch checked={appearance.fullscreenOptionAnimationEnabled} onChange={(v) => updateAppearanceSettings({ fullscreenOptionAnimationEnabled: v })} />
       </SettingField>
-      <SettingField label="消息动画" description="控制发送消息动画和 AI 回复文字的模糊显现；滚动消息列表会立即结束发送动画">
+      <SettingField label="消息动画" description="启用消息发送与 AI 回复的动画。">
         <Switch checked={appearance.sendMessageAnimationEnabled} onChange={(v) => updateAppearanceSettings({ sendMessageAnimationEnabled: v })} />
       </SettingField>
       </div>
       <Sep />
+      {isTauri() && (
+        <>
+          <section aria-label="温馨提醒">
+            <SectionTitle>温馨提醒</SectionTitle>
+            <SettingField label="启用温馨提醒" description="在适当的时候发送提醒和祝福。">
+              <label>
+                <span className="sr-only">启用温馨提醒</span>
+                <Switch checked={proactiveCare.enabled} onChange={(enabled) => updateProactiveCareSettings({ enabled })} />
+              </label>
+            </SettingField>
+            <div className="ml-2 border-l border-gm-border-subtle pl-4">
+              <SettingField
+                label="使用时长提醒"
+              >
+                <label title={!usageTracking.enabled ? "请在使用统计的设置中开启记录使用时长" : undefined}>
+                  <span className="sr-only">使用时长提醒</span>
+                  <Switch
+                    checked={proactiveCare.durationEnabled}
+                    disabled={!proactiveCare.enabled || !usageTracking.enabled}
+                    onChange={(durationEnabled) => updateProactiveCareSettings({ durationEnabled })}
+                  />
+                </label>
+              </SettingField>
+              <SettingField label="节日祝福">
+                <label>
+                  <span className="sr-only">节日祝福</span>
+                  <Switch checked={proactiveCare.holidayEnabled} disabled={!proactiveCare.enabled} onChange={(holidayEnabled) => updateProactiveCareSettings({ holidayEnabled })} />
+                </label>
+              </SettingField>
+              <SettingField label="使用系统通知">
+                <label>
+                  <span className="sr-only">使用系统通知</span>
+                  <Switch checked={proactiveCare.systemNotificationsEnabled} disabled={!proactiveCare.enabled} onChange={(systemNotificationsEnabled) => updateProactiveCareSettings({ systemNotificationsEnabled })} />
+                </label>
+              </SettingField>
+            </div>
+          </section>
+          <Sep />
+        </>
+      )}
       <SectionTitle>性能与资源</SectionTitle>
-      <SettingField label="性能策略" description={modePerformanceDescription} descriptionClassName="min-h-[54px]">
+      <SettingField label="性能策略" description={modePerformanceDescription}>
         <ModePerformanceSlider
           value={editor.modePerformancePolicy}
           onChange={(modePerformancePolicy) => updateEditorSettings({ modePerformancePolicy })}
         />
       </SettingField>
-      <p className="mb-4 text-caption text-gm-text-tertiary">
-        平衡为推荐默认策略。知识库索引按需初始化时，首次检索可能需要等待；策略不影响已保存的知识库数据。
-      </p>
+      <p className="mb-4 text-caption text-gm-text-tertiary">影响功能预加载、编辑器和预览保留，以及知识库索引初始化。</p>
       <Sep />
-      <Button type="default" block onClick={handleRestoreDefaults}>恢复默认设置</Button>
-      <Sep />
-
       <SectionTitle>数据管理</SectionTitle>
-      <div className="space-y-2 rounded-xl border border-gm-border bg-gm-surface-elevated p-3">
-        <p className="text-caption text-gm-text-secondary">
-          {databaseEnabled
-            ? '普通备份只包含会话、消息和长期记忆，不包含 API Key 等敏感密钥；知识库文档索引可在新设备重新打开工作区后重建。'
-            : '浏览器模式不提供数据库备份、迁移或持久聊天历史；刷新页面会清空本页会话与文件状态。'}
-        </p>
-        <div className="flex flex-wrap gap-2">
+      <SettingField label="备份与恢复" description={databaseEnabled ? '导出或导入数据，不包含 API Key。' : '浏览器模式不支持数据库备份。'}>
+        <div className="flex flex-wrap justify-end gap-2">
           <Button type="default" size="small" disabled={!databaseEnabled} loading={busy} onClick={handleExportBackup}>导出备份</Button>
           <Button type="default" size="small" disabled={!databaseEnabled} loading={busy} onClick={handleImportBackup}>导入备份</Button>
-          <Button type="text" size="small" disabled={!databaseEnabled} loading={busy} onClick={handleClearCandidates}>清空候选记忆</Button>
-          <Button type="text" size="small" disabled={!databaseEnabled} loading={busy} onClick={handleClearSessions}>清空已保存会话</Button>
         </div>
+      </SettingField>
+      <div className="py-2">
+        {isTauri() ? <LegacyMigrationEntry /> : (
+          <SettingField label="旧版数据迁移" description="网页版不支持数据库迁移。"><span /></SettingField>
+        )}
       </div>
-      <Sep />
-
-      <SectionTitle>旧版数据迁移</SectionTitle>
-      {isTauri() ? (
-        <LegacyMigrationEntry />
-      ) : (
-        <div className="rounded-xl border border-gm-border bg-gm-surface-elevated px-3 py-2">
-          <p className="text-caption text-gm-text-secondary">
-            网页版不支持数据库迁移，请使用桌面版。
-          </p>
-        </div>
-      )}
+      <div>
+        <SettingField label="清理数据" description="清空候选记忆或已保存会话。">
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button type="default" size="small" disabled={!databaseEnabled} loading={busy} onClick={handleClearCandidates}>清空候选记忆</Button>
+            <Button type="default" size="small" disabled={!databaseEnabled} loading={busy} onClick={handleClearSessions}>清空已保存会话</Button>
+          </div>
+        </SettingField>
+      </div>
+      <div>
+        <SettingField label="恢复默认设置" description="将设置恢复为默认值。">
+          <Button type="default" size="small" onClick={handleRestoreDefaults}>恢复默认设置</Button>
+        </SettingField>
+      </div>
       <Sep />
 
       <Collapse
@@ -1896,9 +1867,26 @@ export function MemorySettings() {
   const [loading, setLoading] = useState(false)
   const [queryLoading, setQueryLoading] = useState(false)
   const [showForm, setShowForm] = useState(false)
+  const [showMemoryFilters, setShowMemoryFilters] = useState(false)
+  const filterTriggerRef = useRef<HTMLDivElement>(null)
   const [newContent, setNewContent] = useState('')
   const [newCategory, setNewCategory] = useState('preference')
   const normalizedWorkspace = normalizeMemoryScopeKey('project', workspacePath)
+
+  useEffect(() => {
+    if (!showMemoryFilters) return
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      event.stopPropagation()
+      setShowMemoryFilters(false)
+    }
+    window.addEventListener('keydown', handleKeyDown, true)
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown, true)
+      filterTriggerRef.current?.querySelector('button')?.focus()
+    }
+  }, [showMemoryFilters])
 
   const scopeOptions = useMemo(() => {
     if (scopeFilter === 'global') return { scopeType: 'global' as const }
@@ -2076,11 +2064,13 @@ export function MemorySettings() {
   return (
     <div className="w-full pb-6">
       <SectionTitle>长期记忆</SectionTitle>
-      <SettingField label="自动提取记忆" description="从对话中自动提取长期记忆；关闭期间的对话不会加入提取队列">
+      <SettingField label="自动提取记忆">
         <Switch checked={databaseEnabled && autoMemoryExtractionEnabled} onChange={v => updateKnowledgeSettings({ autoMemoryExtractionEnabled: v })} disabled={!databaseEnabled} />
       </SettingField>
-      {databaseEnabled && <MemoryExtractionStatus />}
-      {databaseEnabled && <MemoryExtractionSimulator />}
+      {databaseEnabled && import.meta.env.DEV && <Suspense fallback={null}>
+        {MemoryExtractionStatus && <MemoryExtractionStatus />}
+        {MemoryExtractionSimulator && <MemoryExtractionSimulator />}
+      </Suspense>}
       {!isTauri() && (
         <div className="mb-3 rounded-xl border border-gm-border bg-gm-surface-elevated p-3">
           <p className="text-caption text-gm-text-tertiary">
@@ -2094,6 +2084,9 @@ export function MemorySettings() {
         </div>
         <div className="flex items-center gap-2">
           <Button type="text" size="small" onClick={refresh} disabled={!databaseEnabled || queryLoading}>刷新</Button>
+          <div ref={filterTriggerRef}>
+            <Button type="default" size="small" onClick={() => setShowMemoryFilters(true)} disabled={!databaseEnabled}>筛选记忆</Button>
+          </div>
           <Button type="primary" size="small" onClick={() => setShowForm(!showForm)} disabled={!databaseEnabled}>
             {showForm ? '取消' : '添加记忆'}
           </Button>
@@ -2232,11 +2225,18 @@ export function MemorySettings() {
         </div>
       )}
 
-      <div className="mb-4 space-y-3 rounded-xl border border-gm-border bg-gm-surface-elevated p-3">
+      {showMemoryFilters && createPortal(
+        <div className="gm-settings-mask gm-ai-shortcut-dialog-mask fixed inset-0 z-[1100] flex items-center justify-center p-4" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowMemoryFilters(false) }}>
+          <div className="gm-settings-modal gm-ai-shortcut-dialog-panel w-full max-w-[560px]">
+            <div role="dialog" aria-modal="true" aria-labelledby="memory-filter-title" className="max-h-[calc(100vh-32px)] overflow-y-auto">
+              <div className="flex items-center justify-between border-b border-gm-border-subtle pb-3">
+                <h2 id="memory-filter-title" className="text-heading font-bold text-gm-text">筛选记忆</h2>
+                <button type="button" autoFocus aria-label="关闭筛选记忆" onClick={() => setShowMemoryFilters(false)} className="rounded-lg px-2 py-1 text-body text-gm-text-secondary hover:bg-gm-surface-hover">×</button>
+              </div>
+              <div className="space-y-4 py-4">
         <div>
           <div className="mb-2 flex items-baseline gap-2">
             <span className="text-caption font-bold text-gm-text">作用域</span>
-            <span className="text-micro text-gm-text-tertiary">先选择记忆所属范围</span>
           </div>
           <div className="flex flex-wrap gap-2" role="group" aria-label="按记忆作用域筛选">
             {(['all', 'global', 'project'] as const).map((scope) => (
@@ -2262,10 +2262,9 @@ export function MemorySettings() {
           </div>
         </div>
 
-        <div className="border-t border-gm-border-subtle pt-3">
+        <div>
           <div className="mb-2 flex items-baseline gap-2">
             <span className="text-caption font-bold text-gm-text">记忆类型</span>
-            <span className="text-micro text-gm-text-tertiary">在当前作用域内继续筛选</span>
           </div>
           <div className="flex flex-wrap gap-2" role="group" aria-label="按记忆类型筛选">
             {categories.map((cat) => (
@@ -2289,7 +2288,14 @@ export function MemorySettings() {
             ))}
           </div>
         </div>
-      </div>
+              </div>
+              <div className="flex justify-end gap-2 border-t border-gm-border-subtle pt-3">
+                <Button type="default" onClick={() => setShowMemoryFilters(false)}>完成</Button>
+              </div>
+            </div>
+          </div>
+        </div>, document.body,
+      )}
 
       {memories.length === 0 ? (
         <div className="text-center py-8 text-caption text-gm-text-tertiary">

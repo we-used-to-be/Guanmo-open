@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 330" role="img" aria-labelledby="title desc">
+<title id="title">观墨 AI 如何处理问题</title>
+<desc id="desc">问题和上下文先经过规则判断，意图不明确时可使用模型辅助，再进入直接回答或 Agent 工具流程，最终返回可供核对的结果。</desc>
+<rect width="1000" height="330" rx="24" fill="#f7f6f3"/>
+<g font-family="Microsoft YaHei, Noto Sans SC, sans-serif" fill="#242630">
+<text x="38" y="45" font-size="21" font-weight="700">AI 如何处理你的问题</text>
+<g fill="#fff" stroke="#dddde4" stroke-width="1.5">
+<rect x="38" y="106" width="170" height="90" rx="14"/>
+<rect x="258" y="106" width="188" height="90" rx="14"/>
+<rect x="510" y="72" width="198" height="68" rx="14"/>
+<rect x="510" y="166" width="198" height="68" rx="14"/>
+<rect x="772" y="106" width="190" height="90" rx="14"/>
+</g>
+<g fill="none" stroke="#8c829f" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+<path d="M208 151h42m-8-6 8 6-8 6"/>
+<path d="M446 151h26v-45h30m-8-6 8 6-8 6"/>
+<path d="M472 151v49h30m-8-6 8 6-8 6"/>
+<path d="M708 106h30v45h26m-8-6 8 6-8 6"/>
+<path d="M708 200h30v-49"/>
+</g>
+<g text-anchor="middle">
+<text x="123" y="141" font-size="16" font-weight="700">你的问题</text><text x="123" y="166" font-size="12" fill="#6f7180">包含已添加的上下文</text>
+<text x="352" y="137" font-size="16" font-weight="700">识别意图与范围</text><text x="352" y="160" font-size="12" fill="#6f7180">规则判断，必要时模型辅助</text>
+<text x="609" y="101" font-size="16" font-weight="700">直接回答</text><text x="609" y="122" font-size="12" fill="#6f7180">可按需查找记忆或知识库</text>
+<text x="609" y="195" font-size="16" font-weight="700">Agent 执行</text><text x="609" y="216" font-size="12" fill="#6f7180">核验条件后按需使用工具</text>
+<text x="867" y="141" font-size="16" font-weight="700">查看结果</text><text x="867" y="166" font-size="12" fill="#6f7180">核对来源、执行与确认</text>
+</g>
+<text x="38" y="285" font-size="13" fill="#6f7180">模型辅助受设置及触发条件限制；工具可用性取决于权限、配置和当前资料。</text>
+</g></svg>

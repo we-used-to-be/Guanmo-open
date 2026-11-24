@@ -6,7 +6,7 @@ describe('preview scroll settings', () => {
   it('expands the sample and changes the damping immediately', () => {
     const onChange = vi.fn()
     render(<PreviewScrollSettings value={90} onChange={onChange} />)
-    const toggle = screen.getByRole('button', { name: '预览滚动手感' })
+    const toggle = screen.getByRole('button', { name: '预览模式滚动手感' })
     expect(toggle).toHaveAttribute('aria-expanded', 'false')
     const slider = screen.getByRole('slider', { name: '预览滚动缓动' })
     expect(slider).toHaveValue('90')

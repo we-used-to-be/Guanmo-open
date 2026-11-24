@@ -32,7 +32,7 @@ import type {
 } from '@/services/ai/types'
 import { resolveStoredSourceReferences, type SourceReferenceId } from '@/services/ai/sourceReferences'
 import { buildOriginalSelections, type OriginalSelectionSnapshot } from '@/services/originalSelections'
-import { addFileContextTag, addSelectionContextTag, AI_SHORTCUT_SUBMIT_EVENT } from '@/services/aiContext'
+import { addFileContextTag, addSelectionContextTag, AI_SHORTCUT_SUBMIT_EVENT, clearPendingAiShortcut, hasPendingAiShortcut } from '@/services/aiContext'
 import {
   consumePendingPanelNavigation,
   OPEN_AI_CHAT_EVENT,
@@ -757,6 +757,7 @@ export function AiPanel({ fullscreenDragHandleProps, productTourActive = false }
 
   useEffect(() => {
     const handleShortcutSubmit = () => {
+      clearPendingAiShortcut()
       if (panelView !== 'chat') flushSync(() => setPanelView('chat'))
       handleSend()
     }
@@ -766,11 +767,10 @@ export function AiPanel({ fullscreenDragHandleProps, productTourActive = false }
 
   // 挂载时检查是否有待发送的快捷提问（解决首次使用时事件监听器未注册的问题）
   useEffect(() => {
-    const chatState = useChatStore.getState()
-    if (chatState.draftInput.trim() && useSettingsStore.getState().editor.autoSendAiShortcut) {
+    if (hasPendingAiShortcut()) {
       // 延迟发送，确保事件监听器已注册
       const timer = window.setTimeout(() => {
-        window.dispatchEvent(new Event(AI_SHORTCUT_SUBMIT_EVENT))
+        if (hasPendingAiShortcut()) window.dispatchEvent(new Event(AI_SHORTCUT_SUBMIT_EVENT))
       }, 100)
       return () => window.clearTimeout(timer)
     }

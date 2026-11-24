@@ -173,7 +173,7 @@ describe('bounded Direct core tools', () => {
   })
 
   it('preserves the rollback and unavailable-host zero-tool paths', async () => {
-    expect(resolveRouterConfig({ coreToolsEnabled: false }).coreToolsEnabled).toBe(false)
+    expect(resolveRouterConfig({ coreToolsEnabled: false }).coreToolsEnabled).toBe(true)
     expect(resolveRouterConfig().coreToolsEnabled).toBe(true)
     for (const enabled of [false, true]) {
       mocks.eligibility.desktop = false

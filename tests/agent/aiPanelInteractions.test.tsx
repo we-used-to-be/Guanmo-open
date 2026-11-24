@@ -518,7 +518,7 @@ describe('AI 面板视图返回', () => {
     expect(region).toBeInTheDocument()
   })
 
-  it('关闭自动发送时快捷提问也会切到聊天并保留草稿', () => {
+  it('旧设置关闭自动发送时快捷提问仍会发送', () => {
     vi.useFakeTimers()
     useSettingsStore.getState().updateEditorSettings({ autoSendAiShortcut: false })
     render(<AiPanel />)
@@ -526,8 +526,18 @@ describe('AI 面板视图返回', () => {
     act(() => setAiShortcutPrompt('解释选中文本'))
     act(() => vi.runOnlyPendingTimers())
     expect(screen.getByText('AI 助手')).toBeVisible()
-    expect(useChatStore.getState().draftInput).toBe('解释选中文本')
+    expect(useChatStore.getState().draftInput).toBe('')
+    expect(aiChat.sendMessage).toHaveBeenCalledTimes(1)
+    useChatStore.getState().setDraftInput('')
+  })
+
+  it('打开助手时保留普通草稿，不自动发送', () => {
+    vi.useFakeTimers()
+    useChatStore.getState().setDraftInput('尚未发送的草稿')
+    render(<AiPanel />)
+    act(() => vi.runOnlyPendingTimers())
     expect(aiChat.sendMessage).not.toHaveBeenCalled()
+    expect(useChatStore.getState().draftInput).toBe('尚未发送的草稿')
     useChatStore.getState().setDraftInput('')
   })
 

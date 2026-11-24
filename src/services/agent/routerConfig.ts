@@ -34,11 +34,11 @@ export function resolveRouterConfig(value?: Partial<RouterConfig>): RouterConfig
   }
   return {
     enabled: typeof value?.enabled === 'boolean' ? value.enabled : DEFAULT_ROUTER_CONFIG.enabled,
-    coreToolsEnabled: typeof value?.coreToolsEnabled === 'boolean' ? value.coreToolsEnabled : DEFAULT_ROUTER_CONFIG.coreToolsEnabled,
+    coreToolsEnabled: true,
     model: typeof value?.model === 'string' ? value.model.trim().slice(0, 128) : '',
-    timeoutMs: bounded('timeoutMs', 100, 3000),
+    timeoutMs: DEFAULT_ROUTER_CONFIG.timeoutMs,
     conflictMinScore: bounded('conflictMinScore', 1, 10),
-    conflictMargin: bounded('conflictMargin', 0, 3),
+    conflictMargin: DEFAULT_ROUTER_CONFIG.conflictMargin,
     maxCategories: bounded('maxCategories', 1, 3),
     maxQueryChars: bounded('maxQueryChars', 100, 1000),
     maxOutputTokens: bounded('maxOutputTokens', 80, 256),

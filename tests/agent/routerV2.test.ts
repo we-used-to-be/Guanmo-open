@@ -277,7 +277,8 @@ describe('Compatibility and anonymous diagnostics', () => {
   })
   it('normalizes old or malformed settings without clearing them', () => {
     expect(resolveRouterConfig()).toEqual(DEFAULT_ROUTER_CONFIG)
-    expect(resolveRouterConfig({ timeoutMs: NaN, conflictMargin: 50, enabled: false })).toMatchObject({ timeoutMs: 1200, conflictMargin: 3, enabled: false })
+    expect(resolveRouterConfig({ timeoutMs: NaN, conflictMargin: 50, enabled: false })).toMatchObject({ timeoutMs: 1200, conflictMargin: 1, enabled: false })
+    expect(resolveRouterConfig({ timeoutMs: 3000, conflictMargin: 0 })).toMatchObject({ timeoutMs: 1200, conflictMargin: 1 })
   })
   it('keeps bounded numeric diagnostics and supports labelled offline evaluation', () => {
     for (let i = 0; i < 205; i++) recordRoutingMetric({ source: 'rules', mode: 'direct', durationMs: i, candidateCount: 0 })

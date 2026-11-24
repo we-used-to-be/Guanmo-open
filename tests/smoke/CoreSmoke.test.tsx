@@ -277,9 +277,9 @@ describe('Core Smoke（真实 Desktop React Tree，隔离原生 I/O）', () => {
     await checkpoint(() => expect(screen.getByRole('tab', { name: /通用/ })).toBeVisible())
     await user.click(screen.getByRole('tab', { name: /通用/ }))
 
-    const care = within(await screen.findByRole('region', { name: '主动关怀' }))
-    const master = care.getByRole('switch', { name: '启用主动关怀' })
-    const duration = care.getByRole('switch', { name: '时长温馨提示' })
+    const care = within(await screen.findByRole('region', { name: '温馨提醒' }))
+    const master = care.getByRole('switch', { name: '启用温馨提醒' })
+    const duration = care.getByRole('switch', { name: '使用时长提醒' })
     const holiday = care.getByRole('switch', { name: '节日祝福' })
     const notifications = care.getByRole('switch', { name: '使用系统通知' })
     await user.click(screen.getByLabelText('统计设置'))
@@ -291,7 +291,7 @@ describe('Core Smoke（真实 Desktop React Tree，隔离原生 I/O）', () => {
     await user.click(tracking)
     await checkpoint(() => {
       expect(duration).toBeDisabled()
-      expect(care.getByText(/开启记录使用时长/)).toBeVisible()
+      expect(duration.parentElement).toHaveAttribute('title', '请在使用统计的设置中开启记录使用时长')
       expect(holiday).toBeEnabled()
       expect(notifications).toBeEnabled()
     })

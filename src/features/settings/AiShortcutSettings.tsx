@@ -142,7 +142,7 @@ export function AiShortcutSettings() {
         <div>
           <h3 className="text-micro font-bold uppercase tracking-wider text-gm-text-tertiary">选区 AI 快捷操作</h3>
           <p className="mt-1 text-caption text-gm-text-secondary">
-            用于源码编辑器与 Markdown 预览区的选区右键菜单，命令会沿用当前 AI 路由和自动发送设置。
+            选中文字后右键使用，操作会自动发送给 AI。
           </p>
         </div>
         <div className="flex flex-wrap gap-2">

@@ -158,7 +158,9 @@ describe('MemorySettings', () => {
     render(<MemorySettings />)
     await screen.findByText('匿名分页记忆')
 
+    await userEvent.click(screen.getByRole('button', { name: '筛选记忆' }))
     await userEvent.click(screen.getByRole('button', { name: '当前项目' }))
+    await userEvent.click(screen.getByRole('button', { name: '完成' }))
     await waitFor(() => {
       expect(mockLoadMemoryPage).toHaveBeenCalledWith(expect.objectContaining({
         statuses: ['active'],
