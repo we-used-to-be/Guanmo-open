@@ -3,7 +3,7 @@ import { loadSetting, persistSetting } from '@/services/database/persistence'
 import { checkpointUsageTracking, getLocalDateKey, getUsageSnapshot, queryUsageTodayWithPending, subscribeUsageSnapshot } from '@/services/usageTracking'
 import { toast } from '@/services/toast'
 import { useSettingsStore } from '@/stores/settingsStore'
-import { getHolidayRuleForDateKey, HOLIDAY_RULES } from './proactiveCareHolidays'
+import { getHolidayRulesForDateKey, HOLIDAY_RULES } from './proactiveCareHolidays'
 import {
   CONTINUOUS_USE_RULE,
   getReachedDurationRules,
@@ -293,22 +293,14 @@ async function processSnapshot(
     if (!state.consumedRuleIds.includes(rule.id)) state.consumedRuleIds.push(rule.id)
   }
   const settings = useSettingsStore.getState().proactiveCare
-  const holidayRule = settings.enabled && settings.holidayEnabled
-    ? getHolidayRuleForDateKey(state.dateKey)
-    : null
-  const selectedHoliday = holidayRule && !state.consumedRuleIds.includes(holidayRule.id) ? holidayRule : null
-  if (selectedHoliday && !state.consumedRuleIds.includes(selectedHoliday.id)) {
-    state.consumedRuleIds.push(selectedHoliday.id)
-  }
+  const selectedHolidays = settings.enabled && settings.holidayEnabled
+    ? getHolidayRulesForDateKey(state.dateKey).filter((rule) => !state!.consumedRuleIds.includes(rule.id))
+    : []
   const selectedDuration = selectHighestPriorityRule(durationCandidates)
   const durationCoolingDown = state.lastDurationNoticeAt !== null
     && now < state.lastDurationNoticeAt + DURATION_NOTICE_COOLDOWN_MS
   const showDuration = selectedDuration !== null && !durationCoolingDown
 
-  if (selectedHoliday) {
-    state.lastMessageByRule[selectedHoliday.id] = selectCareMessage(selectedHoliday, state.lastMessageByRule[selectedHoliday.id] ?? null)
-    state.dailyNoticeCount += 1
-  }
   if (showDuration && selectedDuration) {
     state.lastMessageByRule[selectedDuration.id] = selectCareMessage(selectedDuration, state.lastMessageByRule[selectedDuration.id] ?? null)
     state.lastDurationNoticeAt = now
@@ -316,8 +308,13 @@ async function processSnapshot(
   }
 
   await saveState()
-  if (selectedHoliday && token === activeGeneration) {
-    await showCareNotice(selectedHoliday, state.lastMessageByRule[selectedHoliday.id] ?? '', token)
+  for (const holiday of selectedHolidays) {
+    if (!state || token !== activeGeneration) return
+    state.consumedRuleIds.push(holiday.id)
+    state.lastMessageByRule[holiday.id] = selectCareMessage(holiday, state.lastMessageByRule[holiday.id] ?? null)
+    state.dailyNoticeCount += 1
+    await saveState()
+    await showCareNotice(holiday, state.lastMessageByRule[holiday.id] ?? '', token)
   }
   if (showDuration && selectedDuration && token === activeGeneration) {
     await showCareNotice(selectedDuration, state.lastMessageByRule[selectedDuration.id] ?? '', token)
@@ -355,8 +352,8 @@ function startHolidayDateMonitor(token: number): () => void {
     const dateKey = getCareDateKey()
     if (dateKey === state.dateKey) {
       const settings = useSettingsStore.getState().proactiveCare
-      const holidayRule = getHolidayRuleForDateKey(dateKey)
-      if (!settings.enabled || !settings.holidayEnabled || !holidayRule || state.consumedRuleIds.includes(holidayRule.id)) return
+      const holidays = getHolidayRulesForDateKey(dateKey)
+      if (!settings.enabled || !settings.holidayEnabled || !holidays.some((rule) => !state!.consumedRuleIds.includes(rule.id))) return
     }
     const snapshot = getUsageSnapshot()
     enqueue(() => processSnapshot({ ...snapshot, capturedMsByDate: new Map() }, token))
@@ -501,7 +498,7 @@ async function initialize(token: number): Promise<void> {
       }
       const getDebugState = () => {
         const now = Date.now()
-        const holidayRule = state ? getHolidayRuleForDateKey(state.dateKey) : null
+        const holidays = state ? getHolidayRulesForDateKey(state.dateKey) : []
         return {
           todayUsageMs,
           continuousMs: state
@@ -511,8 +508,7 @@ async function initialize(token: number): Promise<void> {
           pausedForMs: state?.pausedAt == null ? 0 : Math.max(0, now - state.pausedAt),
           dateKey: state?.dateKey ?? null,
           simulatedDate: debugDateKey,
-          holidayId: holidayRule?.id ?? null,
-          holidayConsumed: holidayRule !== null && state?.consumedRuleIds.includes(holidayRule.id) === true,
+          holidays: holidays.map((rule) => ({ id: rule.id, consumed: state?.consumedRuleIds.includes(rule.id) === true })),
           consumedRuleIds: state?.consumedRuleIds ?? [],
           lastDurationNoticeAt: state?.lastDurationNoticeAt,
           cooldownRemainingMs: state?.lastDurationNoticeAt == null
@@ -540,9 +536,9 @@ async function initialize(token: number): Promise<void> {
         }),
         'care.resetHoliday': () => runDebug(async () => {
           if (!state) throw new Error('care_invalid_state')
-          const holidayRule = getHolidayRuleForDateKey(state.dateKey)
-          if (!holidayRule) return getDebugState()
-          state.consumedRuleIds = state.consumedRuleIds.filter((id) => id !== holidayRule.id)
+          const holidays = getHolidayRulesForDateKey(state.dateKey)
+          if (!holidays.length) return getDebugState()
+          state.consumedRuleIds = state.consumedRuleIds.filter((id) => !holidays.some((rule) => rule.id === id))
           await saveState()
           await processSnapshot({ ...getUsageSnapshot(), capturedMsByDate: new Map() }, token)
           return getDebugState()

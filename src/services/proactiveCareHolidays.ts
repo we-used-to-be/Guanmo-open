@@ -4,6 +4,7 @@ type HolidayDate =
   | { kind: 'lunar-day'; month: number; day: number }
   | { kind: 'lunar-new-years-eve' }
   | { kind: 'gregorian-day'; month: number; day: number }
+  | { kind: 'annual-map' }
 
 export interface ProactiveCareHolidayRule extends ProactiveCareRule {
   id: Extract<ProactiveCareRuleId, `holiday-${string}`>
@@ -101,115 +102,72 @@ export const HOLIDAY_RULES: readonly ProactiveCareHolidayRule[] = [
       '又是一年除夕夜，愿你放下忙碌，安心迎接新的一年。',
     ],
   },
+  {
+    id: 'holiday-qingming',
+    priority: 15,
+    date: { kind: 'annual-map' },
+    messages: [
+      '清明时节，春风轻拂。愿思念有所寄托，岁月温柔如初。',
+      '又是一年清明，愿故人安息，生者安康，心中常有温暖。',
+      '清明春意浓，微风寄思念。愿岁月静好，心中常暖。',
+    ],
+  },
+  {
+    id: 'holiday-winter-solstice',
+    priority: 15,
+    date: { kind: 'annual-map' },
+    messages: [
+      '冬至到了。过了今天，白昼就会一点点变长。',
+      '今天冬至。饺子也好，汤圆也好，趁热吃就好。',
+      '冬至安康。天冷的时候，一碗热汤正好。',
+    ],
+  },
 ] as const
 
-// ICU's Chinese calendar places the 2027 lunar new year and Lantern Festival one
-// Gregorian day late in some runtimes. Pin the verified 2027 dates and adjacent
-// false positives so holiday reminders remain consistent across WebView versions.
-const VERIFIED_GREGORIAN_OVERRIDES: Record<string, ProactiveCareHolidayRule['id'] | null> = {
-  '2027-02-05': 'holiday-lunar-new-years-eve',
-  '2027-02-06': 'holiday-lunar-new-year',
-  '2027-02-07': null,
-  '2027-02-20': 'holiday-lantern-festival',
-  '2027-02-21': null,
-  '2027-06-09': 'holiday-dragon-boat',
-  '2027-09-15': 'holiday-mid-autumn',
-  '2027-10-08': 'holiday-double-ninth',
+
+// 香港天文台公历与农历对照表：https://www.hko.gov.hk/sc/gts/time/conversion.htm
+// 每年续表时逐项核对正月、正五月、正八月、正九月、除夕及两个节气。
+// 字段顺序为除夕、春节、元宵、端午、中秋、重阳、清明、冬至。
+const annualIds = [
+  'holiday-lunar-new-years-eve', 'holiday-lunar-new-year', 'holiday-lantern-festival',
+  'holiday-dragon-boat', 'holiday-mid-autumn', 'holiday-double-ninth',
+  'holiday-qingming', 'holiday-winter-solstice',
+] as const
+
+export const HOLIDAY_DATE_MAP: Record<number, readonly string[]> = {
+  2025: ['01-28', '01-29', '02-12', '05-31', '10-06', '10-29', '04-04', '12-21'],
+  2026: ['02-16', '02-17', '03-03', '06-19', '09-25', '10-18', '04-05', '12-22'],
+  2027: ['02-05', '02-06', '02-20', '06-09', '09-15', '10-08', '04-05', '12-22'],
+  2028: ['01-25', '01-26', '02-09', '05-28', '10-03', '10-26', '04-04', '12-21'],
+  2029: ['02-12', '02-13', '02-27', '06-16', '09-22', '10-16', '04-04', '12-21'],
+  2030: ['02-02', '02-03', '02-17', '06-05', '09-12', '10-05', '04-05', '12-22'],
+  2031: ['01-22', '01-23', '02-06', '06-24', '10-01', '10-24', '04-05', '12-22'],
 }
 
-let chineseCalendarFormatter: Intl.DateTimeFormat | null | undefined
+let warnedExpired = false
 
-function getChineseCalendarFormatter(): Intl.DateTimeFormat | null {
-  if (chineseCalendarFormatter !== undefined) return chineseCalendarFormatter
-  try {
-    const formatter = new Intl.DateTimeFormat('en-u-ca-chinese', {
-      calendar: 'chinese',
-      month: 'numeric',
-      day: 'numeric',
-      timeZone: 'UTC',
-    })
-    chineseCalendarFormatter = formatter.resolvedOptions().calendar === 'chinese' ? formatter : null
-  } catch {
-    chineseCalendarFormatter = null
-  }
-  return chineseCalendarFormatter
-}
-
-interface LunarDateParts {
-  month: number
-  day: number
-  isLeapMonth: boolean
-}
-
-function parseDateKey(dateKey: string): Date | null {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateKey)
-  if (!match) return null
-  const year = Number(match[1])
-  const month = Number(match[2])
-  const day = Number(match[3])
-  if (year < 1900 || month < 1 || month > 12 || day < 1 || day > 31) return null
+export function getHolidayRulesForDateKey(dateKey: string): ProactiveCareHolidayRule[] {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) return []
+  const [year, month, day] = dateKey.split('-').map(Number)
   const date = new Date(Date.UTC(year, month - 1, day, 12))
-  return date.toISOString().slice(0, 10) === dateKey ? date : null
-}
-
-function getLunarDateParts(date: Date): LunarDateParts | null {
-  const formatter = getChineseCalendarFormatter()
-  if (!formatter) return null
-  try {
-    const parts = formatter.formatToParts(date)
-    const monthValue = parts.find((part) => part.type === 'month')?.value ?? ''
-    const dayValue = parts.find((part) => part.type === 'day')?.value ?? ''
-    const monthMatch = /^(\d{1,2})(bis)?$/i.exec(monthValue)
-    const day = Number(dayValue)
-    if (!monthMatch || !Number.isInteger(day) || day < 1 || day > 30) return null
-    const month = Number(monthMatch[1])
-    if (month < 1 || month > 12) return null
-    return { month, day, isLeapMonth: Boolean(monthMatch[2]) }
-  } catch {
-    return null
+  if (year < 1900 || date.toISOString().slice(0, 10) !== dateKey) return []
+  if (year > 2031 && !warnedExpired) {
+    warnedExpired = true
+    console.warn('[ProactiveCare] 节日日期表已过期，请续表')
   }
-}
-
-/** Resolve one holiday from a local Gregorian YYYY-MM-DD key. */
-export function getHolidayRuleForDateKey(dateKey: string): ProactiveCareHolidayRule | null {
-  if (Object.prototype.hasOwnProperty.call(VERIFIED_GREGORIAN_OVERRIDES, dateKey)) {
-    const ruleId = VERIFIED_GREGORIAN_OVERRIDES[dateKey]
-    return ruleId ? HOLIDAY_RULES.find((rule) => rule.id === ruleId) ?? null : null
-  }
-
-  const date = parseDateKey(dateKey)
-  if (!date) return null
-
-  const gregorianMonth = date.getUTCMonth() + 1
-  const gregorianDay = date.getUTCDate()
-  const gregorianHoliday = HOLIDAY_RULES.find((rule) => (
-    rule.date.kind === 'gregorian-day'
-    && rule.date.month === gregorianMonth
-    && rule.date.day === gregorianDay
-  ))
-  if (gregorianHoliday) return gregorianHoliday
-
-  const lunarDate = getLunarDateParts(date)
-  if (!lunarDate) return null
-
-  for (const rule of HOLIDAY_RULES) {
-    if (rule.date.kind === 'gregorian-day') continue
-    if (rule.date.kind === 'lunar-new-years-eve') {
-      const nextDate = new Date(date.getTime() + 24 * 60 * 60 * 1000)
-      const nextLunarDate = getLunarDateParts(nextDate)
-      if (
-        lunarDate.month === 12
-        && nextLunarDate?.month === 1
-        && nextLunarDate.day === 1
-        && !nextLunarDate.isLeapMonth
-      ) return rule
-      continue
+  const dates = HOLIDAY_DATE_MAP[year]
+  return HOLIDAY_RULES.filter((rule) => {
+    if (rule.date.kind === 'gregorian-day') {
+      return rule.date.month === month && rule.date.day === day
     }
-    if (
-      !lunarDate.isLeapMonth
-      && lunarDate.month === rule.date.month
-      && lunarDate.day === rule.date.day
-    ) return rule
-  }
-  return null
+    const index = annualIds.indexOf(rule.id as typeof annualIds[number])
+    return index >= 0 && dates?.[index] === dateKey.slice(5)
+  }).sort((a, b) => {
+    const fixedOrder = Number(b.date.kind === 'gregorian-day') - Number(a.date.kind === 'gregorian-day')
+    return fixedOrder || a.id.localeCompare(b.id, 'en')
+  })
+}
+
+export function getHolidayRuleForDateKey(dateKey: string): ProactiveCareHolidayRule | null {
+  return getHolidayRulesForDateKey(dateKey)[0] ?? null
 }

@@ -7,8 +7,7 @@ interface CareDebugSnapshot {
   pausedForMs: number
   dateKey: string | null
   simulatedDate: string | null
-  holidayId: string | null
-  holidayConsumed: boolean
+  holidays: { id: string; consumed: boolean }[]
   consumedRuleIds: string[]
   lastDurationNoticeAt: number | null
   cooldownRemainingMs: number
@@ -31,6 +30,8 @@ const HOLIDAY_LABELS: Record<string, string> = {
   'holiday-mid-autumn': '中秋节',
   'holiday-double-ninth': '重阳节',
   'holiday-lunar-new-years-eve': '除夕',
+  'holiday-qingming': '清明',
+  'holiday-winter-solstice': '冬至',
 }
 
 const RULE_LABELS: Record<string, string> = {
@@ -99,7 +100,7 @@ export function ProactiveCareDebugControls() {
   const publishBackgroundSnapshot = useCallback((next: CareDebugSnapshot) => {
     const previous = snapshotRef.current
     if (!previous) {
-      const holiday = next.holidayId ? HOLIDAY_LABELS[next.holidayId] ?? next.holidayId : '无节日'
+      const holiday = next.holidays.map((holiday) => HOLIDAY_LABELS[holiday.id] ?? holiday.id).join('、') || '无节日'
       const cooldown = next.cooldownRemainingMs > 0 ? `冷却 ${formatDuration(next.cooldownRemainingMs)}` : '未冷却'
       appendLog(`调试状态已连接：累计 ${formatDuration(next.todayUsageMs)} · 连续 ${formatDuration(next.continuousMs)} · ${cooldown} · ${next.dateKey ?? '日期未知'} · ${holiday}`)
     } else {
@@ -163,7 +164,7 @@ export function ProactiveCareDebugControls() {
       snapshotRef.current = next
       setSnapshot(next)
       setMessage(successMessage)
-      const holiday = next.holidayId ? HOLIDAY_LABELS[next.holidayId] ?? next.holidayId : '无节日'
+      const holiday = next.holidays.map((holiday) => HOLIDAY_LABELS[holiday.id] ?? holiday.id).join('、') || '无节日'
       const durationRules = next.consumedRuleIds.filter((id) => id.startsWith('usage-duration-') || id === 'continuous-use-50m')
       const cooldown = next.cooldownRemainingMs > 0 ? `冷却 ${formatDuration(next.cooldownRemainingMs)}` : '未冷却'
       appendLog(`${successMessage} · 累计 ${formatDuration(next.todayUsageMs)} · 连续 ${formatDuration(next.continuousMs)} · ${cooldown} · ${holiday}${durationRules.length > 0 ? ` · 已处理 ${durationRules.map((id) => RULE_LABELS[id] ?? id).join('、')}` : ''}`, 'success')
@@ -179,7 +180,7 @@ export function ProactiveCareDebugControls() {
 
   const simulatedTotalMs = Number(totalMinutes) * 60_000
   const simulatedContinuousMs = Number(continuousMinutes) * 60_000
-  const recognizedHoliday = snapshot?.holidayId ? HOLIDAY_LABELS[snapshot.holidayId] ?? snapshot.holidayId : null
+  const recognizedHoliday = snapshot?.holidays.map((holiday) => `${HOLIDAY_LABELS[holiday.id] ?? holiday.id}（${holiday.consumed ? '已处理' : '尚未处理'}）`).join('、') || null
   const currentDate = snapshot?.dateKey ?? localDateKey()
 
   return (
@@ -223,7 +224,7 @@ export function ProactiveCareDebugControls() {
             <div>
               <div className="text-[12px] font-medium text-gm-text">节日日期</div>
               <div className="mt-1 text-[10px] text-gm-text-muted">
-                {recognizedHoliday ? `识别为${recognizedHoliday}${snapshot?.holidayConsumed ? ' · 当日已处理' : ' · 尚未处理'}` : '所选日期没有节日祝福'}
+                {recognizedHoliday ? `识别为${recognizedHoliday}` : '所选日期没有节日祝福'}
               </div>
             </div>
             <div className="flex flex-wrap items-center gap-2">

@@ -251,6 +251,37 @@ describe('proactive care runtime', () => {
     stopRuntime = null
   })
 
+  it('shows both holidays and only the unconsumed holiday after restart', async () => {
+    mocks.dateKey = '2031-10-01'
+    const runtime = await import('@/services/proactiveCareRuntime')
+    stopRuntime = await runtime.startProactiveCareRuntime()
+    await vi.waitFor(() => expect(mocks.toastShow).toHaveBeenCalledTimes(2))
+    expect(mocks.toastShow.mock.calls.map((call) => call[0].id)).toEqual([
+      'proactive-care:holiday-national-day:2031-10-01',
+      'proactive-care:holiday-mid-autumn:2031-10-01',
+    ])
+    stopRuntime()
+    stopRuntime = null
+    mocks.toastShow.mockClear()
+    mocks.storedState = { ...savedSession(0, Date.now(), mocks.dateKey), consumedRuleIds: ['holiday-national-day'] }
+    stopRuntime = await runtime.startProactiveCareRuntime()
+    await vi.waitFor(() => expect(mocks.toastShow).toHaveBeenCalledTimes(1))
+    expect(mocks.toastShow.mock.calls[0][0].id).toContain('holiday-mid-autumn')
+    window.dispatchEvent(new Event('focus'))
+    await settleRuntimeQueue()
+    expect(mocks.toastShow).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([true, false])('delivers both holidays using available notification channel: %s', async (available) => {
+    mocks.dateKey = '2031-10-01'
+    mocks.settings.proactiveCare.systemNotificationsEnabled = true
+    mocks.windowsNotificationStatus.registered = available
+    const runtime = await import('@/services/proactiveCareRuntime')
+    stopRuntime = await runtime.startProactiveCareRuntime()
+    const delivery = available ? mocks.windowsNotificationShow : mocks.toastShow
+    await vi.waitFor(() => expect(delivery).toHaveBeenCalledTimes(2))
+  })
+
   it('does not repeat a holiday already consumed earlier that day', async () => {
     mocks.dateKey = '2026-02-17'
     mocks.storedState = {

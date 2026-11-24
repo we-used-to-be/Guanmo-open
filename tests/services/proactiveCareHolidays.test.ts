@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { getHolidayRuleForDateKey } from '@/services/proactiveCareHolidays'
+import { getHolidayRuleForDateKey, getHolidayRulesForDateKey, HOLIDAY_DATE_MAP } from '@/services/proactiveCareHolidays'
 
 describe('proactive care holiday rules', () => {
   it.each([
@@ -47,6 +47,21 @@ describe('proactive care holiday rules', () => {
     expect(getHolidayRuleForDateKey('2026-10-19')).toBeNull()
     expect(getHolidayRuleForDateKey('2025-07-29')).toBeNull()
     expect(getHolidayRuleForDateKey('1903-06-29')).toBeNull()
+  })
+
+  it('covers every maintained year and reports collisions in stable order', () => {
+    expect(new Date().getFullYear(), '节日日期表即将到期，请续表').toBeLessThan(2031)
+    for (let year = 2025; year <= 2031; year++) {
+      expect(HOLIDAY_DATE_MAP[year]).toHaveLength(8)
+      for (const date of HOLIDAY_DATE_MAP[year]) {
+        expect(getHolidayRulesForDateKey(`${year}-${date}`).length).toBeGreaterThan(0)
+      }
+    }
+    expect(getHolidayRulesForDateKey('2031-10-01').map((rule) => rule.id))
+      .toEqual(['holiday-national-day', 'holiday-mid-autumn'])
+    expect(getHolidayRuleForDateKey('2028-05-28')?.id).toBe('holiday-dragon-boat')
+    expect(getHolidayRuleForDateKey('2028-06-27')).toBeNull()
+    expect(getHolidayRuleForDateKey('2032-01-01')?.id).toBe('holiday-new-years-day')
   })
 
   it('fails closed for invalid local date keys', () => {

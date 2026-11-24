@@ -12,6 +12,8 @@ export type ProactiveCareRuleId =
   | 'holiday-mid-autumn'
   | 'holiday-double-ninth'
   | 'holiday-lunar-new-years-eve'
+  | 'holiday-qingming'
+  | 'holiday-winter-solstice'
 
 export interface ProactiveCareRule {
   id: ProactiveCareRuleId
