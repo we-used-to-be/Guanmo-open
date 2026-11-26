@@ -12,7 +12,7 @@ type MockSettings = {
 
 const mocks = vi.hoisted(() => ({
   listener: null as ((snapshot: { isActive: boolean; capturedMsByDate: ReadonlyMap<string, number>; reset?: boolean }) => void) | null,
-  closeListener: null as ((event: { preventDefault: () => void }) => void) | null,
+  onCloseRequested: vi.fn(),
   storedState: null as unknown,
   savedState: null as Record<string, unknown> | null,
   dateKey: '2026-11-21' as string,
@@ -26,9 +26,6 @@ const mocks = vi.hoisted(() => ({
   toastShow: vi.fn(),
   windowsNotificationStatus: { supported: true, registered: true, errorCode: null as string | null },
   windowsNotificationShow: vi.fn(async (_input: { title: string; body: string }) => {}),
-  close: vi.fn(async () => {}),
-  destroy: vi.fn(async () => {}),
-  checkpoint: vi.fn(async () => {}),
   debugCommands: {} as Record<string, (args: unknown) => unknown | Promise<unknown>>,
 }))
 
@@ -40,7 +37,6 @@ vi.mock('@/services/database/persistence', () => ({
   }),
 }))
 vi.mock('@/services/usageTracking', () => ({
-  checkpointUsageTracking: mocks.checkpoint,
   getLocalDateKey: () => mocks.dateKey,
   getPendingSnapshot: () => new Map(),
   getUsageSnapshot: () => ({ isActive: true }),
@@ -84,14 +80,7 @@ vi.mock('@/services/debugBridge', () => ({
   },
 }))
 vi.mock('@tauri-apps/api/window', () => ({
-  getCurrentWindow: () => ({
-    onCloseRequested: async (listener: typeof mocks.closeListener) => {
-      mocks.closeListener = listener
-      return () => { mocks.closeListener = null }
-    },
-    close: mocks.close,
-    destroy: mocks.destroy,
-  }),
+  getCurrentWindow: () => ({ onCloseRequested: mocks.onCloseRequested }),
 }))
 
 async function settleRuntimeQueue(): Promise<void> {
@@ -120,7 +109,7 @@ describe('proactive care runtime', () => {
     vi.resetModules()
     stopRuntime = null
     mocks.listener = null
-    mocks.closeListener = null
+    mocks.onCloseRequested.mockClear()
     mocks.storedState = null
     mocks.savedState = null
     mocks.dateKey = '2026-11-21'
@@ -135,9 +124,6 @@ describe('proactive care runtime', () => {
     mocks.windowsNotificationStatus = { supported: true, registered: true, errorCode: null }
     mocks.windowsNotificationShow.mockReset()
     mocks.windowsNotificationShow.mockResolvedValue(undefined)
-    mocks.close.mockClear()
-    mocks.destroy.mockClear()
-    mocks.checkpoint.mockClear()
     mocks.debugCommands = {}
   })
 
@@ -510,20 +496,24 @@ describe('proactive care runtime', () => {
     expect(mocks.toastShow.mock.calls[0]?.[0].id).toContain('usage-duration-60m')
   })
 
-  it('persists a pause point before allowing a Tauri window close', async () => {
+  it('restores continuous use from a usage checkpoint without intercepting window close', async () => {
     const runtime = await import('@/services/proactiveCareRuntime')
-    const stop = await runtime.startProactiveCareRuntime()
-    stopRuntime = stop
+    stopRuntime = await runtime.startProactiveCareRuntime()
+    expect(mocks.onCloseRequested).not.toHaveBeenCalled()
+
     mocks.listener?.({ isActive: true, capturedMsByDate: new Map([['2026-11-21', 30_000]]) })
     await settleRuntimeQueue()
-    const preventDefault = vi.fn()
-    mocks.closeListener?.({ preventDefault })
-    await vi.waitFor(() => expect(mocks.destroy).toHaveBeenCalledTimes(1))
-    expect(preventDefault).toHaveBeenCalledTimes(1)
-    expect(mocks.savedState?.continuousActive).toBe(false)
-    expect(mocks.savedState?.pausedAt).toEqual(expect.any(Number))
-    stop()
-    stopRuntime = null
+    expect(mocks.savedState).toMatchObject({
+      continuousMs: 30_000,
+      continuousActive: true,
+      lastActiveAt: expect.any(Number),
+    })
+
+    mocks.storedState = mocks.savedState
+    stopRuntime()
+    stopRuntime = await runtime.startProactiveCareRuntime()
+    await settleRuntimeQueue()
+    expect(mocks.savedState?.continuousMs).toBe(30_000)
   })
 
   it('clears daily milestones and continuous progress when usage data is cleared', async () => {

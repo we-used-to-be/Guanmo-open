@@ -1,6 +1,6 @@
 import { isTauri } from '@/hooks/useTauri'
 import { loadSetting, persistSetting } from '@/services/database/persistence'
-import { checkpointUsageTracking, getLocalDateKey, getUsageSnapshot, queryUsageTodayWithPending, subscribeUsageSnapshot } from '@/services/usageTracking'
+import { getLocalDateKey, getUsageSnapshot, queryUsageTodayWithPending, subscribeUsageSnapshot } from '@/services/usageTracking'
 import { toast } from '@/services/toast'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { getHolidayRulesForDateKey, HOLIDAY_RULES } from './proactiveCareHolidays'
@@ -45,7 +45,6 @@ let generation = 0
 let activeGeneration: number | null = null
 let stopUsageSubscription: (() => void) | null = null
 let stopSettingsSubscription: (() => void) | null = null
-let stopCloseSubscription: (() => void) | null = null
 let stopHolidayDateMonitor: (() => void) | null = null
 let stopDebugCommands: (() => void) | null = null
 let state: ProactiveCareState | null = null
@@ -449,44 +448,7 @@ async function initialize(token: number): Promise<void> {
       state.lastActiveAt = now
     }
     await saveState()
-    const { getCurrentWindow } = await import('@tauri-apps/api/window')
     if (token !== activeGeneration) return
-    const appWindow = getCurrentWindow()
-    stopCloseSubscription = await appWindow.onCloseRequested((event) => {
-      event.preventDefault()
-      void (async () => {
-        const finalize = async () => {
-          await checkpointUsageTracking()
-          await processing
-          if (!state || token !== activeGeneration) return
-          if (state.continuousActive) {
-            state.continuousActive = false
-            state.lastActiveAt = null
-            state.pausedAt = Date.now()
-          }
-          await saveState()
-        }
-        let timeout: ReturnType<typeof setTimeout> | undefined
-        await Promise.race([
-          finalize().catch(() => undefined),
-          new Promise<void>((resolve) => { timeout = setTimeout(resolve, 1_500) }),
-        ])
-        if (timeout) clearTimeout(timeout)
-        stopCloseSubscription?.()
-        stopCloseSubscription = null
-        try {
-          await appWindow.destroy()
-        } catch {
-          // If forced destruction is unavailable, removing the listener lets a
-          // normal close request finish without re-entering this handler.
-          try {
-            await appWindow.close()
-          } catch {
-            // The next user close request can still proceed without this listener.
-          }
-        }
-      })()
-    })
     stopHolidayDateMonitor = startHolidayDateMonitor(token)
     if (import.meta.env.DEV && import.meta.env.VITE_GUANMO_DEBUG_BRIDGE === '1') {
       const { registerDebugCommands } = await import('@/services/debugBridge')
@@ -588,8 +550,6 @@ async function initialize(token: number): Promise<void> {
       stopUsageSubscription = null
       stopSettingsSubscription?.()
       stopSettingsSubscription = null
-      stopCloseSubscription?.()
-      stopCloseSubscription = null
       stopHolidayDateMonitor?.()
       stopHolidayDateMonitor = null
       stopDebugCommands?.()
@@ -618,8 +578,6 @@ function stopProactiveCareRuntime(token: number): void {
   stopUsageSubscription = null
   stopSettingsSubscription?.()
   stopSettingsSubscription = null
-  stopCloseSubscription?.()
-  stopCloseSubscription = null
   stopHolidayDateMonitor?.()
   stopHolidayDateMonitor = null
   stopDebugCommands?.()
