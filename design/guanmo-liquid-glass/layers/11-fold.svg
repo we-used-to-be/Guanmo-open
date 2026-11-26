@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="fold-color" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0" stop-color="#f3d7b6"/>
+      <stop offset="0.39" stop-color="#ecc99f"/>
+      <stop offset="0.74" stop-color="#e5bc90"/>
+      <stop offset="1" stop-color="#d4a576"/>
+    </linearGradient>
+    <linearGradient id="fold-edge" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0" stop-color="#fff0d9" stop-opacity="0.83"/>
+      <stop offset="0.57" stop-color="#f2d8b7" stop-opacity="0.57"/>
+      <stop offset="1" stop-color="#b98c60" stop-opacity="0.85"/>
+    </linearGradient>
+  </defs>
+  <path d="M697 186 Q698 180 704 187 L798 301 Q806 312 809 321 C799 306 783 302 766 301 L714 299 Q695 298 696 280Z" fill="url(#fold-color)" stroke="url(#fold-edge)" stroke-width="1.4" stroke-linejoin="round"/>
+</svg>

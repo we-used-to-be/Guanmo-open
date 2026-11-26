@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="right-leaf-paper" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0" stop-color="#f3e4d1"/>
+      <stop offset=".34" stop-color="#faeedc"/>
+      <stop offset="1" stop-color="#fcf2e5"/>
+    </linearGradient>
+    <linearGradient id="right-leaf-top-edge" gradientUnits="userSpaceOnUse" x1="0" y1="215" x2="0" y2="251">
+      <stop offset="0" stop-color="#fffdf7" stop-opacity=".88"/>
+      <stop offset=".37" stop-color="#fffdf7" stop-opacity=".72"/>
+      <stop offset="1" stop-color="#fffdf7" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <path d="M509.2 273 C566 228 647 212 723 216 C755 215 786 215 807 218 Q827 220 827 241 V647 Q827 662 811 662 C681 657 576 680 509.2 727.2Z" fill="url(#right-leaf-paper)"/>
+  <path d="M723 216 C755 215 786 215 807 218 Q827 220 827 241 V251" fill="none" stroke="url(#right-leaf-top-edge)" stroke-width="1.65" stroke-linecap="round"/>
+  <path d="M827 244 V647 Q827 662 811 662 C681 657 576 680 509.2 727.2" fill="none" stroke="#fff7e9" stroke-width="1.2" opacity=".62"/>
+</svg>

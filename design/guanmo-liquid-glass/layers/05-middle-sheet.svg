@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="middle-color" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0" stop-color="#faedd9"/>
+      <stop offset="0.71" stop-color="#faedda"/>
+      <stop offset="0.9" stop-color="#f1dfc6"/>
+      <stop offset="1" stop-color="#dfc2a1"/>
+    </linearGradient>
+    <linearGradient id="middle-edge" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0" stop-color="#fbf2e5" stop-opacity="0.94"/>
+      <stop offset="0.82" stop-color="#fff8ea" stop-opacity="0.7"/>
+      <stop offset="1" stop-color="#f4dcc0" stop-opacity="0.45"/>
+    </linearGradient>
+  </defs>
+  <path d="M202 218 C340 213 457 240 509 278 C569 235 678 211 817 218 Q842 219 842 244 V664 Q842 683 825 683 C731 677 638 678 565 701 C540 709 525 718 509 727 C491 718 474 709 447 702 C378 682 292 677 198 683 Q178 685 178 664 V243 Q178 219 202 218Z" fill="url(#middle-color)" stroke="url(#middle-edge)" stroke-width="1.8"/>
+</svg>

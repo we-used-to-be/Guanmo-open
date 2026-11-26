@@ -1,0 +1,203 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <g id="layer-00-background" inkscape:groupmode="layer" inkscape:label="00-background">
+<defs>
+    <linearGradient id="background-color" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0" stop-color="#e9d2b7"/>
+      <stop offset="0.52" stop-color="#f5e4d0"/>
+      <stop offset="1" stop-color="#fbefe1"/>
+    </linearGradient>
+    <linearGradient id="background-edge" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0" stop-color="#fffaf4" stop-opacity="0.95"/>
+      <stop offset="0.6" stop-color="#fff9f3" stop-opacity="0.62"/>
+      <stop offset="1" stop-color="#d8be9f" stop-opacity="0.26"/>
+    </linearGradient>
+    <radialGradient id="background-light" cx=".53" cy=".2" r=".69">
+      <stop offset="0" stop-color="#fff9f0" stop-opacity=".09"/>
+      <stop offset="1" stop-color="#fff9f0" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <path d="M247 4 H769 C889 4 978 94 978 211 V738 C978 855 889 947 769 947 H250 C133 947 42 857 42 738 V210 C42 94 131 4 247 4Z" fill="url(#background-color)" stroke="url(#background-edge)" stroke-width="2"/>
+  <path d="M247 4 H769 C889 4 978 94 978 211 V738 C978 855 889 947 769 947 H250 C133 947 42 857 42 738 V210 C42 94 131 4 247 4Z" fill="url(#background-light)"/>
+  </g>
+  <g id="layer-01-cast-shadow" inkscape:groupmode="layer" inkscape:label="01-cast-shadow">
+<defs>
+    <filter id="book-ambient" x="-30%" y="-50%" width="160%" height="235%" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="20"/></filter>
+    <filter id="book-contact" x="-30%" y="-50%" width="160%" height="235%" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="8"/></filter>
+    <filter id="ribbon-ambient" x="-30%" y="-50%" width="160%" height="235%" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="10"/></filter>
+  </defs>
+  <path d="M179 245 H447 Q480 245 510 271 Q539 245 572 245 H840 Q864 245 864 270 V713 Q864 735 843 735 H177 Q156 735 156 714 V269 Q156 245 179 245Z" fill="#67441e" opacity=".30" transform="translate(0 21)" filter="url(#book-ambient)"/>
+  <path d="M179 245 H447 Q480 245 510 271 Q539 245 572 245 H840 Q864 245 864 270 V713 Q864 735 843 735 H177 Q156 735 156 714 V269 Q156 245 179 245Z" fill="#6f4c27" opacity=".17" transform="translate(0 7)" filter="url(#book-contact)"/>
+  <path d="M470 690 C479 690 534 689 550 688 L550 815 Q550 821 544 819 L510 801 L476 819 Q469 822 469 815Z" fill="#92663a" opacity=".23" transform="translate(0 9)" filter="url(#ribbon-ambient)"/>
+  </g>
+  <g id="layer-02-cover" inkscape:groupmode="layer" inkscape:label="02-cover">
+<defs>
+    <linearGradient id="cover-color" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0" stop-color="#d5af82"/>
+      <stop offset="0.69" stop-color="#cba075"/>
+      <stop offset="1" stop-color="#a6794b"/>
+    </linearGradient>
+    <linearGradient id="cover-edge" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0" stop-color="#f5d6ae"/>
+      <stop offset="0.95" stop-color="#ac8056"/>
+      <stop offset="1" stop-color="#8f6139"/>
+    </linearGradient>
+  </defs>
+  <path d="M179 245 H447 Q480 245 510 271 Q539 245 572 245 H840 Q864 245 864 270 V713 Q864 735 843 735 H177 Q156 735 156 714 V269 Q156 245 179 245Z" fill="url(#cover-color)" stroke="url(#cover-edge)" stroke-width="2.2"/>
+  <path d="M158 704 Q158 729 178 730 H842 Q862 730 862 704 V714 Q862 733 843 733 H177 Q158 733 158 714Z" fill="#9c6b3e" opacity=".32"/>
+  </g>
+  <g id="layer-03-bookmark" inkscape:groupmode="layer" inkscape:label="03-bookmark">
+<defs>
+    <linearGradient id="ribbon-color" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0" stop-color="#a36f3f"/>
+      <stop offset="0.28" stop-color="#a77849"/>
+      <stop offset="0.53" stop-color="#c99562"/>
+      <stop offset="0.74" stop-color="#d2a16f"/>
+      <stop offset="1" stop-color="#c99a68"/>
+    </linearGradient>
+    <linearGradient id="ribbon-edge" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0" stop-color="#95683d"/>
+      <stop offset="0.38" stop-color="#c28c58"/>
+      <stop offset="1" stop-color="#f4d3ae"/>
+    </linearGradient>
+  </defs>
+  <path d="M470 690 C479 690 534 689 550 688 L550 815 Q550 821 544 819 L510 801 L476 819 Q469 822 469 815Z" fill="url(#ribbon-color)" stroke="url(#ribbon-edge)" stroke-width="1.5"/>
+  </g>
+  <g id="layer-04-page-block" inkscape:groupmode="layer" inkscape:label="04-page-block">
+<defs>
+    <linearGradient id="block-color" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0" stop-color="#f7e9d6"/>
+      <stop offset="0.7" stop-color="#f3e1c8"/>
+      <stop offset="1" stop-color="#e0c29d"/>
+    </linearGradient>
+  </defs>
+  <path d="M195 231 Q328 225 449 252 L509 288 L575 251 Q696 225 826 231 Q846 233 846 255 V686 Q846 708 827 708 H694 C622 708 561 705 544 718 Q528 728 510 728 Q492 728 474 720 C452 706 399 708 325 708 H193 Q174 708 174 688 V254 Q174 232 195 231Z" fill="url(#block-color)" stroke="#faecd9" stroke-width="1.7"/>
+  </g>
+  <g id="layer-05-middle-sheet" inkscape:groupmode="layer" inkscape:label="05-middle-sheet">
+<defs>
+    <linearGradient id="middle-color" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0" stop-color="#faedd9"/>
+      <stop offset="0.71" stop-color="#faedda"/>
+      <stop offset="0.9" stop-color="#f1dfc6"/>
+      <stop offset="1" stop-color="#dfc2a1"/>
+    </linearGradient>
+    <linearGradient id="middle-edge" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0" stop-color="#fbf2e5" stop-opacity="0.94"/>
+      <stop offset="0.82" stop-color="#fff8ea" stop-opacity="0.7"/>
+      <stop offset="1" stop-color="#f4dcc0" stop-opacity="0.45"/>
+    </linearGradient>
+  </defs>
+  <path d="M202 218 C340 213 457 240 509 278 C569 235 678 211 817 218 Q842 219 842 244 V664 Q842 683 825 683 C731 677 638 678 565 701 C540 709 525 718 509 727 C491 718 474 709 447 702 C378 682 292 677 198 683 Q178 685 178 664 V243 Q178 219 202 218Z" fill="url(#middle-color)" stroke="url(#middle-edge)" stroke-width="1.8"/>
+  </g>
+  <g id="layer-05a-left-leaf" inkscape:groupmode="layer" inkscape:label="05a-left-leaf">
+<defs>
+    <linearGradient id="left-leaf-paper" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0" stop-color="#fcf2e5"/>
+      <stop offset=".68" stop-color="#faeedc"/>
+      <stop offset="1" stop-color="#f3e4d1"/>
+    </linearGradient>
+  </defs>
+  <path d="M510 273 C443 224 337 196 213 202 Q191 203 191 225 V649 Q191 664 207 664 C337 659 441 679 509.6 727.2Z" fill="url(#left-leaf-paper)"/>
+  <path d="M191 228 V649 Q191 664 207 664 C337 659 441 679 509.6 727.2" fill="none" stroke="#fff7e9" stroke-width="1.2" opacity=".62"/>
+  </g>
+  <g id="layer-05b-right-leaf" inkscape:groupmode="layer" inkscape:label="05b-right-leaf">
+<defs>
+    <linearGradient id="right-leaf-paper" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0" stop-color="#f3e4d1"/>
+      <stop offset=".34" stop-color="#faeedc"/>
+      <stop offset="1" stop-color="#fcf2e5"/>
+    </linearGradient>
+    <linearGradient id="right-leaf-top-edge" gradientUnits="userSpaceOnUse" x1="0" y1="215" x2="0" y2="251">
+      <stop offset="0" stop-color="#fffdf7" stop-opacity=".88"/>
+      <stop offset=".37" stop-color="#fffdf7" stop-opacity=".72"/>
+      <stop offset="1" stop-color="#fffdf7" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <path d="M509.2 273 C566 228 647 212 723 216 C755 215 786 215 807 218 Q827 220 827 241 V647 Q827 662 811 662 C681 657 576 680 509.2 727.2Z" fill="url(#right-leaf-paper)"/>
+  <path d="M723 216 C755 215 786 215 807 218 Q827 220 827 241 V251" fill="none" stroke="url(#right-leaf-top-edge)" stroke-width="1.65" stroke-linecap="round"/>
+  <path d="M827 244 V647 Q827 662 811 662 C681 657 576 680 509.2 727.2" fill="none" stroke="#fff7e9" stroke-width="1.2" opacity=".62"/>
+  </g>
+  <g id="layer-06-page-contact" inkscape:groupmode="layer" inkscape:label="06-page-contact">
+<defs>
+    <clipPath id="page-contact-clip"><path d="M202 218 C340 213 457 240 509 278 C569 235 678 211 817 218 Q842 219 842 244 V664 Q842 683 825 683 C731 677 638 678 565 701 C540 709 525 718 509 727 C491 718 474 709 447 702 C378 682 292 677 198 683 Q178 685 178 664 V243 Q178 219 202 218Z"/></clipPath>
+    <filter id="page-contact-wide" x="-30%" y="-50%" width="160%" height="235%" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="11"/></filter>
+    <filter id="page-contact-tight" x="-30%" y="-50%" width="160%" height="235%" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="3.8"/></filter>
+  </defs>
+  <g clip-path="url(#page-contact-clip)">
+  <path d="M509.65 266 C457 212 358 179 225 183 Q202 183 202 202 V629 Q202 644 217 644 C351 640 448 674 509.65 727.5Z M508.8 266 C550 221 620 194 698 184 C700 213 702 253 701 281 Q701 298 716 298 C759 298 796 296 808 318 Q812 325 812 338 V627 Q812 642 798 642 C662 638 570 674 508.8 727.5Z" fill="#93643b" opacity=".23" transform="translate(0 10)" filter="url(#page-contact-wide)"/>
+  <path d="M509.65 266 C457 212 358 179 225 183 Q202 183 202 202 V629 Q202 644 217 644 C351 640 448 674 509.65 727.5Z M508.8 266 C550 221 620 194 698 184 C700 213 702 253 701 281 Q701 298 716 298 C759 298 796 296 808 318 Q812 325 812 338 V627 Q812 642 798 642 C662 638 570 674 508.8 727.5Z" fill="#9d7349" opacity=".19" transform="translate(0 4)" filter="url(#page-contact-tight)"/>
+  </g>
+  </g>
+  <g id="layer-08-right-page" inkscape:groupmode="layer" inkscape:label="08-right-page">
+<defs>
+    <linearGradient id="right-paper" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0" stop-color="#e6d3bf"/>
+      <stop offset="0.022" stop-color="#f2e4d3"/>
+      <stop offset="0.13" stop-color="#faf0e4"/>
+      <stop offset="0.47" stop-color="#fcf6ee"/>
+      <stop offset="1" stop-color="#fdf6ed"/>
+    </linearGradient>
+    <linearGradient id="right-page-edge" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0" stop-color="#fffdf8" stop-opacity="1"/>
+      <stop offset="0.27" stop-color="#fffdf8" stop-opacity="0.4"/>
+      <stop offset="1" stop-color="#fff3e5" stop-opacity="0.44"/>
+    </linearGradient>
+  </defs>
+  <path d="M508.8 266 C550 221 620 194 698 184 C700 213 702 253 701 281 Q701 298 716 298 C759 298 796 296 808 318 Q812 325 812 338 V627 Q812 642 798 642 C662 638 570 674 508.8 727.5Z" fill="url(#right-paper)"/>
+  <path d="M510 266 C550 221 620 194 696 184 M811 338 V627 Q812 642 798 642" fill="none" stroke="url(#right-page-edge)" stroke-width="1.8"/>
+  </g>
+  <g id="layer-09-left-page" inkscape:groupmode="layer" inkscape:label="09-left-page">
+<defs>
+    <linearGradient id="left-paper" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0" stop-color="#fcf6ed"/>
+      <stop offset="0.59" stop-color="#fcf5ec"/>
+      <stop offset="0.9" stop-color="#fbf0e3"/>
+      <stop offset="0.987" stop-color="#f3e5d4"/>
+      <stop offset="1" stop-color="#ecdac7"/>
+    </linearGradient>
+    <linearGradient id="left-page-edge" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0" stop-color="#fffdf8" stop-opacity="1"/>
+      <stop offset="0.56" stop-color="#fffdf8" stop-opacity="0.34"/>
+      <stop offset="1" stop-color="#fff3e5" stop-opacity="0.12"/>
+    </linearGradient>
+  </defs>
+  <path d="M509.65 266 C457 212 358 179 225 183 Q202 183 202 202 V629 Q202 644 217 644 C351 640 448 674 509.65 727.5Z" fill="url(#left-paper)"/>
+  <path d="M509 266 C457 212 358 179 225 183 Q202 183 202 202 V629 Q202 644 217 644" fill="none" stroke="url(#left-page-edge)" stroke-width="1.8"/>
+  </g>
+  <g id="layer-10-fold-contact" inkscape:groupmode="layer" inkscape:label="10-fold-contact">
+<defs>
+    <clipPath id="fold-contact-clip"><path d="M508.8 266 C550 221 620 194 698 184 C700 213 702 253 701 281 Q701 298 716 298 C759 298 796 296 808 318 Q812 325 812 338 V627 Q812 642 798 642 C662 638 570 674 508.8 727.5Z"/></clipPath>
+    <filter id="fold-contact-wide" x="-30%" y="-50%" width="160%" height="235%" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="7"/></filter>
+    <filter id="fold-contact-tight" x="-30%" y="-50%" width="160%" height="235%" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="2.5"/></filter>
+  </defs>
+  <g clip-path="url(#fold-contact-clip)">
+  <path d="M697 186 Q698 180 704 187 L798 301 Q806 312 809 321 C799 306 783 302 766 301 L714 299 Q695 298 696 280Z" fill="#88613a" opacity=".31" transform="translate(0 10)" filter="url(#fold-contact-wide)"/>
+  <path d="M697 186 Q698 180 704 187 L798 301 Q806 312 809 321 C799 306 783 302 766 301 L714 299 Q695 298 696 280Z" fill="#9c744a" opacity=".28" transform="translate(0 3.5)" filter="url(#fold-contact-tight)"/>
+  </g>
+  </g>
+  <g id="layer-11-fold" inkscape:groupmode="layer" inkscape:label="11-fold">
+<defs>
+    <linearGradient id="fold-color" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0" stop-color="#f3d7b6"/>
+      <stop offset="0.39" stop-color="#ecc99f"/>
+      <stop offset="0.74" stop-color="#e5bc90"/>
+      <stop offset="1" stop-color="#d4a576"/>
+    </linearGradient>
+    <linearGradient id="fold-edge" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0" stop-color="#fff0d9" stop-opacity="0.83"/>
+      <stop offset="0.57" stop-color="#f2d8b7" stop-opacity="0.57"/>
+      <stop offset="1" stop-color="#b98c60" stop-opacity="0.85"/>
+    </linearGradient>
+  </defs>
+  <path d="M697 186 Q698 180 704 187 L798 301 Q806 312 809 321 C799 306 783 302 766 301 L714 299 Q695 298 696 280Z" fill="url(#fold-color)" stroke="url(#fold-edge)" stroke-width="1.4" stroke-linejoin="round"/>
+  </g>
+  <g id="layer-12-md" inkscape:groupmode="layer" inkscape:label="12-md">
+<defs>
+    <linearGradient id="md-ink" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0" stop-color="#cca780"/>
+      <stop offset="0.43" stop-color="#d4b18b"/>
+      <stop offset="1" stop-color="#bc956e"/>
+    </linearGradient>
+  </defs>
+  <path d="M587.8 466 C593.6 464.9 598.8 462.9 602.4 460.5 Q604.5 459.3 604.8 461.5 L604.4 467.9 C609.1 462.5 615 459.1 621.2 459.1 C628.1 459.1 633.3 462.5 635.8 468.6 C640.6 462 646.5 458.1 653.1 458.1 C663.5 458.1 669.6 465.2 669.6 476.6 V504.9 C669.6 509.5 671.2 510.7 675.3 510.9 Q676.7 511 676.2 514.1 L652.5 514.7 L652.5 512.1 Q652.5 511.1 654.3 510.9 C658.1 510.3 659.4 509.2 659.4 504.7 V476.4 C659.4 469.9 655.8 466.1 650.2 466.1 C644.7 466.1 640.4 469.1 636.5 474.8 V505.4 C636.5 509.4 638.6 510.7 642.2 510.9 Q644 511.1 643.8 514.7 L619.4 515.3 V512.5 Q619.4 511.6 621 511.4 C625.2 510.8 627.1 509 627.1 505.2 V477.5 C627.1 471.3 623.6 467 618 467 C612.6 467 608.1 470.1 604.6 475.4 V505.7 C604.6 509.5 606.2 511.1 610 511.5 Q612.1 511.7 612.1 515.4 L587.7 516.2 V513.6 Q587.7 512.4 589.4 512.1 C593.9 511.5 594.9 509.6 594.9 506.2 V474.6 C594.9 470.3 593.5 469.4 590.8 469.5 L588.7 469.7 Q587.3 469.8 587.8 466Z M712 427.6 C716.7 426.4 722.8 424.2 727.3 422.3 Q729.5 421.4 729.5 423.7 V503.1 C729.5 506.6 731 507.8 735.4 507.4 Q737.8 507.1 737.8 511.4 C732.5 512.3 727.5 513.9 723.1 515.3 Q720.3 516.2 720.2 513.3 L720.3 507.5 C715.4 512.7 709.6 515.5 703.1 515.5 C689.5 515.5 681.4 504.6 681.4 489.5 C681.4 471.5 692.7 457.2 707.6 457.2 C712.1 457.2 716.2 458.4 719.9 460.4 V436.6 C719.9 432.4 718.1 431 713.4 431.1 Q711.2 431.1 712 427.6Z M719.8 467.6 C716.5 464.5 712.8 463 708.2 463 C697.9 463 691.8 473.1 691.8 486.6 C691.8 499 697.3 507.6 706.3 507.6 C711.8 507.6 716.1 504.9 719.8 500.4Z" fill="url(#md-ink)" fill-rule="evenodd"/>
+  </g>
+</svg>

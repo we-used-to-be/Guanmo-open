@@ -1,0 +1,18 @@
+{
+  "background": "#fbeedf",
+  "size": 2048,
+  "presets": {
+    "A": {
+      "sheet": { "light": 48, "top": 95, "bottom": 26, "dark": 34, "translucency": 11, "refraction": 18, "height": 1.4, "shadow": 0 },
+      "bookmark": { "light": 55, "top": 82, "bottom": 39, "dark": 24, "translucency": 17, "refraction": 20, "height": 1.45, "shadow": 0 }
+    },
+    "B": {
+      "sheet": { "light": 77, "top": 105, "bottom": 33, "dark": 62, "translucency": 25, "refraction": 30, "height": 1.85, "shadow": 0 },
+      "bookmark": { "light": 76, "top": 88, "bottom": 47, "dark": 32, "translucency": 28, "refraction": 28, "height": 1.65, "shadow": 0 }
+    },
+    "C": {
+      "sheet": { "light": 100, "top": 118, "bottom": 44, "dark": 83, "translucency": 62, "refraction": 42, "height": 2.35, "shadow": 0 },
+      "bookmark": { "light": 92, "top": 94, "bottom": 53, "dark": 41, "translucency": 38, "refraction": 36, "height": 1.85, "shadow": 0 }
+    }
+  }
+}

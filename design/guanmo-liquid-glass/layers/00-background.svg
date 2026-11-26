@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="background-color" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0" stop-color="#e9d2b7"/>
+      <stop offset="0.52" stop-color="#f5e4d0"/>
+      <stop offset="1" stop-color="#fbefe1"/>
+    </linearGradient>
+    <linearGradient id="background-edge" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0" stop-color="#fffaf4" stop-opacity="0.95"/>
+      <stop offset="0.6" stop-color="#fff9f3" stop-opacity="0.62"/>
+      <stop offset="1" stop-color="#d8be9f" stop-opacity="0.26"/>
+    </linearGradient>
+    <radialGradient id="background-light" cx=".53" cy=".2" r=".69">
+      <stop offset="0" stop-color="#fff9f0" stop-opacity=".09"/>
+      <stop offset="1" stop-color="#fff9f0" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <path d="M247 4 H769 C889 4 978 94 978 211 V738 C978 855 889 947 769 947 H250 C133 947 42 857 42 738 V210 C42 94 131 4 247 4Z" fill="url(#background-color)" stroke="url(#background-edge)" stroke-width="2"/>
+  <path d="M247 4 H769 C889 4 978 94 978 211 V738 C978 855 889 947 769 947 H250 C133 947 42 857 42 738 V210 C42 94 131 4 247 4Z" fill="url(#background-light)"/>
+</svg>

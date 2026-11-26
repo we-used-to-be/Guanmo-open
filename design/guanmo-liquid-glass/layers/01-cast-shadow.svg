@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <filter id="book-ambient" x="-30%" y="-50%" width="160%" height="235%" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="20"/></filter>
+    <filter id="book-contact" x="-30%" y="-50%" width="160%" height="235%" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="8"/></filter>
+    <filter id="ribbon-ambient" x="-30%" y="-50%" width="160%" height="235%" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="10"/></filter>
+  </defs>
+  <path d="M179 245 H447 Q480 245 510 271 Q539 245 572 245 H840 Q864 245 864 270 V713 Q864 735 843 735 H177 Q156 735 156 714 V269 Q156 245 179 245Z" fill="#67441e" opacity=".30" transform="translate(0 21)" filter="url(#book-ambient)"/>
+  <path d="M179 245 H447 Q480 245 510 271 Q539 245 572 245 H840 Q864 245 864 270 V713 Q864 735 843 735 H177 Q156 735 156 714 V269 Q156 245 179 245Z" fill="#6f4c27" opacity=".17" transform="translate(0 7)" filter="url(#book-contact)"/>
+  <path d="M470 690 C479 690 534 689 550 688 L550 815 Q550 821 544 819 L510 801 L476 819 Q469 822 469 815Z" fill="#92663a" opacity=".23" transform="translate(0 9)" filter="url(#ribbon-ambient)"/>
+</svg>

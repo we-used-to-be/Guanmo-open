@@ -134,7 +134,8 @@ mod platform {
             .join("com.guanmo.app")
             .join("notification-assets");
         std::fs::create_dir_all(&directory).ok()?;
-        let path = directory.join("icon-v3.png");
+        // 图标更新使用新的缓存文件名，已排程提醒仍可读取旧路径。
+        let path = directory.join("icon-v5.png");
         if !path.exists() {
             use std::io::Write;
             let mut file = std::fs::OpenOptions::new()

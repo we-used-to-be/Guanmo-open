@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <clipPath id="fold-contact-clip"><path d="M508.8 266 C550 221 620 194 698 184 C700 213 702 253 701 281 Q701 298 716 298 C759 298 796 296 808 318 Q812 325 812 338 V627 Q812 642 798 642 C662 638 570 674 508.8 727.5Z"/></clipPath>
+    <filter id="fold-contact-wide" x="-30%" y="-50%" width="160%" height="235%" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="7"/></filter>
+    <filter id="fold-contact-tight" x="-30%" y="-50%" width="160%" height="235%" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="2.5"/></filter>
+  </defs>
+  <g clip-path="url(#fold-contact-clip)">
+  <path d="M697 186 Q698 180 704 187 L798 301 Q806 312 809 321 C799 306 783 302 766 301 L714 299 Q695 298 696 280Z" fill="#88613a" opacity=".31" transform="translate(0 10)" filter="url(#fold-contact-wide)"/>
+  <path d="M697 186 Q698 180 704 187 L798 301 Q806 312 809 321 C799 306 783 302 766 301 L714 299 Q695 298 696 280Z" fill="#9c744a" opacity=".28" transform="translate(0 3.5)" filter="url(#fold-contact-tight)"/>
+  </g>
+</svg>

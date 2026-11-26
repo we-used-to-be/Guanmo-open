@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <clipPath id="page-contact-clip"><path d="M202 218 C340 213 457 240 509 278 C569 235 678 211 817 218 Q842 219 842 244 V664 Q842 683 825 683 C731 677 638 678 565 701 C540 709 525 718 509 727 C491 718 474 709 447 702 C378 682 292 677 198 683 Q178 685 178 664 V243 Q178 219 202 218Z"/></clipPath>
+    <filter id="page-contact-wide" x="-30%" y="-50%" width="160%" height="235%" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="11"/></filter>
+    <filter id="page-contact-tight" x="-30%" y="-50%" width="160%" height="235%" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="3.8"/></filter>
+  </defs>
+  <g clip-path="url(#page-contact-clip)">
+  <path d="M509.65 266 C457 212 358 179 225 183 Q202 183 202 202 V629 Q202 644 217 644 C351 640 448 674 509.65 727.5Z M508.8 266 C550 221 620 194 698 184 C700 213 702 253 701 281 Q701 298 716 298 C759 298 796 296 808 318 Q812 325 812 338 V627 Q812 642 798 642 C662 638 570 674 508.8 727.5Z" fill="#93643b" opacity=".23" transform="translate(0 10)" filter="url(#page-contact-wide)"/>
+  <path d="M509.65 266 C457 212 358 179 225 183 Q202 183 202 202 V629 Q202 644 217 644 C351 640 448 674 509.65 727.5Z M508.8 266 C550 221 620 194 698 184 C700 213 702 253 701 281 Q701 298 716 298 C759 298 796 296 808 318 Q812 325 812 338 V627 Q812 642 798 642 C662 638 570 674 508.8 727.5Z" fill="#9d7349" opacity=".19" transform="translate(0 4)" filter="url(#page-contact-tight)"/>
+  </g>
+</svg>

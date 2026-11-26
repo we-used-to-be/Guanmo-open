@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="ribbon-color" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0" stop-color="#a36f3f"/>
+      <stop offset="0.28" stop-color="#a77849"/>
+      <stop offset="0.53" stop-color="#c99562"/>
+      <stop offset="0.74" stop-color="#d2a16f"/>
+      <stop offset="1" stop-color="#c99a68"/>
+    </linearGradient>
+    <linearGradient id="ribbon-edge" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0" stop-color="#95683d"/>
+      <stop offset="0.38" stop-color="#c28c58"/>
+      <stop offset="1" stop-color="#f4d3ae"/>
+    </linearGradient>
+  </defs>
+  <path d="M470 690 C479 690 534 689 550 688 L550 815 Q550 821 544 819 L510 801 L476 819 Q469 822 469 815Z" fill="url(#ribbon-color)" stroke="url(#ribbon-edge)" stroke-width="1.5"/>
+</svg>
