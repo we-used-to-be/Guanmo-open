@@ -121,7 +121,7 @@ html[data-fullscreen-background-ready] .gm-fullscreen-preview-content .gm-markdo
   flex: 1;
   overflow: hidden;
   border: 1px solid var(--gm-border);
-  border-radius: 12px;
+  border-radius: var(--gm-radius-control);
   background: var(--gm-surface-elevated);
   color: var(--gm-text);
   transition: flex-grow 180ms ease, border-color 180ms ease, background-color 180ms ease;
@@ -139,7 +139,7 @@ html[data-fullscreen-background-ready] .gm-fullscreen-preview-content .gm-markdo
 .gm-fullscreen-background-scene__download { position: absolute; z-index: 1; top: 50%; left: 50%; display: grid; width: 38px; height: 38px; place-items: center; transform: translate(-50%, -50%); border-radius: 50%; background: rgb(20 25 32 / 55%); color: white; }
 .gm-fullscreen-background-scene__caption { position: relative; z-index: 1; display: flex; min-width: 0; flex-direction: column; gap: 2px; margin: 0 9px 10px; border-left: 2px solid var(--gm-primary); padding-left: 7px; white-space: nowrap; }
 .gm-fullscreen-background-scene__caption strong { font-size: 13px; }
-.gm-fullscreen-background-scene__delete { position: absolute; z-index: 2; top: 7px; right: 7px; display: grid; width: 25px; height: 25px; place-items: center; border-radius: 7px; background: rgb(20 25 32 / 58%); color: white; }
+.gm-fullscreen-background-scene__delete { position: absolute; z-index: 2; top: 7px; right: 7px; display: grid; width: 25px; height: 25px; place-items: center; border-radius: var(--gm-radius-control); background: rgb(20 25 32 / 58%); color: white; }
 .gm-fullscreen-background-scene__delete:hover { background: rgb(130 35 35 / 85%); }
 .gm-fullscreen-background-empty { display: grid; min-height: 64px; place-items: center; border: 1px dashed var(--gm-border); border-radius: 12px; color: var(--gm-text-tertiary); font-size: 12px; }
 

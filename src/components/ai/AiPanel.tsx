@@ -1458,7 +1458,7 @@ export function AiPanel({ fullscreenDragHandleProps, productTourActive = false }
         </div>
         {!fullscreenDragHandleProps && <div className="flex-1" />}
         <div className={`flex items-center ${fullscreenDragHandleProps ? 'gap-1 pointer-events-none ml-auto [&_button]:pointer-events-auto' : 'gap-0'}`} onPointerDown={(e) => e.stopPropagation()}>
-          {panelView === 'chat' && agentStatus !== '就绪' && timelineSessionMatches && (
+          {!fullscreenDragHandleProps && panelView === 'chat' && agentStatus !== '就绪' && timelineSessionMatches && (
             <button
               ref={agentTimelineTriggerRef}
               type="button"
@@ -1511,7 +1511,7 @@ export function AiPanel({ fullscreenDragHandleProps, productTourActive = false }
         </div>
       </div>
 
-      {panelView === 'chat' && agentStatus !== '就绪' && agentTimelineOpen && timelineSessionMatches && (
+      {!fullscreenDragHandleProps && panelView === 'chat' && agentStatus !== '就绪' && agentTimelineOpen && timelineSessionMatches && (
         <div
           ref={agentTimelineDialogRef}
           id={agentTimelineDialogId}

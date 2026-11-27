@@ -651,7 +651,7 @@ export function FullscreenControlBar({
       >
         <div
           ref={shellRef}
-          className="gm-fullscreen-control-shell gm-instant-color relative max-w-[min(960px,calc(100vw-32px))] overflow-hidden rounded-2xl border px-3 py-2 [backface-visibility:hidden] [isolation:isolate]"
+          className="gm-fullscreen-control-shell gm-instant-color relative max-w-[min(960px,calc(100vw-32px))] overflow-hidden rounded-[var(--gm-radius-floating)] border px-3 py-2 [backface-visibility:hidden] [isolation:isolate]"
         >
           <div
             aria-hidden="true"
@@ -736,7 +736,7 @@ export function FullscreenControlBar({
                     data-active={active ? 'true' : 'false'}
                     onClick={() => setActiveTab(tab.id)}
                     onContextMenu={(e) => handleTabContextMenu(e, tab.id)}
-                    className={`group gm-fullscreen-tab-button flex h-9 max-w-[300px] flex-shrink-0 items-center gap-2 rounded-md px-3 text-body font-semibold transition-colors ${
+                    className={`group gm-fullscreen-tab-button flex h-9 max-w-[300px] flex-shrink-0 items-center gap-2 rounded-[var(--gm-radius-control)] px-3 text-body font-semibold transition-colors ${
                       active
                         ? 'text-gm-primary underline underline-offset-4'
                         : 'text-gm-text-secondary hover:bg-gm-surface-hover hover:text-gm-text'
@@ -769,7 +769,7 @@ export function FullscreenControlBar({
                         e.stopPropagation()
                         closeTab(tab.id)
                       }}
-                      className="flex-shrink-0 opacity-0 group-hover:opacity-100 rounded-full p-0 text-gm-text-tertiary hover:bg-gm-surface-overlay hover:text-gm-error transition-opacity"
+                      className="flex-shrink-0 opacity-0 group-hover:opacity-100 rounded-[var(--gm-radius-control)] p-0 text-gm-text-tertiary hover:bg-gm-surface-overlay hover:text-gm-error transition-opacity"
                       title="关闭"
                     >
                       <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -790,6 +790,7 @@ export function FullscreenControlBar({
 
         {fileMenuOpen && <ContextMenu
           id="fullscreen-file-menu"
+          className="gm-fullscreen-menu !rounded-[var(--gm-radius-floating)]"
           data-fullscreen-file-menu="true"
           aria-label="文件操作"
           anchor={fileMenuButtonRef.current}
@@ -860,7 +861,7 @@ export function FullscreenControlBar({
                   title="复制适合阅读背景的生图提示词"
                   aria-label="复制生图提示词"
                   onClick={() => void copyFullscreenBackgroundPrompt()}
-                  className="gm-fullscreen-file-action flex items-center gap-1.5 rounded-lg px-3 py-2 text-body font-semibold transition-colors"
+                  className="gm-fullscreen-file-action flex items-center gap-1.5 rounded-[var(--gm-radius-control)] px-3 py-2 text-body font-semibold transition-colors"
                 >
                   <Copy size={14} aria-hidden="true" />
                   生图提示词
@@ -869,7 +870,7 @@ export function FullscreenControlBar({
                   type="button"
                   aria-pressed={backgroundEnabled}
                   onClick={() => updateAppearanceSettings({ fullscreenBackgroundEnabled: !backgroundEnabled })}
-                  className="gm-fullscreen-file-action rounded-lg px-3 py-2 text-body font-semibold transition-colors"
+                  className="gm-fullscreen-file-action rounded-[var(--gm-radius-control)] px-3 py-2 text-body font-semibold transition-colors"
                 >
                   {backgroundEnabled ? '停用背景' : '启用背景'}
                 </button>
@@ -893,7 +894,7 @@ export function FullscreenControlBar({
                 <div className="text-caption font-semibold text-gm-text-secondary">我的背景</div>
                 <button type="button" onClick={() => void chooseBackground()} disabled={backgroundLibrary.localBackgrounds.length >= 3}
                   title={backgroundLibrary.localBackgrounds.length >= 3 ? '最多添加 3 张背景' : '导入本地背景'}
-                  className="gm-fullscreen-file-action flex items-center gap-1 rounded-lg px-2 py-1 text-caption font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-45">
+                  className="gm-fullscreen-file-action flex items-center gap-1 rounded-[var(--gm-radius-control)] px-2 py-1 text-caption font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-45">
                   <Plus size={14} aria-hidden="true" />导入
                 </button>
               </div>
@@ -917,7 +918,7 @@ export function FullscreenControlBar({
       </div>
 
       {contextMenu && (
-        <ContextMenu position={contextMenu} onClose={() => setContextMenu(null)} minWidth={176} maxWidth={176}>
+        <ContextMenu className="gm-fullscreen-menu !rounded-[var(--gm-radius-floating)]" position={contextMenu} onClose={() => setContextMenu(null)} minWidth={176} maxWidth={176}>
           <ContextMenuGroupTitle>标签操作</ContextMenuGroupTitle>
           <ContextMenuItem onClick={() => handleContextAction('pinTab')}>
             {contextTab?.pinned ? '取消固定' : '固定标签'}
@@ -1054,7 +1055,7 @@ function FullscreenOptionPanel({
         top,
         width: availableWidth,
         height: panelHeight,
-        borderRadius: 16,
+        borderRadius: Number.parseFloat(getComputedStyle(host).getPropertyValue('--gm-radius-floating')) || 12,
         padding: 0,
       }
       setLayout((current) => sameMorphingTarget(current.source, source) && sameMorphingTarget(current.target, target)
@@ -1097,7 +1098,7 @@ function FullscreenOptionPanel({
       data-fullscreen-option-panel="true"
       role="dialog"
       aria-label={id === 'fullscreen-padding-card' ? '调整全屏正文边距' : id === 'fullscreen-theme-card' ? '选择主题' : '设置全屏阅读背景'}
-      className="absolute z-[60] overflow-hidden rounded-2xl"
+      className="absolute z-[60] overflow-hidden rounded-[var(--gm-radius-floating)]"
       initial={shouldAnimate ? surface.initial : surface.animate}
       animate={surface.animate}
       exit={shouldAnimate ? { ...closing.animate, opacity: 0 } : { ...surface.animate, opacity: 0 }}
@@ -1108,7 +1109,7 @@ function FullscreenOptionPanel({
     >
       <div
         aria-hidden="true"
-        className="gm-fullscreen-spacing-card absolute left-0 top-0 rounded-2xl border"
+        className="gm-fullscreen-spacing-card absolute left-0 top-0 rounded-[var(--gm-radius-floating)] border"
         style={{ width: layout.target.width, height: layout.target.height, pointerEvents: 'none' }}
       />
       <div
@@ -1177,7 +1178,7 @@ function BubbleButton({
       aria-controls={ariaControls}
       aria-haspopup={ariaHasPopup}
       data-active={active ? 'true' : 'false'}
-      className={`gm-fullscreen-bubble h-8 flex-shrink-0 whitespace-nowrap rounded-full ${square ? 'w-8 p-0' : 'px-3'} text-body font-bold transition-colors ${
+      className={`gm-fullscreen-bubble h-8 flex-shrink-0 whitespace-nowrap rounded-[var(--gm-radius-control)] ${square ? 'w-8 p-0' : 'px-3'} text-body font-bold transition-colors ${
         active
           ? variant === 'text'
             ? 'text-gm-primary'

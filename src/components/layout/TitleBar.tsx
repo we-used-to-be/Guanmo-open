@@ -111,12 +111,10 @@ export function TitleBar() {
             </svg>
           )}
         </button>
-        {/* Divider */}
-        <div className="w-px h-5 bg-gm-border-subtle mx-1" />
         <button
           onClick={() => void toggleFullscreen()}
           data-product-tour="fullscreen"
-          className="mx-0.5 flex h-8 w-8 items-center justify-center rounded-md text-gm-text-secondary transition-colors hover:bg-gm-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-gm-primary/40"
+          className="mx-0.5 flex h-8 w-8 items-center justify-center rounded-md text-gm-text-tertiary transition-colors hover:bg-gm-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-gm-primary/40"
           title={isFullscreen ? '退出全屏 F11' : '进入全屏 F11'}
         >
           {isFullscreen ? (
@@ -129,6 +127,8 @@ export function TitleBar() {
             </svg>
           )}
         </button>
+        {/* Divider */}
+        <div className="w-px h-5 bg-gm-border-subtle mx-1" />
         {/* Window controls */}
         <button
           onClick={handleMinimize}

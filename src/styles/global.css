@@ -713,11 +713,17 @@ html[data-fullscreen-transition-phase='focusing'] #root {
   width: 100%;
   padding: 2px;
   gap: 1px;
+  border-radius: var(--gm-radius-surface);
 }
 
 .gm-fullscreen-theme-segmented .gm-light-palette-segmented__item {
   height: 26px;
   padding: 0 7px;
+  border-radius: var(--gm-radius-control);
+}
+
+.gm-fullscreen-menu [data-menu-item] {
+  border-radius: var(--gm-radius-control);
 }
 
 .gm-default-mode-segmented {
