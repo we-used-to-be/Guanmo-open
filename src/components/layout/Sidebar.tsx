@@ -159,7 +159,7 @@ export function Sidebar({ collapsed, width, onResizeStart, onOpenSettings }: Sid
     >
       {collapsed && (
       <div
-        className="absolute inset-y-0 left-0 z-30 bg-gm-surface flex flex-col items-center py-3 gap-2"
+        className="absolute inset-y-0 left-0 z-30 bg-gm-navigation-toolbar flex flex-col items-center py-3 gap-2"
         style={{ width: 55 }}
       >
           <SidebarIcon label="展开侧边栏" onClick={toggleSidebar} tourTarget="sidebar-toggle">

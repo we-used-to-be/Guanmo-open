@@ -50,7 +50,7 @@ export function StatusBar() {
   }, [activeTab?.content])
 
   return (
-    <div className="h-8 flex items-center px-4 bg-gm-surface border-t border-gm-border-subtle text-caption text-gm-text-secondary gap-4">
+    <div className="h-8 flex items-center px-4 bg-gm-navigation-toolbar border-t border-gm-border-subtle text-caption text-gm-text-secondary gap-4">
       {/* Left */}
       <StatusItem className={`min-w-0 max-w-[55%] ${statusDisplay.mode === 'quotes' ? '-ml-1' : ''}`}>
         {statusDisplay.mode === 'file' && <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">

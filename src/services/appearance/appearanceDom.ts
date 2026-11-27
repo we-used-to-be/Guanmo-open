@@ -1,4 +1,4 @@
-import { appearanceRegistry, type AppearanceRegistry, type ThemeDefinition } from './appearanceRegistry'
+import { appearanceRegistry, normalizeCustomThemePalette, type AppearanceRegistry, type ThemeDefinition } from './appearanceRegistry'
 import type { AppearanceConfigV1, ThemeId } from './appearanceSchema'
 
 let activeAppearanceRegistry: AppearanceRegistry = appearanceRegistry
@@ -16,21 +16,36 @@ export function applyAppearanceToDocument(
   root: HTMLElement | null = typeof document === 'undefined' ? null : document.documentElement,
 ): ThemeDefinition | null {
   if (!root) return null
-  const theme = resolveThemeDefinition(config.themeId)
-  root.dataset.themeId = theme.id
-  root.dataset.theme = theme.colorScheme
-  root.dataset.themeKind = theme.palette ? 'custom' : 'builtin'
-  root.style.colorScheme = theme.colorScheme
+  return applyThemeDefinition(resolveThemeDefinition(config.themeId), root)
+}
+
+export function previewAppearanceTheme(
+  theme: ThemeDefinition,
+  root: HTMLElement | null = typeof document === 'undefined' ? null : document.documentElement,
+): ThemeDefinition | null {
+  if (!root) return null
+  return applyThemeDefinition(theme, root)
+}
+
+function applyThemeDefinition(theme: ThemeDefinition, root: HTMLElement): ThemeDefinition {
+  const palette = theme.palette ? normalizeCustomThemePalette(theme.palette) : null
+  const resolvedTheme = palette ? { ...theme, palette } : theme
+  root.dataset.themeId = resolvedTheme.id
+  root.dataset.theme = resolvedTheme.colorScheme
+  root.dataset.themeKind = resolvedTheme.palette ? 'custom' : 'builtin'
+  root.style.colorScheme = resolvedTheme.colorScheme
   clearCustomThemeVariables(root)
-  root.style.setProperty('--gmss-canvas', theme.tokens.canvas)
-  root.style.setProperty('--gmss-surface', theme.tokens.surface)
-  root.style.setProperty('--gmss-border', theme.tokens.border)
-  root.style.setProperty('--gmss-text', theme.tokens.text)
-  root.style.setProperty('--gmss-placeholder', theme.tokens.placeholder)
-  root.style.setProperty('--gmss-placeholder-strong', theme.tokens.placeholderStrong)
-  if (theme.palette) applyCustomPalette(root, theme)
+  root.style.setProperty('--gmss-canvas', resolvedTheme.tokens.canvas)
+  root.style.setProperty('--gmss-surface', resolvedTheme.tokens.surface)
+  root.style.setProperty('--gmss-border', resolvedTheme.tokens.border)
+  root.style.setProperty('--gmss-text', resolvedTheme.tokens.text)
+  root.style.setProperty('--gmss-placeholder', resolvedTheme.tokens.placeholder)
+  root.style.setProperty('--gmss-placeholder-strong', resolvedTheme.tokens.placeholderStrong)
+  root.style.setProperty('--gm-window-frame', resolvedTheme.palette?.windowFrame ?? resolvedTheme.tokens.canvas)
+  root.style.setProperty('--gm-navigation-toolbar', resolvedTheme.palette?.navigationToolbar ?? resolvedTheme.tokens.surface)
+  if (resolvedTheme.palette) applyCustomPalette(root, resolvedTheme)
   delete root.dataset.lightPalette
-  return theme
+  return resolvedTheme
 }
 
 export function syncDocumentTheme(themeId: ThemeId): ThemeDefinition | null {
@@ -39,6 +54,7 @@ export function syncDocumentTheme(themeId: ThemeId): ThemeDefinition | null {
 
 const CUSTOM_THEME_VARIABLES = [
   '--gm-canvas', '--gm-surface', '--gm-surface-elevated', '--gm-surface-overlay', '--gm-surface-hover',
+  '--gm-window-frame', '--gm-navigation-toolbar',
   '--gm-primary', '--gm-primary-hover', '--gm-primary-active', '--gm-primary-subtle', '--gm-accent',
   '--gm-accent-subtle', '--gm-text', '--gm-text-secondary', '--gm-text-tertiary', '--gm-text-disabled',
   '--gm-text-on-primary', '--gm-user-bubble-bg', '--gm-user-bubble-text', '--gm-active-indicator',

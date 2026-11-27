@@ -1,5 +1,6 @@
-import { fireEvent, render, screen } from '@testing-library/react'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { createCustomThemeDefinition } from '@/services/appearance/appearanceRegistry'
 import { ThemeManager } from '@/features/settings/ThemeManager'
 import { useSettingsStore } from '@/stores/settingsStore'
 
@@ -40,5 +41,48 @@ describe('ThemeManager', () => {
 
     expect(useSettingsStore.getState().appearance.themeSlots.some((slot) => slot?.kind === 'custom')).toBe(true)
     expect(useSettingsStore.getState().appearance.themeId).toMatch(/^custom-/)
+  })
+
+  it('编辑时即时预览，取消恢复，保存后只更新自定义主题', async () => {
+    const theme = createCustomThemeDefinition(JSON.parse(customThemeJson), 'custom-salt-blue')
+    useSettingsStore.getState().addCustomTheme(theme)
+    render(<ThemeManager />)
+
+    fireEvent.click(screen.getByRole('button', { name: '编辑主题 海盐蓝' }))
+    fireEvent.change(screen.getByLabelText('主色颜色'), { target: { value: '#8040a0' } })
+    expect(document.documentElement.style.getPropertyValue('--gm-primary')).toBe('#8040a0')
+    expect(useSettingsStore.getState().appearance.themeSlots[0]).toMatchObject({
+      kind: 'custom', theme: { palette: { primary: '#2563EB' } },
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: '取消' }))
+    expect(document.documentElement.style.getPropertyValue('--gm-primary')).toBe('#2563EB')
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+
+    fireEvent.click(screen.getByRole('button', { name: '编辑主题 海盐蓝' }))
+    fireEvent.change(screen.getByLabelText('主色颜色'), { target: { value: '#8040a0' } })
+    fireEvent.click(screen.getByRole('button', { name: '保存主题' }))
+    expect(useSettingsStore.getState().appearance.themeSlots[0]).toMatchObject({
+      kind: 'custom', theme: { id: 'custom-salt-blue', palette: { primary: '#8040a0' } },
+    })
+    expect(document.documentElement.style.getPropertyValue('--gm-primary')).toBe('#8040a0')
+  })
+
+  it('为自定义主题导出 JSON 文件', async () => {
+    const theme = createCustomThemeDefinition(JSON.parse(customThemeJson), 'custom-salt-blue')
+    useSettingsStore.getState().addCustomTheme(theme)
+    const createObjectURL = vi.fn(() => 'blob:theme')
+    const revokeObjectURL = vi.fn()
+    vi.stubGlobal('URL', { createObjectURL, revokeObjectURL })
+    const clickAnchor = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    render(<ThemeManager />)
+
+    fireEvent.click(screen.getByRole('button', { name: '导出主题 海盐蓝' }))
+    expect(createObjectURL).toHaveBeenCalledWith(expect.any(Blob))
+    expect(clickAnchor).toHaveBeenCalled()
+    await waitFor(() => expect(revokeObjectURL).toHaveBeenCalledWith('blob:theme'))
+
+    clickAnchor.mockRestore()
+    vi.unstubAllGlobals()
   })
 })

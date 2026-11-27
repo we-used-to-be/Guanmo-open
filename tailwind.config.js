@@ -13,6 +13,8 @@ export default {
         gm: {
           canvas: 'var(--gm-canvas)',
           surface: 'var(--gm-surface)',
+          'window-frame': 'var(--gm-window-frame)',
+          'navigation-toolbar': 'var(--gm-navigation-toolbar)',
           'surface-elevated': 'var(--gm-surface-elevated)',
           'surface-overlay': 'var(--gm-surface-overlay)',
           'surface-hover': 'var(--gm-surface-hover)',

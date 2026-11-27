@@ -164,6 +164,76 @@ describe('设置兼容', () => {
     expect(fallbackStore.getState().appearance).toMatchObject({ themeId: 'warm', lastLightThemeId: 'warm' })
   })
 
+  it('旧自定义主题保留原始槽位，新增无效颜色只在 DOM 应用时回退', async () => {
+    const legacyTheme = {
+      id: 'custom-legacy',
+      label: '旧主题',
+      description: '没有分区覆盖项',
+      colorScheme: 'light',
+      startupCanvas: '#F5F8FC',
+      extensions: { generator: 'fixture' },
+      palette: {
+        canvas: '#F5F8FC', surface: '#FFFFFF', elevated: '#EEF4FA', text: '#1F2937', mutedText: '#64748B',
+        border: '#CBD5E1', primary: '#2563EB', onPrimary: '#FFFFFF', accent: '#0F766E', editorBackground: '#FFFFFF',
+        heading: '#172554', link: '#1D4ED8', codeBackground: '#EFF6FF', codeText: '#1E3A8A', selection: '#93C5FD',
+        success: '#16A34A', warning: '#D97706', error: '#DC2626', vendorColor: '#AABBCC',
+      },
+    }
+    const invalidTheme = {
+      ...legacyTheme,
+      palette: { ...legacyTheme.palette, windowFrame: 'url(x)', navigationToolbar: null },
+    }
+    const store = await loadSettingsStore({
+      appearance: { themeId: invalidTheme.id, themeSlots: [{ kind: 'custom', theme: invalidTheme }, null] },
+    })
+
+    const storedSlot = store.getState().appearance.themeSlots[0]
+    expect(storedSlot).toMatchObject({ kind: 'custom', theme: { extensions: { generator: 'fixture' } } })
+    if (storedSlot?.kind !== 'custom') throw new Error('Expected the old custom theme to remain in its slot')
+    expect(storedSlot.theme.palette).toMatchObject({ windowFrame: 'url(x)', navigationToolbar: null, vendorColor: '#AABBCC' })
+
+    store.getState().updateAppearanceSettings({ themeId: invalidTheme.id })
+    expect(document.documentElement.style.getPropertyValue('--gm-window-frame')).toBe('#F5F8FC')
+    expect(document.documentElement.style.getPropertyValue('--gm-navigation-toolbar')).toBe('#FFFFFF')
+    expect(document.documentElement.style.getPropertyValue('--gm-primary')).toBe('#2563EB')
+  })
+
+  it('保存自定义主题颜色时保留主题 ID 和槽位并即时同步 DOM 令牌', async () => {
+    const store = await loadSettingsStore()
+    store.getState().removeTheme('paper')
+    const added = store.getState().addCustomTheme({
+      id: 'custom-editable',
+      label: '可编辑',
+      description: '编辑测试',
+      colorScheme: 'light',
+      startupCanvas: '#F5F8FC',
+      palette: {
+        canvas: '#F5F8FC', surface: '#FFFFFF', elevated: '#EEF4FA', text: '#1F2937', mutedText: '#64748B',
+        border: '#CBD5E1', primary: '#2563EB', onPrimary: '#FFFFFF', accent: '#0F766E', editorBackground: '#FFFFFF',
+        heading: '#172554', link: '#1D4ED8', codeBackground: '#EFF6FF', codeText: '#1E3A8A', selection: '#93C5FD',
+        success: '#16A34A', warning: '#D97706', error: '#DC2626',
+      },
+    })
+    expect(added).toBe(true)
+    const activeThemeId = store.getState().appearance.themeId
+    const slot = store.getState().appearance.themeSlots.find((entry) => entry?.kind === 'custom')
+    if (slot?.kind !== 'custom') throw new Error('Expected the custom theme slot')
+    const updatedTheme = {
+      ...slot.theme,
+      palette: { ...slot.theme.palette, windowFrame: '#112233', navigationToolbar: '#445566' },
+    }
+
+    expect(store.getState().updateCustomTheme(updatedTheme)).toBe(true)
+    expect(store.getState().appearance.themeId).toBe(activeThemeId)
+    expect(store.getState().appearance.themeSlots.find((entry) => entry?.kind === 'custom')).toMatchObject({
+      kind: 'custom',
+      theme: { id: 'custom-editable', palette: { windowFrame: '#112233', navigationToolbar: '#445566' } },
+    })
+    expect(document.documentElement.style.getPropertyValue('--gm-window-frame')).toBe('#112233')
+    expect(document.documentElement.style.getPropertyValue('--gm-navigation-toolbar')).toBe('#445566')
+    expect(store.getState().updateCustomTheme({ ...updatedTheme, id: 'custom-missing' })).toBe(false)
+  })
+
   it('非法外观扩展字段回退为版本 2 默认值', async () => {
     const store = await loadSettingsStore({
       appearance: {

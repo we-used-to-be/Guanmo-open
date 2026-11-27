@@ -16,6 +16,8 @@ export interface CustomThemePalette {
   canvas: string
   surface: string
   elevated: string
+  windowFrame?: string
+  navigationToolbar?: string
   text: string
   mutedText: string
   border: string
@@ -31,7 +33,20 @@ export interface CustomThemePalette {
   success: string
   warning: string
   error: string
+  extensions?: Record<string, unknown>
 }
+
+export type CustomThemeColorKey =
+  | 'canvas' | 'surface' | 'elevated' | 'windowFrame' | 'navigationToolbar'
+  | 'text' | 'mutedText' | 'border' | 'primary' | 'onPrimary' | 'accent'
+  | 'editorBackground' | 'heading' | 'link' | 'codeBackground' | 'codeText'
+  | 'selection' | 'success' | 'warning' | 'error'
+
+export const CUSTOM_THEME_REQUIRED_COLOR_KEYS = [
+  'canvas', 'surface', 'elevated', 'text', 'mutedText', 'border', 'primary', 'onPrimary',
+  'accent', 'editorBackground', 'heading', 'link', 'codeBackground', 'codeText', 'selection',
+  'success', 'warning', 'error',
+] as const satisfies readonly CustomThemeColorKey[]
 
 export interface CustomThemeDefinition {
   id: string
@@ -40,6 +55,7 @@ export interface CustomThemeDefinition {
   colorScheme: 'light' | 'dark'
   palette: CustomThemePalette
   startupCanvas: string
+  extensions?: Record<string, unknown>
 }
 
 export type ThemeSlot =
@@ -144,7 +160,8 @@ function normalizeThemeSlot(value: unknown, fallback: ThemeSlot): ThemeSlot {
   if (theme.colorScheme !== 'light' && theme.colorScheme !== 'dark') return fallback
   if (typeof theme.startupCanvas !== 'string' || !/^#[0-9a-f]{6}$/i.test(theme.startupCanvas)) return fallback
   const palette = asRecord(theme.palette)
-  const paletteKeys = ['canvas', 'surface', 'elevated', 'text', 'mutedText', 'border', 'primary', 'onPrimary', 'accent', 'editorBackground', 'heading', 'link', 'codeBackground', 'codeText', 'selection', 'success', 'warning', 'error']
-  if (!palette || !Object.keys(palette).every((key) => paletteKeys.includes(key)) || !paletteKeys.every((key) => typeof palette[key] === 'string' && /^#[0-9a-f]{6}$/i.test(palette[key] as string))) return fallback
+  if (!palette || !CUSTOM_THEME_REQUIRED_COLOR_KEYS.every((key) => (
+    typeof palette[key] === 'string' && /^#[0-9a-f]{6}$/i.test(palette[key] as string)
+  ))) return fallback
   return slot as unknown as ThemeSlot
 }

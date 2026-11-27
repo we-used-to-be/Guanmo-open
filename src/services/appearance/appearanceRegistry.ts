@@ -1,5 +1,6 @@
 import {
   DEFAULT_APPEARANCE_CONFIG_V1,
+  CUSTOM_THEME_REQUIRED_COLOR_KEYS,
   EDITABLE_THEME_IDS,
   THEME_IDS,
   type CustomThemeDefinition,
@@ -33,6 +34,7 @@ export interface CustomThemeImportV1 {
   description: string
   colorScheme: 'light' | 'dark'
   colors: CustomThemePalette
+  [extension: string]: unknown
 }
 
 const BUILT_IN_THEME_DEFINITIONS: readonly ThemeDefinition<ThemeId>[] = [
@@ -114,13 +116,12 @@ const BUILT_IN_THEME_DEFINITIONS: readonly ThemeDefinition<ThemeId>[] = [
 ]
 
 const THEME_TOKEN_KEYS = ['canvas', 'surface', 'border', 'text', 'placeholder', 'placeholderStrong'] as const
-const CUSTOM_PALETTE_KEYS: readonly (keyof CustomThemePalette)[] = [
-  'canvas', 'surface', 'elevated', 'text', 'mutedText', 'border', 'primary', 'onPrimary',
-  'accent', 'editorBackground', 'heading', 'link', 'codeBackground', 'codeText', 'selection',
-  'success', 'warning', 'error',
-]
-
 const HEX_COLOR = /^#[0-9a-f]{6}$/i
+const OPTIONAL_PALETTE_KEYS = ['windowFrame', 'navigationToolbar'] as const
+const KNOWN_PALETTE_KEYS = new Set<string>([
+  ...CUSTOM_THEME_REQUIRED_COLOR_KEYS,
+  ...OPTIONAL_PALETTE_KEYS,
+])
 
 function isThemeTokens(value: unknown): value is ThemeTokens {
   if (!value || typeof value !== 'object') return false
@@ -131,15 +132,35 @@ function isThemeTokens(value: unknown): value is ThemeTokens {
 export function isCustomThemePalette(value: unknown): value is CustomThemePalette {
   if (!value || typeof value !== 'object') return false
   const palette = value as Record<string, unknown>
-  return Object.keys(palette).every((key) => CUSTOM_PALETTE_KEYS.includes(key as keyof CustomThemePalette))
-    && CUSTOM_PALETTE_KEYS.every((key) => typeof palette[key] === 'string' && HEX_COLOR.test(palette[key] as string))
+  return CUSTOM_THEME_REQUIRED_COLOR_KEYS.every((key) => (
+    typeof palette[key] === 'string' && HEX_COLOR.test(palette[key] as string)
+  ))
+}
+
+export function normalizeCustomThemePalette(value: unknown): CustomThemePalette | null {
+  if (!isCustomThemePalette(value)) return null
+  const raw = value as unknown as Record<string, unknown>
+  const extensions: Record<string, unknown> = {}
+  if (raw.extensions && typeof raw.extensions === 'object' && !Array.isArray(raw.extensions)) {
+    Object.assign(extensions, raw.extensions)
+  }
+  for (const [key, entry] of Object.entries(raw)) {
+    if (!KNOWN_PALETTE_KEYS.has(key) && key !== 'extensions') extensions[key] = entry
+  }
+  for (const key of KNOWN_PALETTE_KEYS) delete extensions[key]
+
+  return {
+    ...Object.fromEntries(CUSTOM_THEME_REQUIRED_COLOR_KEYS.map((key) => [key, raw[key]])),
+    windowFrame: typeof raw.windowFrame === 'string' && HEX_COLOR.test(raw.windowFrame) ? raw.windowFrame : raw.canvas as string,
+    navigationToolbar: typeof raw.navigationToolbar === 'string' && HEX_COLOR.test(raw.navigationToolbar) ? raw.navigationToolbar : raw.surface as string,
+    ...(Object.keys(extensions).length > 0 ? { extensions } : {}),
+  } as CustomThemePalette
 }
 
 export function isCustomThemeImport(value: unknown): value is CustomThemeImportV1 {
   if (!value || typeof value !== 'object') return false
   const input = value as Record<string, unknown>
-  return Object.keys(input).every((key) => ['version', 'name', 'description', 'colorScheme', 'colors'].includes(key))
-    && input.version === 1
+  return input.version === 1
     && typeof input.name === 'string'
     && input.name.trim().length >= 1
     && input.name.trim().length <= 24
@@ -151,13 +172,34 @@ export function isCustomThemeImport(value: unknown): value is CustomThemeImportV
 }
 
 export function createCustomThemeDefinition(input: CustomThemeImportV1, id: string): CustomThemeDefinition {
+  const palette = normalizeCustomThemePalette(input.colors)!
+  const extensions = Object.fromEntries(Object.entries(input).filter(([key]) => (
+    !['version', 'name', 'description', 'colorScheme', 'colors'].includes(key)
+  )))
   return {
     id,
     label: input.name.trim(),
     description: input.description.trim(),
     colorScheme: input.colorScheme,
-    palette: input.colors,
-    startupCanvas: input.colors.canvas,
+    palette,
+    startupCanvas: palette.canvas,
+    ...(Object.keys(extensions).length > 0 ? { extensions } : {}),
+  }
+}
+
+export function createCustomThemeImport(theme: CustomThemeDefinition): CustomThemeImportV1 {
+  const palette = normalizeCustomThemePalette(theme.palette)!
+  const { extensions: paletteExtensions, ...colors } = palette
+  const extensions = Object.fromEntries(Object.entries(theme.extensions ?? {}).filter(([key]) => (
+    !['version', 'name', 'description', 'colorScheme', 'colors'].includes(key)
+  )))
+  return {
+    ...extensions,
+    version: 1,
+    name: theme.label,
+    description: theme.description,
+    colorScheme: theme.colorScheme,
+    colors: { ...(paletteExtensions ?? {}), ...colors },
   }
 }
 
@@ -245,7 +287,7 @@ function colorMix(color: string, percentage: number, base = 'transparent') {
 }
 
 function themeDefinitionFromCustom(theme: CustomThemeDefinition): ThemeDefinition {
-  const { palette } = theme
+  const palette = normalizeCustomThemePalette(theme.palette)!
   return {
     id: theme.id,
     label: theme.label,

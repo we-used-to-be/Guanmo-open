@@ -7,6 +7,8 @@
   /* === Canvas & Surfaces (动物岛暖色调) === */
   --gm-canvas: #f8f4e8;
   --gm-surface: #f7f3df;
+  --gm-window-frame: #f8f4e8;
+  --gm-navigation-toolbar: #f7f3df;
   --gm-surface-elevated: #f0e8d8;
   --gm-surface-overlay: #e8e2d6;
   --gm-surface-hover: rgba(170, 166, 157, 0.12);
@@ -136,6 +138,8 @@
 :root[data-theme-id='light'] {
   --gm-canvas: #ffffff;
   --gm-surface: #ffffff;
+  --gm-window-frame: #ffffff;
+  --gm-navigation-toolbar: #ffffff;
   --gm-surface-elevated: #fafafa;
   --gm-surface-overlay: #f3f4f6;
   --gm-surface-hover: rgba(31, 41, 55, 0.06);

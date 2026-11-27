@@ -2,23 +2,56 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Button } from 'animal-island-ui'
 import { ThemePicker } from './ThemePicker'
 import {
+  createCustomThemeImport,
   createAppearanceRegistry,
   createCustomThemeDefinition,
   isCustomThemeImport,
+  normalizeCustomThemePalette,
 } from '@/services/appearance/appearanceRegistry'
 import { useSettingsStore } from '@/stores/settingsStore'
 import type { ThemeDefinition } from '@/services/appearance/appearanceRegistry'
+import { applyAppearanceToDocument, previewAppearanceTheme } from '@/services/appearance/appearanceDom'
+import type { CustomThemeColorKey, CustomThemeDefinition } from '@/services/appearance/appearanceSchema'
 import { toast } from '@/services/toast'
 
 const THEME_GENERATION_PROMPT = `你是Markdown软件的主题设计助手。请根据我的描述或者逐项询问我：
 1. 主题名称、简介和整体氛围；
-2. 明亮或深色模式，以及应用背景、面板、浮层、正文、次要文字和边框颜色；
+2. 明亮或深色模式，以及窗口框架、导航与工具栏、辅助面板、浮层、正文、次要文字和边框颜色；
 3. 主色、主色上的文字、强调色；
 4. 编辑器背景、标题、链接、代码块背景和代码文字；
 5. 选区颜色，以及成功、警告、错误颜色。
 
 来确定主题风格。在我确认全部细节后，只输出一个 JSON 对象，不要 Markdown 代码围栏，不要额外解释。所有颜色必须是 6 位十六进制格式 #RRGGBB，字段必须完整：
-{ "version": 1, "name": "主题名称", "description": "一句话简介", "colorScheme": "light", "colors": { "canvas": "#RRGGBB", "surface": "#RRGGBB", "elevated": "#RRGGBB", "text": "#RRGGBB", "mutedText": "#RRGGBB", "border": "#RRGGBB", "primary": "#RRGGBB", "onPrimary": "#RRGGBB", "accent": "#RRGGBB", "editorBackground": "#RRGGBB", "heading": "#RRGGBB", "link": "#RRGGBB", "codeBackground": "#RRGGBB", "codeText": "#RRGGBB", "selection": "#RRGGBB", "success": "#RRGGBB", "warning": "#RRGGBB", "error": "#RRGGBB" } }`
+{ "version": 1, "name": "主题名称", "description": "一句话简介", "colorScheme": "light", "colors": { "canvas": "#RRGGBB", "surface": "#RRGGBB", "elevated": "#RRGGBB", "windowFrame": "#RRGGBB", "navigationToolbar": "#RRGGBB", "text": "#RRGGBB", "mutedText": "#RRGGBB", "border": "#RRGGBB", "primary": "#RRGGBB", "onPrimary": "#RRGGBB", "accent": "#RRGGBB", "editorBackground": "#RRGGBB", "heading": "#RRGGBB", "link": "#RRGGBB", "codeBackground": "#RRGGBB", "codeText": "#RRGGBB", "selection": "#RRGGBB", "success": "#RRGGBB", "warning": "#RRGGBB", "error": "#RRGGBB" } }`
+
+const THEME_COLOR_GROUPS: { title: string; fields: { key: CustomThemeColorKey; label: string }[] }[] = [
+  { title: '界面分区', fields: [
+    { key: 'canvas', label: '应用背景' },
+    { key: 'windowFrame', label: '窗口框架' },
+    { key: 'surface', label: '辅助面板' },
+    { key: 'navigationToolbar', label: '导航与工具栏' },
+    { key: 'elevated', label: '浮层' },
+  ] },
+  { title: '正文与代码', fields: [
+    { key: 'editorBackground', label: '正文背景' },
+    { key: 'codeBackground', label: '代码块背景' },
+    { key: 'codeText', label: '代码文字' },
+    { key: 'selection', label: '选区' },
+  ] },
+  { title: '文字与强调', fields: [
+    { key: 'text', label: '正文文字' },
+    { key: 'mutedText', label: '次要文字' },
+    { key: 'heading', label: '标题' },
+    { key: 'link', label: '链接' },
+    { key: 'border', label: '边框' },
+    { key: 'primary', label: '主色' },
+    { key: 'onPrimary', label: '主色文字' },
+    { key: 'accent', label: '强调色' },
+    { key: 'success', label: '成功状态' },
+    { key: 'warning', label: '警告状态' },
+    { key: 'error', label: '错误状态' },
+  ] },
+]
 
 function createThemeId() {
   try {
@@ -31,14 +64,18 @@ function createThemeId() {
 export function ThemeManager() {
   const appearance = useSettingsStore((state) => state.appearance)
   const addCustomTheme = useSettingsStore((state) => state.addCustomTheme)
+  const updateCustomTheme = useSettingsStore((state) => state.updateCustomTheme)
   const removeTheme = useSettingsStore((state) => state.removeTheme)
   const restoreDefaultThemes = useSettingsStore((state) => state.restoreDefaultThemes)
   const registry = useMemo(() => createAppearanceRegistry(appearance.themeSlots), [appearance.themeSlots])
-  const [dialog, setDialog] = useState<'add' | 'delete' | null>(null)
+  const [dialog, setDialog] = useState<'add' | 'edit' | 'delete' | null>(null)
   const [closing, setClosing] = useState(false)
   const [draft, setDraft] = useState('')
   const [error, setError] = useState('')
   const [pendingDelete, setPendingDelete] = useState<ThemeDefinition | null>(null)
+  const [editingTheme, setEditingTheme] = useState<CustomThemeDefinition | null>(null)
+  const previewingRef = useRef(false)
+  const previewBaseThemeIdRef = useRef<string | null>(null)
   const closeTimerRef = useRef<number>()
   const hasEmptySlot = appearance.themeSlots.some((slot) => slot === null)
 
@@ -49,11 +86,21 @@ export function ThemeManager() {
   const finishClose = () => {
     setDialog(null)
     setPendingDelete(null)
+    setEditingTheme(null)
     setClosing(false)
+  }
+
+  const restoreThemePreview = () => {
+    if (!previewingRef.current) return
+    const current = useSettingsStore.getState().appearance
+    applyAppearanceToDocument({ themeId: current.themeId })
+    previewingRef.current = false
+    previewBaseThemeIdRef.current = null
   }
 
   const closeDialog = () => {
     if (closing) return
+    if (dialog === 'edit') restoreThemePreview()
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
       finishClose()
       return
@@ -76,6 +123,70 @@ export function ThemeManager() {
     setError('')
     setClosing(false)
     setDialog('add')
+  }
+
+  const previewDraftTheme = (theme: CustomThemeDefinition) => {
+    const slots = useSettingsStore.getState().appearance.themeSlots.map((slot) => (
+      slot?.kind === 'custom' && slot.theme.id === theme.id ? { kind: 'custom' as const, theme } : slot
+    )) as [typeof appearance.themeSlots[number], typeof appearance.themeSlots[number]]
+    const previewRegistry = createAppearanceRegistry(slots)
+    previewAppearanceTheme(previewRegistry.getTheme(theme.id))
+    previewingRef.current = true
+  }
+
+  const editTheme = (theme: ThemeDefinition) => {
+    const storedSlot = useSettingsStore.getState().appearance.themeSlots.find((slot) => (
+      slot?.kind === 'custom' && slot.theme.id === theme.id
+    ))
+    if (!storedSlot || storedSlot.kind !== 'custom') return
+    const palette = normalizeCustomThemePalette(storedSlot.theme.palette)
+    if (!palette) return
+    const draftTheme = { ...storedSlot.theme, palette }
+    previewBaseThemeIdRef.current = useSettingsStore.getState().appearance.themeId
+    setError('')
+    setClosing(false)
+    setEditingTheme(draftTheme)
+    setDialog('edit')
+    previewDraftTheme(draftTheme)
+  }
+
+  const updateDraftColor = (key: CustomThemeColorKey, value: string) => {
+    if (!editingTheme) return
+    const draftTheme: CustomThemeDefinition = {
+      ...editingTheme,
+      palette: { ...editingTheme.palette, [key]: value },
+      ...(key === 'canvas' ? { startupCanvas: value } : {}),
+    }
+    setEditingTheme(draftTheme)
+    previewDraftTheme(draftTheme)
+  }
+
+  const saveEditedTheme = () => {
+    if (!editingTheme) return
+    if (!updateCustomTheme(editingTheme)) {
+      setError('主题槽位已变化，无法保存；请关闭后重新打开编辑。')
+      return
+    }
+    previewingRef.current = false
+    previewBaseThemeIdRef.current = null
+    setEditingTheme(null)
+    closeDialog()
+    toast.success(`主题“${editingTheme.label}”已保存`)
+  }
+
+  const exportTheme = (theme: ThemeDefinition) => {
+    const storedSlot = useSettingsStore.getState().appearance.themeSlots.find((slot) => (
+      slot?.kind === 'custom' && slot.theme.id === theme.id
+    ))
+    if (!storedSlot || storedSlot.kind !== 'custom') return
+    const blob = new Blob([JSON.stringify(createCustomThemeImport(storedSlot.theme), null, 2)], { type: 'application/json' })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `${storedSlot.theme.label.replace(/[\\/:*?"<>|]/g, '-') || 'guanmo-theme'}.json`
+    link.click()
+    window.setTimeout(() => URL.revokeObjectURL(url), 0)
+    toast.success(`主题“${storedSlot.theme.label}”已导出`)
   }
 
   const importTheme = () => {
@@ -108,6 +219,24 @@ export function ThemeManager() {
     toast.success(`主题“${label}”已删除`)
   }
 
+  useEffect(() => () => {
+    if (!previewingRef.current) return
+    const current = useSettingsStore.getState().appearance
+    applyAppearanceToDocument({ themeId: current.themeId })
+    previewingRef.current = false
+    previewBaseThemeIdRef.current = null
+  }, [])
+
+  useEffect(() => {
+    if (!editingTheme || !previewingRef.current || appearance.themeId === previewBaseThemeIdRef.current) return
+    const current = useSettingsStore.getState().appearance
+    applyAppearanceToDocument({ themeId: current.themeId })
+    previewingRef.current = false
+    previewBaseThemeIdRef.current = null
+    setEditingTheme(null)
+    setDialog(null)
+  }, [appearance.themeId, editingTheme])
+
   return (
     <div className="gm-theme-manager" data-product-tour="theme-picker">
       <div className="gm-theme-manager__toolbar" data-product-tour="theme-manager-actions">
@@ -117,7 +246,7 @@ export function ThemeManager() {
         </div>
         <div className="flex flex-wrap gap-2">
           <Button type="default" size="small" disabled={!hasEmptySlot} onClick={openAdd}>添加主题</Button>
-          <Button type="text" size="small" onClick={() => { restoreDefaultThemes(); toast.success('已恢复默认主题列表') }}>恢复默认主题</Button>
+          <Button type="text" size="small" onClick={() => { restoreThemePreview(); restoreDefaultThemes(); toast.success('已恢复默认主题列表') }}>恢复默认主题</Button>
         </div>
       </div>
       <ThemePicker
@@ -126,6 +255,8 @@ export function ThemeManager() {
         themes={registry.themes}
         slots={appearance.themeSlots}
         onAddSlot={openAdd}
+        onEdit={editTheme}
+        onExport={exportTheme}
         onRemove={(theme) => { setPendingDelete(theme); setDialog('delete') }}
       />
       {dialog === 'add' && (
@@ -163,6 +294,60 @@ export function ThemeManager() {
               <div className="flex justify-end gap-2 border-t border-gm-border-subtle pt-3">
                 <Button type="default" size="small" onClick={closeDialog}>取消</Button>
                 <Button type="primary" size="small" disabled={!draft.trim()} onClick={importTheme}>校验并导入</Button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {dialog === 'edit' && editingTheme && (
+        <div className={`gm-settings-mask gm-ai-shortcut-dialog-mask fixed inset-0 z-[1100] flex items-center justify-center p-4 ${closing ? 'is-closing pointer-events-none' : ''}`} onMouseDown={(event) => { if (event.target === event.currentTarget) closeDialog() }}>
+          <div className={`gm-settings-modal gm-ai-shortcut-dialog-panel w-full max-w-[760px] ${closing ? 'is-closing' : ''}`}>
+            <div role="dialog" aria-modal="true" aria-labelledby="theme-edit-title" className="max-h-[calc(100vh-32px)] overflow-y-auto">
+              <div className="flex items-center justify-between border-b border-gm-border-subtle pb-3">
+                <div>
+                  <h2 id="theme-edit-title" className="text-heading font-bold text-gm-text">编辑主题</h2>
+                  <p className="mt-1 text-caption text-gm-text-tertiary">颜色会立即预览；取消后恢复原主题，保存后写入当前主题槽位。</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={closeDialog}
+                  aria-label="关闭主题编辑"
+                  className="rounded-lg px-2 py-1 text-body text-gm-text-secondary hover:bg-gm-surface-hover hover:text-gm-text"
+                >
+                  ×
+                </button>
+              </div>
+              <div className="space-y-3 py-4">
+                {THEME_COLOR_GROUPS.map((group) => (
+                  <section key={group.title} className="gm-theme-editor__group" aria-label={group.title}>
+                    <h3 className="gm-theme-editor__heading">{group.title}</h3>
+                    <div className="gm-theme-editor__fields">
+                      {group.fields.map((field) => {
+                        const color = editingTheme.palette[field.key] ?? '#ffffff'
+                        return (
+                          <label key={field.key} className="gm-theme-editor__field">
+                            <span>{field.label}</span>
+                            <span className="gm-theme-editor__control">
+                              <code>{color}</code>
+                              <input
+                                type="color"
+                                aria-label={`${field.label}颜色`}
+                                value={color}
+                                onChange={(event) => updateDraftColor(field.key, event.target.value)}
+                              />
+                            </span>
+                          </label>
+                        )
+                      })}
+                    </div>
+                  </section>
+                ))}
+                {error && <p role="alert" className="text-caption text-gm-error">{error}</p>}
+              </div>
+              <div className="flex justify-end gap-2 border-t border-gm-border-subtle pt-3">
+                <Button type="default" size="small" onClick={closeDialog}>取消</Button>
+                <Button type="primary" size="small" onClick={saveEditedTheme}>保存主题</Button>
               </div>
             </div>
           </div>

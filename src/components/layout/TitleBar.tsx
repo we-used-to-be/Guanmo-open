@@ -88,7 +88,7 @@ export function TitleBar() {
   }, [lastLightThemeId, themeId])
 
   return (
-    <div className="h-[38px] flex items-center bg-gm-surface border-b border-gm-border-subtle select-none flex-shrink-0">
+    <div className="h-[38px] flex items-center bg-gm-window-frame border-b border-gm-border-subtle select-none flex-shrink-0">
       {/* App branding */}
       <div className="flex items-center gap-2 pl-3 pr-2 flex-shrink-0">
         <span className="text-caption font-bold text-gm-text tracking-wide">观墨</span>

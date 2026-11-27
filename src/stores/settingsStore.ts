@@ -121,6 +121,7 @@ interface SettingsState {
   addCustomEmbeddingPreset: (preset: CustomPreset) => void
   removeCustomEmbeddingPreset: (id: string) => void
   addCustomTheme: (theme: CustomThemeDefinition) => boolean
+  updateCustomTheme: (theme: CustomThemeDefinition) => boolean
   removeTheme: (themeId: ThemeId) => boolean
   restoreDefaultThemes: () => void
 }
@@ -392,6 +393,34 @@ export const useSettingsStore = create<SettingsState>()(
           return { appearance }
         })
         return added
+      },
+
+      updateCustomTheme: (theme) => {
+        let updated = false
+        set((s) => {
+          const slots = [...s.appearance.themeSlots] as [ThemeSlot, ThemeSlot]
+          const slotIndex = slots.findIndex((slot) => slot?.kind === 'custom' && slot.theme.id === theme.id)
+          if (slotIndex < 0) return s
+          const currentRegistry = createAppearanceRegistry(slots)
+          const duplicate = currentRegistry.themes.some((entry) => (
+            entry.id !== theme.id
+            && entry.label.trim().toLocaleLowerCase() === theme.label.trim().toLocaleLowerCase()
+          ))
+          if (duplicate) return s
+
+          slots[slotIndex] = { kind: 'custom', theme }
+          const registry = createAppearanceRegistry(slots)
+          setAppearanceRegistry(registry)
+          const appearance: AppearanceSettings = {
+            ...s.appearance,
+            themeSlots: slots,
+            version: DEFAULT_APPEARANCE_CONFIG_V1.version,
+          }
+          applyDocumentTheme(appearance.themeId)
+          updated = true
+          return { appearance }
+        })
+        return updated
       },
 
       removeTheme: (themeId) => {

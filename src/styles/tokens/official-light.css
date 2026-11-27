@@ -3,6 +3,8 @@
 :root[data-theme-id='paper'] {
   --gm-canvas: #f1eadc;
   --gm-surface: #f7f0e3;
+  --gm-window-frame: #f1eadc;
+  --gm-navigation-toolbar: #f7f0e3;
   --gm-surface-elevated: #eee4d3;
   --gm-surface-overlay: #e6dac6;
   --gm-surface-hover: rgba(78, 63, 49, 0.07);
@@ -75,6 +77,8 @@
 :root[data-theme-id='github-light'] {
   --gm-canvas: #f5f7f9;
   --gm-surface: #ffffff;
+  --gm-window-frame: #f5f7f9;
+  --gm-navigation-toolbar: #ffffff;
   --gm-surface-elevated: #f4f6f8;
   --gm-surface-overlay: #eaeef2;
   --gm-surface-hover: rgba(32, 38, 45, 0.06);

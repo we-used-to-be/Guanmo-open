@@ -268,7 +268,7 @@ export function TabBar({ onOpenSettings }: TabBarProps) {
 
   return (
     <>
-      <div className="gm-instant-color h-10 min-w-0 flex items-center bg-gm-surface border-b border-gm-border overflow-hidden">
+      <div className="gm-instant-color h-10 min-w-0 flex items-center bg-gm-navigation-toolbar border-b border-gm-border overflow-hidden">
         {/* Tabs */}
         <div className="min-w-0 flex-1 flex items-center overflow-x-auto">
           {[...tabs].sort((a, b) => {

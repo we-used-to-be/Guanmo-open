@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   appearanceRegistry,
   createAppearanceRegistry,
+  createCustomThemeImport,
   createCustomThemeDefinition,
   isCustomThemeImport,
   isThemeDefinition,
@@ -10,7 +11,7 @@ import {
   DEFAULT_APPEARANCE_CONFIG_V1,
   resolveAppearanceConfig,
 } from '@/services/appearance/appearanceSchema'
-import { syncDocumentTheme } from '@/services/appearance/appearanceDom'
+import { previewAppearanceTheme, syncDocumentTheme } from '@/services/appearance/appearanceDom'
 
 describe('Appearance Schema 与 Registry', () => {
   it('提供五个内置主题 descriptor 和版本化默认配置', () => {
@@ -66,6 +67,8 @@ describe('Appearance Schema 与 Registry', () => {
     expect(document.documentElement.dataset.themeId).toBe('dark')
     expect(document.documentElement.style.colorScheme).toBe('dark')
     expect(document.documentElement.style.getPropertyValue('--gmss-canvas')).toBe('#15130f')
+    expect(document.documentElement.style.getPropertyValue('--gm-window-frame')).toBe('#15130f')
+    expect(document.documentElement.style.getPropertyValue('--gm-navigation-toolbar')).toBe('#1d1a15')
   })
 
   it('校验 AI 主题 JSON 并生成内部主题 ID', () => {
@@ -88,5 +91,53 @@ describe('Appearance Schema 与 Registry', () => {
       startupCanvas: '#F5F8FC',
     })
     expect(isCustomThemeImport({ ...input, colors: { ...input.colors, primary: 'url(x)' } })).toBe(false)
+  })
+
+  it('兼容旧主题与非法可选分区色，并在 JSON 往返中保留扩展字段', () => {
+    const input = {
+      version: 1,
+      name: '海盐蓝',
+      description: '清爽的蓝色阅读主题',
+      colorScheme: 'light',
+      colors: {
+        canvas: '#F5F8FC', surface: '#FFFFFF', elevated: '#EEF4FA', text: '#1F2937', mutedText: '#64748B',
+        border: '#CBD5E1', primary: '#2563EB', onPrimary: '#FFFFFF', accent: '#0F766E', editorBackground: '#FFFFFF',
+        heading: '#172554', link: '#1D4ED8', codeBackground: '#EFF6FF', codeText: '#1E3A8A', selection: '#93C5FD',
+        success: '#16A34A', warning: '#D97706', error: '#DC2626',
+      },
+    } as const
+    const extendedInput = {
+      ...input,
+      generator: { source: 'fixture' },
+      colors: { ...input.colors, vendorColor: '#AABBCC' },
+    }
+    expect(isCustomThemeImport(extendedInput)).toBe(true)
+
+    const extendedTheme = createCustomThemeDefinition(extendedInput, 'custom-extended')
+    expect(extendedTheme.palette.windowFrame).toBe(input.colors.canvas)
+    expect(extendedTheme.palette.navigationToolbar).toBe(input.colors.surface)
+    expect(extendedTheme.extensions).toEqual({ generator: { source: 'fixture' } })
+    expect(extendedTheme.palette.extensions).toEqual({ vendorColor: '#AABBCC' })
+
+    const exported = createCustomThemeImport(extendedTheme)
+    expect(exported.generator).toEqual({ source: 'fixture' })
+    expect(exported.colors).toMatchObject({
+      windowFrame: input.colors.canvas,
+      navigationToolbar: input.colors.surface,
+      vendorColor: '#AABBCC',
+    })
+
+    const invalidOptional = {
+      ...input,
+      colors: { ...input.colors, windowFrame: 'url(x)', navigationToolbar: null },
+    }
+    expect(isCustomThemeImport(invalidOptional)).toBe(true)
+    if (!isCustomThemeImport(invalidOptional)) throw new Error('Expected the optional colors to fall back independently')
+    const invalidTheme = createCustomThemeDefinition(invalidOptional, 'custom-invalid-optional')
+    const previewRegistry = createAppearanceRegistry([{ kind: 'custom', theme: invalidTheme }])
+    previewAppearanceTheme(previewRegistry.getTheme(invalidTheme.id))
+    expect(document.documentElement.style.getPropertyValue('--gm-window-frame')).toBe(input.colors.canvas)
+    expect(document.documentElement.style.getPropertyValue('--gm-navigation-toolbar')).toBe(input.colors.surface)
+    syncDocumentTheme('dark')
   })
 })
