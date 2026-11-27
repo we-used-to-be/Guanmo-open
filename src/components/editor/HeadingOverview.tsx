@@ -6,6 +6,7 @@ const MIN_VISIBLE_ITEMS = 7
 const MAX_VISIBLE_ITEMS = 23
 const MAX_LABEL_CHARACTERS = 30
 const WHEEL_STEP_DELTA = 90
+const POINTER_LEAVE_DELAY_MS = 180
 const COLLAPSE_DURATION_MS = 210
 
 type InteractionPhase = 'idle' | 'exploring' | 'collapsing' | 'resetting'
@@ -62,6 +63,7 @@ function HeadingSection({ section, activeHeading, compact = false }: {
   const trackRef = useRef<HTMLDivElement>(null)
   const wheelRemainderRef = useRef(0)
   const pointerInitiatedFocusRef = useRef(false)
+  const pointerLeaveTimerRef = useRef<number | null>(null)
   const collapseTimerRef = useRef<number | null>(null)
   const resetFrameRef = useRef<number | null>(null)
   const pendingBlurResetRef = useRef(false)
@@ -86,6 +88,10 @@ function HeadingSection({ section, activeHeading, compact = false }: {
   }, [activeIndex, focusIndex, interactionPhase, section.toc.length])
 
   const cancelResetSequence = useCallback(() => {
+    if (pointerLeaveTimerRef.current !== null) {
+      window.clearTimeout(pointerLeaveTimerRef.current)
+      pointerLeaveTimerRef.current = null
+    }
     if (collapseTimerRef.current !== null) {
       window.clearTimeout(collapseTimerRef.current)
       collapseTimerRef.current = null
@@ -110,8 +116,8 @@ function HeadingSection({ section, activeHeading, compact = false }: {
     const navigation = navigationStateRef.current
     if (navigation.phase !== 'exploring') return
 
+    cancelResetSequence()
     wheelRemainderRef.current = 0
-    pendingBlurResetRef.current = false
     navigationStateRef.current = { ...navigation, phase: 'collapsing' }
     setInteractionPhase('collapsing')
 
@@ -143,12 +149,20 @@ function HeadingSection({ section, activeHeading, compact = false }: {
         setInteractionPhase('idle')
       })
     }, reduceMotion ? 0 : COLLAPSE_DURATION_MS)
-  }, [])
+  }, [cancelResetSequence])
 
-  useEffect(() => () => {
-    if (collapseTimerRef.current !== null) window.clearTimeout(collapseTimerRef.current)
-    if (resetFrameRef.current !== null) window.cancelAnimationFrame(resetFrameRef.current)
-  }, [])
+  useEffect(() => {
+    const handleOutsidePointerDown = (event: PointerEvent) => {
+      if (!sectionRef.current?.contains(event.target as Node)) leaveExploration()
+    }
+    window.addEventListener('pointerdown', handleOutsidePointerDown, true)
+    window.addEventListener('blur', leaveExploration)
+    return () => {
+      window.removeEventListener('pointerdown', handleOutsidePointerDown, true)
+      window.removeEventListener('blur', leaveExploration)
+      cancelResetSequence()
+    }
+  }, [cancelResetSequence, leaveExploration])
 
   useEffect(() => {
     const host = sectionRef.current?.closest('.gm-markdown-toc--overview')?.parentElement
@@ -156,7 +170,7 @@ function HeadingSection({ section, activeHeading, compact = false }: {
 
     const handleDocumentScroll = () => {
       const navigation = navigationStateRef.current
-      if (navigation.phase === 'collapsing') {
+      if (navigation.phase === 'collapsing' || pointerLeaveTimerRef.current !== null) {
         pendingBlurResetRef.current = true
         return
       }
@@ -230,8 +244,44 @@ function HeadingSection({ section, activeHeading, compact = false }: {
       const navigation = navigationStateRef.current
       setExplorationFocus(navigation.focusIndex + steps)
     }
+    const handleHeadingGapWheel = (event: globalThis.WheelEvent) => {
+      if (event.defaultPrevented || sectionElement.contains(event.target as Node)) return
+      if (navigationStateRef.current.phase !== 'exploring') return
+
+      const raisedItems = Array.from(sectionElement.querySelectorAll<HTMLButtonElement>('[data-raised="true"]'))
+      for (let index = 0; index < raisedItems.length - 1; index += 1) {
+        const current = raisedItems[index]
+        const next = raisedItems[index + 1]
+        const currentLabel = current.querySelector<HTMLElement>('.gm-heading-overview-label')
+        const nextLabel = next.querySelector<HTMLElement>('.gm-heading-overview-label')
+        if (!currentLabel || !nextLabel) continue
+
+        const currentRect = current.getBoundingClientRect()
+        const nextRect = next.getBoundingClientRect()
+        const currentLabelRect = currentLabel.getBoundingClientRect()
+        const nextLabelRect = nextLabel.getBoundingClientRect()
+        const currentCenter = currentRect.top + currentRect.height / 2
+        const nextCenter = nextRect.top + nextRect.height / 2
+        const left = Math.max(Math.min(currentRect.left, currentLabelRect.left), Math.min(nextRect.left, nextLabelRect.left))
+        const right = Math.min(currentRect.right, nextRect.right)
+
+        if (
+          event.clientY >= Math.min(currentCenter, nextCenter)
+          && event.clientY <= Math.max(currentCenter, nextCenter)
+          && event.clientX >= left
+          && event.clientX <= right
+        ) {
+          handleWheel(event)
+          return
+        }
+      }
+    }
     sectionElement.addEventListener('wheel', handleWheel, { passive: false })
-    return () => sectionElement.removeEventListener('wheel', handleWheel)
+    window.addEventListener('wheel', handleHeadingGapWheel, { capture: true, passive: false })
+    return () => {
+      sectionElement.removeEventListener('wheel', handleWheel)
+      window.removeEventListener('wheel', handleHeadingGapWheel, true)
+    }
   }, [setExplorationFocus])
 
   const start = Math.max(0, centerIndex - half)
@@ -279,7 +329,9 @@ function HeadingSection({ section, activeHeading, compact = false }: {
         wheelRemainderRef.current = 0
         pointerInitiatedFocusRef.current = false
         setHoveredIndex(null)
-        leaveExploration()
+        if (navigationStateRef.current.phase === 'exploring' && pointerLeaveTimerRef.current === null) {
+          pointerLeaveTimerRef.current = window.setTimeout(leaveExploration, POINTER_LEAVE_DELAY_MS)
+        }
       }}
       onFocusCapture={() => {
         if (pointerInitiatedFocusRef.current) return
