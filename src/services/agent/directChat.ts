@@ -147,6 +147,8 @@ export async function streamDirectChat(options: DirectChatOptions): Promise<void
     let selectionCallCount = 0
     const selectionLevels = new Map<string, 1 | 2>()
     const selectionAttempts = new Set<string>()
+    const selectionDirections = new Map<string, string>()
+    let selectionLevelOneAttempted = false
     let offeredNames = names
     const cache = new Map<string, Promise<ToolExecutionResult>>()
     const injectedMemory = options.prefetchedMemory
@@ -252,20 +254,30 @@ export async function streamDirectChat(options: DirectChatOptions): Promise<void
         if (!targetId || !selectionTargets.some(target => target.id === targetId)) return deny('读取选区上下文失败：存在多个选区目标时必须提供有效 targetId。')
         const level: 1 | 2 = args.level === 2 ? 2 : 1
         const attemptKey = `${targetId}:${level}`
+        if (level === 1 && selectionLevelOneAttempted) return deny('系统拒绝重复读取：本轮选区上下文只允许一次 Level 1。')
         if (selectionCallCount >= DIRECT_SELECTION_READ_LIMIT || selectionAttempts.has(attemptKey)
           || selectionKeysThisBatch.has(attemptKey)) return deny(`系统拒绝重复读取：read_selection_context level=${level} 已在本轮调用。`)
         const completedLevel = completedLevelsAtBatchStart.get(targetId) || 0
         if (level === 2 && completedLevel !== 1) return deny('系统拒绝跳级读取：必须先在前一轮成功读取 Level 1。')
         if (level === 1 && completedLevel !== 0) return deny('系统拒绝重复读取：read_selection_context level=1 已成功。')
+        const direction = level === 2 ? selectionDirections.get(targetId) || 'auto' : args.direction || 'auto'
+        if (level === 2 && args.direction !== undefined && args.direction !== direction) {
+          return deny('系统拒绝改变读取方向：Level 2 必须沿用 Level 1 的方向。')
+        }
         selectionAttempts.add(attemptKey)
         selectionKeysThisBatch.add(attemptKey)
         selectionCallCount++
+        if (level === 1) selectionLevelOneAttempted = true
+        const effectiveArgs = direction === 'auto' && args.direction === undefined ? args : { ...args, direction }
         step('action', call, `正在读取选区附近内容（Level ${level}）`)
-        const result = await executeTool(call.name, args, 10000, options.query, options.signal, undefined, undefined,
+        const result = await executeTool(call.name, effectiveArgs, 10000, options.query, options.signal, undefined, undefined,
           { workspacePath: options.workspacePath, selectionScope: options.selectionScope })
         if (cancelled()) return '本轮已取消。'
         if (result.status !== 'success') metric.failedTools++
-        else if (selectionReadSucceeded(result.rawResult, level)) selectionLevels.set(targetId, level)
+        else if (selectionReadSucceeded(result.rawResult, level)) {
+          selectionLevels.set(targetId, level)
+          if (level === 1) selectionDirections.set(targetId, String(direction))
+        }
         step('observation', call, result.result)
         const prepared = prepareAgentToolResultForModel(registry, call.name, result.result)
         registry = prepared.registry

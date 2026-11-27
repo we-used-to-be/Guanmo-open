@@ -5,6 +5,8 @@ import { registerTool } from '@/services/agent/toolRegistry'
 import { AiError } from '@/services/ai/errors'
 import { resolveRouterConfig } from '@/services/agent/routerConfig'
 import { createSourceReferenceRegistry } from '@/services/ai/sourceReferences'
+import { buildSelectionContextWindow, serializeSelectionContextWindow } from '@/services/agent/selectionContext'
+import { estimateSemanticTokens } from '@/services/rag/semanticChunker'
 
 const mocks = vi.hoisted(() => ({
   execute: vi.fn<typeof import('@/services/agent/executor').executeTool>(async () => ({ result: '已确认事实', rawResult: '已确认事实', status: 'success' })),
@@ -72,6 +74,81 @@ const selectionResult = (level: 1 | 2) => {
 }
 
 describe('bounded Direct core tools', () => {
+  it('delivers disjoint Level 1 and Level 2 chunks within the cumulative budget', async () => {
+    mocks.eligibility.hasSelection = true
+    const paragraphs = Array.from({ length: 16 }, (_, i) => `苹果上下文${i}：${'苹果关系'.repeat(38)}`)
+    const current = '苹果关系当前结论。'
+    const content = ['# 标题', '', ...paragraphs.slice(0, 8).flatMap(p => [p, '']), current, '', ...paragraphs.slice(8).flatMap(p => [p, ''])].join('\n')
+    const from = content.indexOf(current)
+    const windows = ([1, 2] as const).map(level => buildSelectionContextWindow(content, { from, to: from + current.length }, true, level, 'auto')!)
+    for (const window of windows) {
+      const result = serializeSelectionContextWindow(window)
+      mocks.execute.mockResolvedValueOnce({ result, rawResult: result, status: 'success' })
+    }
+    const s = setup([{ toolCalls: [selectionCall(1)] }, { toolCalls: [selectionCall(2)] }, { content: '完成' }])
+    await streamDirectChat({ ...s.options, enabled: false, selectionScope })
+    const delivered = s.requests[2].messages.filter(message => message.role === 'tool').map(message => JSON.parse(message.content as string).chunks)
+    expect(delivered).toHaveLength(2)
+    const ids = delivered.map(chunks => chunks.map((chunk: { startLine: number; endLine: number }) => `${chunk.startLine}:${chunk.endLine}`))
+    expect(ids[1].every((id: string) => !ids[0].includes(id))).toBe(true)
+    expect(delivered.flat().reduce((total: number, chunk: { content: string }) => total + estimateSemanticTokens(chunk.content), 0)).toBeLessThanOrEqual(1400)
+  })
+  it.each(['same batch', 'later batch'])('rejects a second target Level 1 in %s', async (when) => {
+    mocks.eligibility.hasSelection = true
+    mocks.execute.mockResolvedValueOnce(selectionResult(1))
+    const second = { id: 'other', name: 'read_selection_context', args: { targetId: 'edit-target-2', level: 1 } }
+    const scope = { contextTags: [...selectionScope.contextTags, { ...selectionScope.contextTags[0], id: 'tag-2' }],
+      editTargets: [...selectionScope.editTargets, { ...selectionScope.editTargets[0], id: 'edit-target-2' }] }
+    const s = setup(when === 'same batch'
+      ? [{ toolCalls: [selectionCall(1), second] }, { content: '完成' }]
+      : [{ toolCalls: [selectionCall(1)] }, { toolCalls: [second] }, { content: '完成' }])
+    await streamDirectChat({ ...s.options, enabled: false, selectionScope: scope })
+    expect(mocks.execute).toHaveBeenCalledTimes(1)
+    expect(s.requests.flatMap(request => request.messages).some(message => message.role === 'tool'
+      && typeof message.content === 'string' && message.content.includes('只允许一次 Level 1'))).toBe(true)
+  })
+
+  it('keeps the first direction when Level 2 omits it', async () => {
+    mocks.eligibility.hasSelection = true
+    mocks.execute.mockResolvedValueOnce(selectionResult(1)).mockResolvedValueOnce(selectionResult(2))
+    const first = { ...selectionCall(1), args: { ...selectionCall(1).args, direction: 'before' } }
+    const s = setup([{ toolCalls: [first] }, { toolCalls: [selectionCall(2)] }, { content: '完成' }])
+    await streamDirectChat({ ...s.options, enabled: false, selectionScope })
+    expect(mocks.execute.mock.calls[1][1]).toMatchObject({ level: 2, direction: 'before' })
+  })
+
+  it('rejects a Level 2 direction change before invoking the tool', async () => {
+    mocks.eligibility.hasSelection = true
+    mocks.execute.mockResolvedValueOnce(selectionResult(1))
+    const first = { ...selectionCall(1), args: { ...selectionCall(1).args, direction: 'before' } }
+    const second = { ...selectionCall(2), args: { ...selectionCall(2).args, direction: 'after' } }
+    const s = setup([{ toolCalls: [first] }, { toolCalls: [second] }, { content: '完成' }])
+    await streamDirectChat({ ...s.options, enabled: false, selectionScope })
+    expect(mocks.execute).toHaveBeenCalledTimes(1)
+    expect(s.requests[2].messages.some(message => message.role === 'tool' && typeof message.content === 'string'
+      && message.content.includes('拒绝改变读取方向'))).toBe(true)
+  })
+
+  it('does not execute Level 2 after a failed Level 1', async () => {
+    mocks.eligibility.hasSelection = true
+    mocks.execute.mockResolvedValueOnce({ result: '读取失败', rawResult: '读取失败', status: 'tool_error' })
+    const s = setup([{ toolCalls: [selectionCall(1)] }, { toolCalls: [selectionCall(2)] }, { content: '无法读取' }])
+    await streamDirectChat({ ...s.options, enabled: false, selectionScope })
+    expect(mocks.execute).toHaveBeenCalledTimes(1)
+    expect(s.requests[1].tools).toBeUndefined()
+  })
+
+  it('finishes without further tool calls when Level 2 has no new chunks', async () => {
+    mocks.eligibility.hasSelection = true
+    mocks.execute.mockResolvedValueOnce(selectionResult(1))
+      .mockResolvedValueOnce({ result: '读取选区上下文失败：Level 2 没有新的可用语义块。', rawResult: '读取选区上下文失败：Level 2 没有新的可用语义块。', status: 'success' })
+    const s = setup([{ toolCalls: [selectionCall(1)] }, { toolCalls: [selectionCall(2)] }, { content: '没有更多邻文' }])
+    await streamDirectChat({ ...s.options, enabled: false, selectionScope })
+    expect(mocks.execute).toHaveBeenCalledTimes(2)
+    expect(s.requests[2].tools).toBeUndefined()
+    expect(s.requests[2].messages.some(message => message.role === 'tool' && typeof message.content === 'string'
+      && message.content.includes('没有新的可用语义块'))).toBe(true)
+  })
   it('offers selection context for a valid selection even when fast requests disable core tools', async () => {
     mocks.eligibility.hasSelection = true
     const s = setup([{ content: '译文' }])

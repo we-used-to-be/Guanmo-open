@@ -5,6 +5,8 @@ import { currentToolEligibilityContext } from '@/services/agent/toolEligibilityC
 import { useSettingsStore } from '@/stores/settingsStore'
 import * as executor from '@/services/agent/executor'
 import { registerTool } from '@/services/agent/toolRegistry'
+import { buildSelectionContextWindow, serializeSelectionContextWindow } from '@/services/agent/selectionContext'
+import { estimateSemanticTokens } from '@/services/rag/semanticChunker'
 
 const stream = vi.fn<(request: ChatRequest) => AsyncIterable<StreamChunk>>()
 const chat = vi.fn(async (_request: ChatRequest) => ({ id: 'anonymous', content: '请补充目标', role: 'assistant' as const }))
@@ -121,6 +123,79 @@ describe('Router V2 execution boundary', () => {
     })
     await executor.runAgent({ query: 'anonymous', candidateToolNames: ['read_selection_context'], config: { maxSteps: 2 } })
     expect(execute).not.toHaveBeenCalled()
+  })
+
+  it('uses the successful Level 1 direction when Level 2 omits it', async () => {
+    const execute = vi.fn(async (args: Record<string, unknown>) => JSON.stringify({ chunks: [{ role: args.level === 2 ? 'before' : 'current', content: 'anonymous', headingPath: [] }] }))
+    registerTool({ name: 'read_selection_context', description: 'anonymous', parameters: [
+      { name: 'level', type: 'number', description: 'level', required: false },
+      { name: 'direction', type: 'string', description: 'direction', required: false },
+    ], execute })
+    setAgentScopeContext({ contextTags: [{ id: 's', type: 'selection', title: 'anonymous', filePath: 'C:/Temp/anonymous.md', content: 'text', preview: 'text', selectionFrom: 0, selectionTo: 4 }],
+      editTargets: [{ id: 'target', type: 'selection', title: 'anonymous', filePath: 'C:/Temp/anonymous.md', selectionFrom: 0, selectionTo: 4 }] })
+    let calls = 0
+    stream.mockImplementation(async function* () {
+      calls++
+      if (calls === 1) yield { content: '', done: true, toolCallDeltas: [{ index: 0, name: 'read_selection_context', arguments: '{"level":1,"direction":"before"}' }] }
+      else if (calls === 2) yield { content: '', done: true, toolCallDeltas: [{ index: 0, name: 'read_selection_context', arguments: '{"level":2}' }] }
+      else yield { content: '完成', done: true }
+    })
+    await executor.runAgent({ query: 'anonymous', candidateToolNames: ['read_selection_context'], config: { maxSteps: 3 } })
+    expect(execute).toHaveBeenCalledTimes(2)
+    expect(execute.mock.calls[1][0]).toMatchObject({ level: 2, direction: 'before' })
+  })
+
+  it('delivers both levels without duplicate chunks and within the cumulative budget', async () => {
+    const paragraphs = Array.from({ length: 16 }, (_, i) => `苹果上下文${i}：${'苹果关系'.repeat(38)}`)
+    const current = '苹果关系当前结论。'
+    const content = ['# 标题', '', ...paragraphs.slice(0, 8).flatMap(p => [p, '']), current, '', ...paragraphs.slice(8).flatMap(p => [p, ''])].join('\n')
+    const from = content.indexOf(current)
+    registerTool({ name: 'read_selection_context', description: 'anonymous', parameters: [
+      { name: 'level', type: 'number', description: 'level', required: false },
+      { name: 'direction', type: 'string', description: 'direction', required: false },
+    ], execute: async args => serializeSelectionContextWindow(buildSelectionContextWindow(content, { from, to: from + current.length }, true, args.level === 2 ? 2 : 1)!) })
+    setAgentScopeContext({ contextTags: [{ id: 's', type: 'selection', title: 'anonymous', filePath: 'C:/Temp/anonymous.md', content: current, preview: current, selectionFrom: 0, selectionTo: 4 }],
+      editTargets: [{ id: 'target', type: 'selection', title: 'anonymous', filePath: 'C:/Temp/anonymous.md', selectionFrom: 0, selectionTo: 4 }] })
+    const requests: ChatRequest[] = []
+    stream.mockImplementation(async function* (request) {
+      requests.push(request)
+      if (requests.length === 1) yield { content: '', done: true, toolCallDeltas: [{ index: 0, name: 'read_selection_context', arguments: '{"level":1}' }] }
+      else if (requests.length === 2) yield { content: '', done: true, toolCallDeltas: [{ index: 0, name: 'read_selection_context', arguments: '{"level":2}' }] }
+      else yield { content: '完成', done: true }
+    })
+    await executor.runAgent({ query: 'anonymous', candidateToolNames: ['read_selection_context'], config: { maxSteps: 3 } })
+    const chunks = requests[2].messages.flatMap(message => {
+      try {
+        const text = message.content as string
+        const json = text.startsWith('工具返回结果：\n') ? text.slice('工具返回结果：\n'.length).split('\n\n请根据以上信息')[0] : text
+        const parsed = JSON.parse(json)
+        return Array.isArray(parsed.chunks) ? [parsed.chunks] : []
+      } catch { return [] }
+    })
+    expect(chunks).toHaveLength(2)
+    const first = new Set(chunks[0].map((chunk: { startLine: number; endLine: number }) => `${chunk.startLine}:${chunk.endLine}`))
+    expect(chunks[1].every((chunk: { startLine: number; endLine: number }) => !first.has(`${chunk.startLine}:${chunk.endLine}`))).toBe(true)
+    expect(chunks.flat().reduce((sum: number, chunk: { content: string }) => sum + estimateSemanticTokens(chunk.content), 0)).toBeLessThanOrEqual(1400)
+  })
+
+  it('rejects an Agent Level 2 direction change', async () => {
+    const execute = vi.fn(async () => JSON.stringify({ chunks: [{ role: 'current', content: 'anonymous', headingPath: [] }] }))
+    registerTool({ name: 'read_selection_context', description: 'anonymous', parameters: [
+      { name: 'level', type: 'number', description: 'level', required: false },
+      { name: 'direction', type: 'string', description: 'direction', required: false },
+    ], execute })
+    setAgentScopeContext({ contextTags: [{ id: 's', type: 'selection', title: 'anonymous', filePath: 'C:/Temp/anonymous.md', content: 'text', preview: 'text', selectionFrom: 0, selectionTo: 4 }],
+      editTargets: [{ id: 'target', type: 'selection', title: 'anonymous', filePath: 'C:/Temp/anonymous.md', selectionFrom: 0, selectionTo: 4 }] })
+    let calls = 0
+    stream.mockImplementation(async function* () {
+      calls++
+      if (calls === 1) yield { content: '', done: true, toolCallDeltas: [{ index: 0, name: 'read_selection_context', arguments: '{"level":1,"direction":"before"}' }] }
+      else if (calls === 2) yield { content: '', done: true, toolCallDeltas: [{ index: 0, name: 'read_selection_context', arguments: '{"level":2,"direction":"after"}' }] }
+      else yield { content: '完成', done: true }
+    })
+    const result = await executor.runAgent({ query: 'anonymous', candidateToolNames: ['read_selection_context'], config: { maxSteps: 3 } })
+    expect(execute).toHaveBeenCalledTimes(1)
+    expect(result.steps.some(step => step.content.includes('拒绝改变读取方向'))).toBe(true)
   })
 
   it('rechecks the Web search switch before dispatch', async () => {

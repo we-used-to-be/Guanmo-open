@@ -755,6 +755,7 @@ async function executeToolCalls(
   signal?: AbortSignal,
   selectionContextReadLevels?: Map<string, 1 | 2>,
   selectionContextReadAttempts?: Set<string>,
+  selectionContextReadDirections?: Map<string, string>,
   onProgress?: (stage: AgentProgressStage) => void,
   readResultCache?: Map<string, Promise<ToolExecutionResult>>,
   maxNewToolCalls = Number.POSITIVE_INFINITY,
@@ -847,10 +848,18 @@ async function executeToolCalls(
       continue
     }
 
+    const requestedDirection = typeof call.args.direction === 'string' ? call.args.direction : 'auto'
+    const acceptedDirection = selectionContextReadDirections?.get(targetId)
+    if (level === 2 && acceptedDirection && call.args.direction !== undefined && requestedDirection !== acceptedDirection) {
+      results.push({ name: call.name, result: '系统拒绝改变读取方向：Level 2 必须沿用 Level 1 的方向。', executed: false })
+      continue
+    }
+
     selectionContextReadAttempts?.add(attemptKey)
     selectionAttemptsThisBatch.add(attemptKey)
     remainingNewToolCalls--
-    const executed = await executeTool(call.name, call.args, timeout, userIntent, signal, onProgress, diagnosticRunId)
+    const effectiveArgs = { ...call.args, direction: level === 2 ? acceptedDirection || 'auto' : requestedDirection }
+    const executed = await executeTool(call.name, effectiveArgs, timeout, userIntent, signal, onProgress, diagnosticRunId)
     let succeeded = false
     try {
       const parsed = JSON.parse(executed.rawResult || executed.result)
@@ -865,7 +874,10 @@ async function executeToolCalls(
     } catch {
       succeeded = false
     }
-    if (succeeded) selectionContextReadLevels?.set(targetId, level)
+    if (succeeded) {
+      selectionContextReadLevels?.set(targetId, level)
+      if (level === 1) selectionContextReadDirections?.set(targetId, requestedDirection)
+    }
     results.push({ name: call.name, result: executed.result, rawResult: executed.rawResult, status: executed.status })
   }
 
@@ -1101,6 +1113,7 @@ async function runAgentInternal({
   let readRepairAttempted = false
   const selectionContextReadLevels = new Map<string, 1 | 2>()
   const selectionContextReadAttempts = new Set<string>()
+  const selectionContextReadDirections = new Map<string, string>()
   const readResultCache = new Map<string, Promise<ToolExecutionResult>>()
   if (prefetchedMemory && !prefetchedMemory.categories?.length) {
     const result: ToolExecutionResult = { result: prefetchedMemory.result, rawResult: prefetchedMemory.result, status: 'success' }
@@ -1332,6 +1345,7 @@ async function runAgentInternal({
       signal,
       selectionContextReadLevels,
       selectionContextReadAttempts,
+      selectionContextReadDirections,
       pushToolProgress,
       readResultCache,
       Math.max(0, mergedConfig.maxToolCalls - toolCalls),
@@ -1352,7 +1366,9 @@ async function runAgentInternal({
         toolName: name,
         timestamp: Date.now(),
       })
-      const modelResult = truncateToolResultForModel(name, rawResult || result, resolveToolResultMaxChars(name))
+      const modelResult = name === 'read_selection_context'
+        ? result
+        : truncateToolResultForModel(name, rawResult || result, resolveToolResultMaxChars(name))
       const visibleModelResult = prepareVisibleToolResult(name, modelResult)
       messages.push({
         role: 'user',
@@ -1578,6 +1594,7 @@ async function runAgentInternal({
       signal,
       selectionContextReadLevels,
       selectionContextReadAttempts,
+      selectionContextReadDirections,
       pushToolProgress,
       readResultCache,
       Math.max(0, mergedConfig.maxToolCalls - toolCalls),
@@ -1622,7 +1639,7 @@ async function runAgentInternal({
       const callMessage: ModelMessage = { role: 'assistant', content, tool_calls: parsedToolCalls.map(call => ({
         id: call.id!, type: 'function', function: { name: call.name, arguments: JSON.stringify(call.args) },
       })) }
-      if (toolResults.every(result => isReadTool(result.name) && result.status === 'success')) {
+      if (toolResults.every(result => result.name !== 'read_selection_context' && isReadTool(result.name) && result.status === 'success')) {
         markCompactableReadGroup(callMessage)
       }
       messages.push(callMessage)
@@ -1651,7 +1668,7 @@ async function runAgentInternal({
         role: 'assistant',
         content: reused ? `复用本轮工具结果: ${name}` : executed === false ? `未执行工具: ${name}` : `调用工具: ${name}`,
       }
-      if (status === 'success' && isReadTool(name)) markCompactableReadGroup(callMessage)
+      if (name !== 'read_selection_context' && status === 'success' && isReadTool(name)) markCompactableReadGroup(callMessage)
       messages.push(callMessage)
       messages.push({
         role: 'user',

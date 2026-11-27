@@ -42,6 +42,7 @@ import { qualifyAgentCoreReadTools, qualifyCandidates, qualifyTool } from '@/ser
 import { currentToolEligibilityContext } from '@/services/agent/toolEligibilityContext'
 import { recordRoutingMetric } from '@/services/agent/routingDiagnostics'
 import { recordDirectChatMetric, streamDirectChat } from '@/services/agent/directChat'
+import { createExactContentHash } from '@/services/rag/contentHash'
 import {
   buildScopedAgentResultPresentation,
   resolveAgentAnswerSources,
@@ -279,8 +280,22 @@ export function useAiChat() {
       const hasText = content.trim().length > 0
       const hasTags = contextTags && contextTags.length > 0
       if ((!hasText && !hasTags) || useChatStore.getState().streaming) return
-      const requestStartedAt = performance.now()
       setStreaming(true)
+      const requestTabs = useEditorStore.getState().tabs
+      const versionedTags = Promise.all((contextTags || []).map(async tag => {
+        if (tag.type !== 'selection' || !tag.filePath
+          || !Number.isInteger(tag.selectionFrom) || !Number.isInteger(tag.selectionTo)
+          || (tag.selectionFrom as number) < 0 || (tag.selectionTo as number) <= (tag.selectionFrom as number)) return tag
+        const tab = requestTabs.find(candidate => isSameFilePath(candidate.filePath, tag.filePath))
+        try {
+          const source = tab?.content ?? await readRememberedMarkdownFileForOpen(tag.filePath)
+          if ((tag.selectionTo as number) > source.length) return { ...tag, selectionDocumentVersion: undefined }
+          return { ...tag, selectionDocumentVersion: await createExactContentHash(source) }
+        } catch {
+          return { ...tag, selectionDocumentVersion: undefined }
+        }
+      }))
+      const requestStartedAt = performance.now()
       setWindowSchedulerForegroundBusy(true)
       setError(null)
       clearTimeline()
@@ -318,6 +333,7 @@ export function useAiChat() {
         content: hasTags ? '正在读取上下文...' : '正在准备 AI 请求...',
         timestamp: Date.now(),
       })
+      contextTags = await versionedTags
       const persistAcceptedGlobalMessage = async () => {
         if (isWebRuntime()) return
         const message = initialUserMessage
@@ -345,7 +361,7 @@ export function useAiChat() {
           console.warn('[Memory] global intake scheduling deferred to recovery', scheduleError instanceof Error ? scheduleError.message : scheduleError)
         }
       }
-      if (contextTags && contextTags.length > 0) {
+      if (isCurrentRequest() && contextTags && contextTags.length > 0) {
         addTimelineItem({ type: 'local_search_start', label: '正在准备附件上下文' })
       }
       try {
@@ -362,6 +378,7 @@ export function useAiChat() {
         }
         return
       }
+      if (!isCurrentRequest()) return
       let preparedContext: Awaited<ReturnType<typeof prepareConversationContext>>
       try {
         preparedContext = await prepareConversationContext({

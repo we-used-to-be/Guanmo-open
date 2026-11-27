@@ -10,6 +10,8 @@ import { getDirectChatMetrics } from '@/services/agent/directChat'
 import type { Memory } from '@/services/database/persistence'
 import type { AgentResult, AgentRunRequest } from '@/services/agent/types'
 import { prepareConversationContext } from '@/services/agent/conversationRequest'
+import { useEditorStore } from '@/stores/editorStore'
+import * as contentHash from '@/services/rag/contentHash'
 
 const mocks = vi.hoisted(() => ({
   foreground: vi.fn(),
@@ -72,6 +74,24 @@ beforeEach(() => {
 })
 
 describe('Router V2 real chat orchestration', () => {
+  it('does not prepare a cancelled request when its document hash completes late', async () => {
+    const content = '匿名正文'
+    const { tabs, activeTabId } = useEditorStore.getState()
+    useEditorStore.setState({ tabs: [{ id: 'tab-a', title: '匿名.md', filePath: 'C:/Temp/anonymous.md', content, savedContent: content, modified: false }], activeTabId: 'tab-a' })
+    let release!: (value: string) => void
+    const hash = vi.spyOn(contentHash, 'createExactContentHash').mockImplementationOnce(() => new Promise(resolve => { release = resolve }))
+    const { result } = renderHook(() => useAiChat())
+    let task!: Promise<void>
+    act(() => { task = result.current.sendMessage('解释', false, [{ id: 's', type: 'selection', title: '匿名.md', filePath: 'C:/Temp/anonymous.md', content, preview: content, selectionFrom: 0, selectionTo: content.length }]) })
+    await waitFor(() => expect(release).toBeTypeOf('function'))
+    act(() => result.current.cancelStream())
+    await act(async () => { release('hash'); await task })
+    expect(prepareConversationContext).not.toHaveBeenCalled()
+    expect(mocks.answer).not.toHaveBeenCalled()
+    expect(useChatStore.getState().timeline.some(item => item.label === '正在准备附件上下文')).toBe(false)
+    hash.mockRestore()
+    useEditorStore.setState({ tabs, activeTabId })
+  })
   it('offers the selection tool on the first chat in a fresh module runtime', async () => {
     const { result } = renderHook(() => useAiChat())
     await act(async () => { await result.current.sendMessage('把这段翻译成中文', false, [{

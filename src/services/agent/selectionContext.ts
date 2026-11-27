@@ -255,8 +255,8 @@ export function buildSelectionContextWindow(
   const afterBoundary = headingScope && (direction === 'after' || direction === 'both')
     ? headingScopeLastIndex + 1
     : chunks.length
-  const selectIndexes = (maxTokens: number) => direction === 'auto'
-    ? selectContextIndexes(chunks, currentChunk, currentIndex, lastCurrentIndex, maxTokens)
+  const selectIndexes = (maxTokens: number, initialIndexes?: Set<number>) => direction === 'auto'
+    ? selectContextIndexes(chunks, currentChunk, currentIndex, lastCurrentIndex, maxTokens, initialIndexes)
     : selectDirectionalIndexes(
       chunks,
       currentChunk,
@@ -269,7 +269,7 @@ export function buildSelectionContextWindow(
   const levelOne = selectIndexes(LEVEL_1_MAX_TOKENS)
   const cumulative = level === 1
     ? levelOne
-    : selectIndexes(LEVEL_2_MAX_TOKENS)
+    : selectIndexes(LEVEL_2_MAX_TOKENS, levelOne.selected)
   const selectedIndexes = level === 1
     ? cumulative.selected
     : new Set([...cumulative.selected].filter((index) => !levelOne.selected.has(index)))

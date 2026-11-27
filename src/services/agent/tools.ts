@@ -590,15 +590,9 @@ export function registerBuiltinTools() {
 
       const openTab = getOpenTabByPath(tag.filePath)
       let content: string
-      let range = initialRange
 
       if (openTab) {
         content = openTab.content
-        range = getCurrentSelectionTargetRange(
-          content,
-          initialRange,
-          getLatestAppliedRangeForSelection(openTab.id, tag),
-        ) || initialRange
       } else {
         try {
           content = await readRememberedMarkdownFileForOpen(tag.filePath)
@@ -608,9 +602,14 @@ export function registerBuiltinTools() {
         }
       }
 
+      if (!tag.selectionDocumentVersion
+        || await createExactContentHash(content) !== tag.selectionDocumentVersion) {
+        return '读取选区上下文失败：发送请求后文档内容已变化或无法核验，请重新选择目标文本。'
+      }
+
       const contextWindow = buildSelectionContextWindow(
         content,
-        range,
+        initialRange,
         /\.(?:md|markdown|mdx)$/i.test(tag.filePath),
         level,
         direction,
@@ -631,7 +630,7 @@ export function registerBuiltinTools() {
         console.debug('[read_selection_context] diagnostics', {
           level,
           direction,
-          selectionRange: [range.from, range.to],
+          selectionRange: [initialRange.from, initialRange.to],
           chunkCount: contextWindow.chunks.length,
           candidateCount: contextWindow.diagnostics.candidates.length,
           selectedCandidateCount: contextWindow.diagnostics.candidates.filter((candidate) => candidate.selected).length,

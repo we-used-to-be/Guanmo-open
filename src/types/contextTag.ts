@@ -23,6 +23,8 @@ export interface ContextTag {
   selectionFrom?: number
   /** selection 类型在文档中的精确结束字符偏移 */
   selectionTo?: number
+  /** Exact hash of the whole document captured when the chat request was sent. */
+  selectionDocumentVersion?: string
 }
 
 /** selection 类型内容截断上限 */
