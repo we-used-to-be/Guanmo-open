@@ -160,6 +160,9 @@ function getFullReadSelectionPath(tags: ContextTag[], query: string, isDocumentR
   return selections.length === 1 ? selections[0].filePath || undefined : undefined
 }
 
+// The desktop can remount the panel while a request is still streaming.
+let activeRequest: { id: string; sessionId: string; cancel: () => void } | null = null
+
 export function useAiChat() {
   const messages = useChatStore((s) => s.messages)
   const summaryCache = useRef<Parameters<typeof prepareCompressedChatHistory>[0]['cache']['current']>(null)
@@ -190,8 +193,6 @@ export function useAiChat() {
   const ai = useSettingsStore((s) => s.ai)
   const workspacePath = useAppStore(selectPrimaryWorkspacePath)
   const lastConfigRef = useRef('')
-  const cancelRef = useRef<() => void>(() => {})
-  const activeRequestRef = useRef<{ id: string; assistantMessageId: string; cancelled: boolean } | null>(null)
 
   const ensureClient = useCallback(async (isCurrentRequest: () => boolean): Promise<boolean> => {
     try {
@@ -270,10 +271,12 @@ export function useAiChat() {
   }, [setError])
 
   const cancelStream = useCallback(() => {
-    cancelRef.current()
-    setStreaming(false)
-    setWindowSchedulerForegroundBusy(false)
-  }, [setStreaming])
+    const request = activeRequest
+    const { currentSessionId, streaming } = useChatStore.getState()
+    if (!streaming || !request || currentSessionId !== request.sessionId) return
+    request.cancel()
+    addTimelineItem({ type: 'cancelled', label: '已停止生成' })
+  }, [addTimelineItem])
 
   const sendMessage = useCallback(
     async (content: string, forceAgent?: boolean, contextTags?: ContextTag[], manualCapabilities?: ManualCapability[], reasoningMode?: 'off' | 'on') => {
@@ -305,21 +308,23 @@ export function useAiChat() {
       const requestSessionId = useChatStore.getState().currentSessionId
       const requestWorkspaceKey = normalizeMemoryScopeKey('project', workspacePath)
       const readOpenDocuments = () => useEditorStore.getState().tabs
-      activeRequestRef.current = { id: requestId, assistantMessageId, cancelled: false }
-      const isCurrentRequest = () => activeRequestRef.current?.id === requestId && !activeRequestRef.current.cancelled
+      const isCurrentRequest = () => activeRequest?.id === requestId
         && useChatStore.getState().currentSessionId === requestSessionId
         && normalizeMemoryScopeKey('project', selectPrimaryWorkspacePath(useAppStore.getState())) === requestWorkspaceKey
       const updateRequestMessage = (nextContent: string) => {
         if (isCurrentRequest()) updateMessageContent(assistantMessageId, nextContent)
       }
-      cancelRef.current = () => {
-        const current = activeRequestRef.current
-        if (!current || current.id !== requestId) return
-        current.cancelled = true
-        requestController.abort('user_cancelled')
-        removeMessageById(assistantMessageId)
-        setStreaming(false)
-        setWindowSchedulerForegroundBusy(false)
+      activeRequest = {
+        id: requestId,
+        sessionId: requestSessionId,
+        cancel: () => {
+          if (activeRequest?.id !== requestId) return
+          activeRequest = null
+          requestController.abort('user_cancelled')
+          removeMessageById(assistantMessageId)
+          setStreaming(false)
+          setWindowSchedulerForegroundBusy(false)
+        },
       }
 
       const initialUserMessage = createUserChatMessage(content, '', buildChatMessageTags(contextTags))
@@ -370,9 +375,9 @@ export function useAiChat() {
         console.error('[Chat] accepted message was not persisted', persistError instanceof Error ? persistError.message : persistError)
         if (isCurrentRequest()) {
           setError('消息未能安全保存，请重试后再发送。')
+          addTimelineItem({ type: 'error', label: '消息保存失败' })
           removeMessageById(assistantMessageId)
-          activeRequestRef.current = null
-          cancelRef.current = () => {}
+          activeRequest = null
           setStreaming(false)
           setWindowSchedulerForegroundBusy(false)
         }
@@ -394,9 +399,9 @@ export function useAiChat() {
         if (isCurrentRequest()) {
           const msg = err instanceof Error ? err.message : String(err)
           setError(`读取上下文失败：${msg}`)
+          addTimelineItem({ type: 'error', label: '读取上下文失败' })
           removeMessageById(assistantMessageId)
-          activeRequestRef.current = null
-          cancelRef.current = () => {}
+          activeRequest = null
           setStreaming(false)
           setWindowSchedulerForegroundBusy(false)
         }
@@ -416,7 +421,7 @@ export function useAiChat() {
         : undefined
       if (isCurrentRequest()) updateMessageContent(initialUserMessage.id!, userMsg.content, anchoredTags)
       if (!isCurrentRequest()) {
-        if (activeRequestRef.current?.id === requestId) setWindowSchedulerForegroundBusy(false)
+        if (activeRequest?.id === requestId) setWindowSchedulerForegroundBusy(false)
         return
       }
       updateRequestMessage('正在准备 AI 请求...')
@@ -426,13 +431,13 @@ export function useAiChat() {
       updateRequestMessage('正在读取 AI 配置...')
       const clientReady = await ensureClient(isCurrentRequest)
       if (!isCurrentRequest()) {
-        if (activeRequestRef.current?.id === requestId) setWindowSchedulerForegroundBusy(false)
+        if (activeRequest?.id === requestId) setWindowSchedulerForegroundBusy(false)
         return
       }
       if (!clientReady) {
+        addTimelineItem({ type: 'error', label: 'AI 客户端配置未就绪', detail: useChatStore.getState().error ?? undefined })
         removeMessageById(assistantMessageId)
-        activeRequestRef.current = null
-        cancelRef.current = () => {}
+        activeRequest = null
         setStreaming(false)
         setWindowSchedulerForegroundBusy(false)
         return
@@ -607,10 +612,9 @@ export function useAiChat() {
         stopSummaryWorkspaceWatch()
       })
       if (!isCurrentRequest() || requestController.signal.aborted) {
-        if (activeRequestRef.current?.id === requestId) {
+        if (activeRequest?.id === requestId) {
           removeMessageById(assistantMessageId)
-          activeRequestRef.current = null
-          cancelRef.current = () => {}
+          activeRequest = null
           setStreaming(false)
           setWindowSchedulerForegroundBusy(false)
         }
@@ -846,10 +850,7 @@ export function useAiChat() {
             })
             finishAgentTraceSpan(agentDiagnosticRunId, finalAnswerSpanId, isCurrentRequest() ? 'skipped' : 'cancelled')
 
-            if (!isCurrentRequest()) {
-              addTimelineItem({ type: 'error', label: '已停止生成最终回答' })
-              return
-            }
+            if (!isCurrentRequest()) return
             updateAgentSourceMetadata()
             // 解析正文中的稳定引用，只更新已确认的来源展示；无引用时保留候选来源。
             if (isCurrentRequest()) {
@@ -897,10 +898,9 @@ export function useAiChat() {
             requestController.signal.aborted ? 'cancelled' : diagnosticStatus,
             { reason: diagnosticReason, toolCalls: diagnosticToolCalls, stepCount: diagnosticStepCount },
           )
-          if (activeRequestRef.current?.id === requestId) {
+          if (activeRequest?.id === requestId) {
             setAgentScopeContext(null)
-            activeRequestRef.current = null
-            cancelRef.current = () => {}
+            activeRequest = null
             setStreaming(false)
             setWindowSchedulerForegroundBusy(false)
           }
@@ -1137,9 +1137,8 @@ export function useAiChat() {
           directDiagnosticRunId,
           requestController.signal.aborted ? 'cancelled' : directDiagnosticStatus,
         )
-        if (activeRequestRef.current?.id === requestId) {
-          activeRequestRef.current = null
-          cancelRef.current = () => {}
+        if (activeRequest?.id === requestId) {
+          activeRequest = null
           setStreaming(false)
           setWindowSchedulerForegroundBusy(false)
         }

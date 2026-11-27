@@ -50,7 +50,7 @@ describe('AI 历史记录上滑分页', () => {
       { kind: 'memory', memoryId: 'anonymous-memory', content: '默认用中文简洁回答' },
     ] }] })
     mount()
-    fireEvent.click(screen.getByRole('button', { name: '来源 · 1' }))
+    fireEvent.click(screen.getByRole('button', { name: '1 个来源' }))
     const memory = screen.getByText('默认用中文简洁回答')
     expect(memory.closest('button, a')).toBeNull()
   })

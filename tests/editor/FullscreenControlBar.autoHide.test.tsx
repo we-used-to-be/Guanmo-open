@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { FullscreenControlBar } from '@/components/editor/FullscreenControlBar'
+import { useAppStore } from '@/stores/appStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 
 const exitFullscreen = vi.hoisted(() => vi.fn())
@@ -17,6 +18,29 @@ describe('FullscreenControlBar auto hide', () => {
   afterEach(() => {
     useSettingsStore.getState().restoreDefaultThemes()
     vi.useRealTimers()
+  })
+
+  it('lets the AI timeline handle Escape before closing the fullscreen panel', () => {
+    const wasOpen = useAppStore.getState().aiPanelOpen
+    const props = { onToggleFileDrawer: vi.fn(), onCloseFileDrawer: vi.fn(), onNewFile: vi.fn(), onOpenFile: vi.fn() }
+    const dismissTimeline = vi.fn()
+    useAppStore.setState({ aiPanelOpen: true })
+    try {
+      const { rerender } = render(<>
+        <FullscreenControlBar fileDrawerOpen={false} {...props} />
+        <div role="dialog" data-agent-timeline="" onKeyDown={dismissTimeline} />
+      </>)
+      fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
+      expect(dismissTimeline).toHaveBeenCalledOnce()
+      expect(useAppStore.getState().aiPanelOpen).toBe(true)
+
+      rerender(<FullscreenControlBar fileDrawerOpen={false} {...props} />)
+      fireEvent.keyDown(window, { key: 'Escape' })
+      expect(useAppStore.getState().aiPanelOpen).toBe(false)
+      expect(exitFullscreen).not.toHaveBeenCalled()
+    } finally {
+      useAppStore.setState({ aiPanelOpen: wasOpen })
+    }
   })
 
   it('hides after the pointer leaves the top reveal region without entering the bar', () => {

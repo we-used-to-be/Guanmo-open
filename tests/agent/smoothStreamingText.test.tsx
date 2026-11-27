@@ -47,13 +47,14 @@ describe('SmoothStreamingText', () => {
     })
     vi.spyOn(window, 'matchMedia').mockReturnValue({ matches: false } as MediaQueryList)
     const view = render(<SmoothStreamingText content="Hello" />)
-    const firstWord = view.container.querySelector('.gm-streaming-word')
+    const firstWord = view.container.querySelector('span > span')
     const content = 'Hello world\n第二段🙂'
     view.rerender(<SmoothStreamingText content={content} />)
     for (let i = 0; i < 3; i++) act(() => { frames.shift()?.(i * 16) })
 
     expect(view.container.textContent).toBe(content)
-    expect(view.container.querySelector('.gm-streaming-word')).toBe(firstWord)
+    expect(view.container.querySelector('span > span')).toBe(firstWord)
+    expect(firstWord).not.toHaveClass('gm-streaming-word')
     expect(view.container.querySelectorAll('.gm-streaming-word').length).toBeGreaterThan(1)
   })
 

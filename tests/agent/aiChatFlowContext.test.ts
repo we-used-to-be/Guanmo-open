@@ -72,9 +72,9 @@ describe('streamFinalAnswer context overflow retry', () => {
       streamEnabled: false,
       onUpdate: () => {},
       isCancelled: () => true,
-    })).rejects.toThrow('context length exceeded')
+    })).rejects.toThrow('Request cancelled')
 
-    expect(chat).toHaveBeenCalledTimes(1)
+    expect(chat).not.toHaveBeenCalled()
   })
 })
 

@@ -1078,13 +1078,6 @@ html[data-fullscreen-transition-phase='focusing'] #root {
   50% { transform: translateY(-6px); }
 }
 
-@keyframes gmStreamingSheen {
-  0% { transform: translateX(-110%); opacity: 0; }
-  28% { opacity: .38; }
-  62% { opacity: .18; }
-  100% { transform: translateX(110%); opacity: 0; }
-}
-
 @keyframes gmStreamingCaret {
   0%, 48% { opacity: 1; }
   49%, 100% { opacity: 0; }
@@ -1258,30 +1251,6 @@ html[data-fullscreen-transition-phase='focusing'] #root {
   }
 }
 
-.gm-streaming-bubble {
-  position: relative;
-  overflow: hidden;
-  border-color: color-mix(in srgb, var(--gm-primary) 22%, var(--gm-border));
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--gm-primary) 8%, transparent);
-}
-
-.gm-streaming-bubble::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-  pointer-events: none;
-  background: linear-gradient(105deg, transparent 0%, transparent 32%, var(--gm-primary-subtle) 48%, transparent 66%, transparent 100%);
-  opacity: 0;
-  transform: translateX(-110%);
-  animation: gmStreamingSheen 2.4s ease-in-out infinite;
-}
-
-.gm-streaming-text {
-  position: relative;
-  z-index: 1;
-}
-
 .gm-streaming-word {
   display: inline-block;
   max-width: 100%;
@@ -1300,8 +1269,6 @@ html[data-fullscreen-transition-phase='focusing'] #root {
 }
 
 .gm-typing-loader {
-  position: relative;
-  z-index: 1;
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -1318,7 +1285,6 @@ html[data-fullscreen-transition-phase='focusing'] #root {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .gm-streaming-bubble::after,
   .gm-streaming-caret,
   .gm-streaming-word,
   .gm-typing-loader span {

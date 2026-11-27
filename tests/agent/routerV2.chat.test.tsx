@@ -80,14 +80,18 @@ describe('Router V2 real chat orchestration', () => {
     useEditorStore.setState({ tabs: [{ id: 'tab-a', title: '匿名.md', filePath: 'C:/Temp/anonymous.md', content, savedContent: content, modified: false }], activeTabId: 'tab-a' })
     let release!: (value: string) => void
     const hash = vi.spyOn(contentHash, 'createExactContentHash').mockImplementationOnce(() => new Promise(resolve => { release = resolve }))
-    const { result } = renderHook(() => useAiChat())
+    const { result, unmount } = renderHook(() => useAiChat())
     let task!: Promise<void>
     act(() => { task = result.current.sendMessage('解释', false, [{ id: 's', type: 'selection', title: '匿名.md', filePath: 'C:/Temp/anonymous.md', content, preview: content, selectionFrom: 0, selectionTo: content.length }]) })
     await waitFor(() => expect(release).toBeTypeOf('function'))
-    act(() => result.current.cancelStream())
+    unmount()
+    const remounted = renderHook(() => useAiChat())
+    await act(async () => { await remounted.result.current.sendMessage('不应重复发送') })
+    act(() => remounted.result.current.cancelStream())
     await act(async () => { release('hash'); await task })
     expect(prepareConversationContext).not.toHaveBeenCalled()
     expect(mocks.answer).not.toHaveBeenCalled()
+    expect(useChatStore.getState().timeline.at(-1)?.type).toBe('cancelled')
     expect(useChatStore.getState().timeline.some(item => item.label === '正在准备附件上下文')).toBe(false)
     hash.mockRestore()
     useEditorStore.setState({ tabs, activeTabId })
@@ -102,6 +106,16 @@ describe('Router V2 real chat orchestration', () => {
     expect(mocks.answer.mock.calls[0][0].tools?.map((tool: { function: { name: string } }) => tool.function.name))
       .toEqual(['read_selection_context'])
     expect(mocks.agent).not.toHaveBeenCalled()
+  })
+
+  it('reports unavailable model configuration as a failed timeline stage', async () => {
+    mocks.aiReady.mockReturnValue(false)
+    useSettingsStore.setState({ ai: { ...DEFAULT_AI_CONFIG } })
+    const { result } = renderHook(() => useAiChat())
+    await act(async () => { await result.current.sendMessage('匿名请求') })
+    expect(mocks.answer).not.toHaveBeenCalled()
+    expect(useChatStore.getState().streaming).toBe(false)
+    expect(useChatStore.getState().timeline.at(-1)).toMatchObject({ type: 'error', label: 'AI 客户端配置未就绪' })
   })
 
   it('shows the current route in the timeline and clears the previous route on a new request', async () => {

@@ -1543,7 +1543,7 @@ function GeneralSettings() {
       modePerformancePolicy: 'balanced',
       defaultOpenMode: 'preview',
     })
-    updateAppearanceSettings({ customCursorEnabled: true, aiAvatarStyle: 'sprite', aiAssistantFontSize: 14, fullscreenTransitionEnabled: true, sendMessageAnimationEnabled: true, fullscreenOptionAnimationEnabled: true, themeId: 'warm' })
+    updateAppearanceSettings({ customCursorEnabled: true, aiAssistantName: 'Momo', aiAvatarStyle: 'sprite', aiAssistantFontSize: 14, fullscreenTransitionEnabled: true, sendMessageAnimationEnabled: true, fullscreenOptionAnimationEnabled: true, themeId: 'warm' })
     updateWebSearchConfig({ provider: 'tavily', apiKey: '', maxResults: 5, customUrl: '', timeout: DEFAULT_REQUEST_TIMEOUT_MS })
     updateUsageTrackingSettings({ enabled: true })
     resetAiShortcutActions()
@@ -1695,6 +1695,15 @@ function GeneralSettings() {
         <Button type="default" size="small" onClick={() => setSpritePreviewOpen(true)}>
           预览小球样式
         </Button>
+      </SettingField>
+      <SettingField label="AI 助手昵称" description="显示在回复头像旁；留空时使用 Momo。">
+        <Input
+          aria-label="AI 助手昵称"
+          value={appearance.aiAssistantName}
+          onChange={(event) => updateAppearanceSettings({ aiAssistantName: event.target.value })}
+          placeholder="Momo"
+          style={{ width: 220 }}
+        />
       </SettingField>
       <SettingField label="AI 助手内容字号" description="对话、阅读成果及提醒的文字大小。">
         <SegmentedTabs

@@ -81,6 +81,7 @@ export function FullscreenPanelNavigation({ active, view, databaseEnabled, produ
   return (
     <div
       ref={rootRef}
+      data-fullscreen-ai-navigation-expanded={expanded ? '' : undefined}
       className="pointer-events-none absolute left-1/2 top-1 w-[calc(100%_-_24px)] max-w-[312px] -translate-x-1/2 flex items-start justify-center"
       onPointerDown={(event) => event.stopPropagation()}
       onPointerEnter={(event) => {
@@ -155,7 +156,7 @@ export function FullscreenPanelNavigation({ active, view, databaseEnabled, produ
               disabled={target !== 'chat' && !databaseEnabled}
               tabIndex={expanded ? 0 : -1}
               onClick={() => { delayRef.current = 2000; onSelect(target) }}
-              className={`h-full min-w-0 flex-1 whitespace-nowrap rounded-full text-[14px] font-medium leading-tight transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-gm-primary disabled:cursor-not-allowed disabled:opacity-50 ${view === target ? 'bg-gm-primary/10 text-gm-primary' : 'text-gm-text-secondary hover:bg-gm-surface-hover hover:text-gm-text'}`}
+              className={`h-full min-w-0 flex-1 whitespace-nowrap rounded-md text-[14px] font-medium leading-tight transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-gm-primary disabled:cursor-not-allowed disabled:opacity-50 ${view === target ? 'bg-gm-primary/10 text-gm-primary' : 'text-gm-text-secondary hover:bg-gm-surface-hover hover:text-gm-text'}`}
             >
               {label}
             </button>

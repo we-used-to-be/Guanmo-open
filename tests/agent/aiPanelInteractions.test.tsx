@@ -169,20 +169,19 @@ describe('AI 面板视图返回', () => {
       vi.spyOn(composer, 'getBoundingClientRect').mockReturnValue({ height: 60 } as DOMRect)
       const index = observe.mock.calls.findIndex(([target]) => target === composer)
       const observer = observe.mock.contexts[index] as ResizeObserver
-      act(() => (observer as unknown as { _cb: ResizeObserverCallback })._cb([], observer))
+      act(() => (observer as unknown as { _cb: ResizeObserverCallback })._cb([{ target: composer } as ResizeObserverEntry], observer))
     }
     fireEvent.click(screen.getByRole('button', { name: '发送' }))
     aiChat.streaming = true
     aiChat.messages = [...aiChat.messages.slice(0, 1), { ...aiChat.messages[1], content: '正在生成回答' }]
     scrollTo.mockClear()
     view.rerender(<AiPanel fullscreenDragHandleProps={compact ? props : undefined} />)
-    expect(scrollTo).toHaveBeenCalledWith({ top: compact ? 96 : 36 })
+    expect(scrollTo).toHaveBeenCalledWith({ top: compact ? 98 : 52 })
     scrollTo.mockClear()
     replyRect.mockReturnValue({ top: compact ? 80 : 100, bottom: compact ? 130 : 150, height: 50 } as DOMRect)
     aiChat.streaming = false
     view.rerender(<AiPanel fullscreenDragHandleProps={compact ? props : undefined} />)
-    if (compact) expect(scrollTo).toHaveBeenCalledWith({ top: 6, behavior: 'instant' })
-    else expect(scrollTo).not.toHaveBeenCalled()
+    expect(scrollTo).not.toHaveBeenCalled()
     observe.mockRestore()
   })
 
@@ -195,12 +194,12 @@ describe('AI 面板视图返回', () => {
     Object.defineProperty(container, 'scrollHeight', { configurable: true, value: 800 })
     const reply = document.querySelector<HTMLElement>('[data-chat-message-id="assistant-1"]')!
     vi.spyOn(container, 'getBoundingClientRect').mockReturnValue({ top: 100 } as DOMRect)
-    vi.spyOn(reply, 'getBoundingClientRect').mockReturnValue({ top: 300, height: 250 } as DOMRect)
+    vi.spyOn(reply, 'getBoundingClientRect').mockReturnValue({ top: 300, bottom: 550, height: 250 } as DOMRect)
     scrollTo.mockClear()
     aiChat.streaming = true
     aiChat.messages = [...aiChat.messages.slice(0, 1), { ...aiChat.messages[1], content: '流式内容' }]
     view.rerender(<AiPanel fullscreenDragHandleProps={compact ? props : undefined} />)
-    expect(scrollTo).toHaveBeenCalledWith({ top: compact ? 128 : 200, behavior: 'instant' })
+    expect(scrollTo).toHaveBeenCalledWith({ top: compact ? 128 : 200 })
     scrollTo.mockClear()
     aiChat.messages = [...aiChat.messages.slice(0, 1), { ...aiChat.messages[1], content: '继续输出' }]
     view.rerender(<AiPanel fullscreenDragHandleProps={compact ? props : undefined} />)
@@ -209,7 +208,7 @@ describe('AI 面板视图返回', () => {
     expect(scrollTo).not.toHaveBeenCalled()
   })
 
-  it.each([false, true])('模式 %s 的短回复结束后只滚动遮挡距离', (compact) => {
+  it.each([false, true])('模式 %s 的短回复滚入可视区后，结束时不重置位置', (compact) => {
     vi.stubGlobal('matchMedia', () => ({ matches: true, addListener: vi.fn(), removeListener: vi.fn() }))
     const props = { onPointerDown: vi.fn(), onPointerMove: vi.fn(), onPointerUp: vi.fn(), onPointerCancel: vi.fn() }
     const view = render(<AiPanel fullscreenDragHandleProps={compact ? props : undefined} />)
@@ -222,12 +221,11 @@ describe('AI 面板视图返回', () => {
     aiChat.streaming = true
     aiChat.messages = [...aiChat.messages.slice(0, 1), { ...aiChat.messages[1], content: '短回复' }]
     view.rerender(<AiPanel fullscreenDragHandleProps={compact ? props : undefined} />)
-    if (compact) expect(scrollTo).not.toHaveBeenCalled()
-    else expect(scrollTo).toHaveBeenCalledWith({ top: 264 })
+    expect(scrollTo).toHaveBeenCalledWith({ top: 312 })
     scrollTo.mockClear()
     aiChat.streaming = false
     view.rerender(<AiPanel fullscreenDragHandleProps={compact ? props : undefined} />)
-    expect(scrollTo).toHaveBeenCalledWith({ top: 296, behavior: 'instant' })
+    expect(scrollTo).not.toHaveBeenCalled()
   })
 
   it('回复结束后高度继续变化时，仍校正短回复底部', () => {
@@ -248,8 +246,8 @@ describe('AI 面板视图返回', () => {
     rect.mockReturnValue({ top: 80, bottom: 230, height: 150 } as DOMRect)
     const index = observe.mock.calls.findLastIndex(([target]) => target === reply)
     const observer = observe.mock.contexts[index] as ResizeObserver
-    act(() => (observer as unknown as { _cb: ResizeObserverCallback })._cb([], observer))
-    expect(scrollTo).toHaveBeenCalledWith({ top: 46, behavior: 'instant' })
+    act(() => (observer as unknown as { _cb: ResizeObserverCallback })._cb([{ target: reply } as ResizeObserverEntry], observer))
+    expect(scrollTo).toHaveBeenCalledWith({ top: 62 })
     observe.mockRestore()
   })
 
@@ -285,36 +283,26 @@ describe('AI 面板视图返回', () => {
     scrollTo.mockClear()
     const index = observe.mock.calls.findLastIndex(([target]) => target === reply)
     const observer = observe.mock.contexts[index] as ResizeObserver
-    act(() => (observer as unknown as { _cb: ResizeObserverCallback })._cb([], observer))
+    act(() => (observer as unknown as { _cb: ResizeObserverCallback })._cb([{ target: reply } as ResizeObserverEntry], observer))
     flush()
-    expect(scrollTo).not.toHaveBeenCalled()
+    expect(scrollTo).toHaveBeenCalledWith({ top: 122 })
+    expect(scrollTo).not.toHaveBeenCalledWith({ top: container.scrollHeight })
     expect(container.scrollTop).toBeGreaterThanOrEqual(before)
-    frameTime += 400
-    flush()
-    expect(container.scrollTop).toBeCloseTo(106)
     clock.mockRestore()
     observe.mockRestore()
   })
 
-  it('普通模式状态链路压缩消息区后仍显示 AI 回复首行', () => {
-    vi.stubGlobal('matchMedia', () => ({ matches: true, addListener: vi.fn(), removeListener: vi.fn() }))
-    const observe = vi.spyOn(ResizeObserver.prototype, 'observe').mockImplementation(() => {})
-    const view = render(<AiPanel />)
+  it('Agent 状态链路浮层打开时不改变消息列表位置', () => {
+    aiChat.timeline = [{ id: 'timeline', type: 'done', label: '完成', timestamp: 1 }]
+    render(<AiPanel />)
     const reply = document.querySelector<HTMLElement>('[data-chat-message-id="assistant-1"]')!
     const container = reply.parentElement!.parentElement!
-    const observer = observe.mock.contexts[observe.mock.calls.findIndex(([target]) => target === container)] as ResizeObserver
-    Object.defineProperty(container, 'clientHeight', { configurable: true, value: 300 })
-    Object.defineProperty(container, 'scrollHeight', { configurable: true, value: 600 })
-    vi.spyOn(container, 'getBoundingClientRect').mockReturnValue({ top: 0 } as DOMRect)
-    vi.spyOn(reply, 'getBoundingClientRect').mockReturnValue({ top: 180, bottom: 240, height: 60 } as DOMRect)
-    aiChat.streaming = true
-    aiChat.messages = [...aiChat.messages.slice(0, 1), { ...aiChat.messages[1], content: '正在生成回答' }]
-    view.rerender(<AiPanel />)
-    scrollTo.mockClear()
-    Object.defineProperty(container, 'clientHeight', { configurable: true, value: 200 })
-    act(() => (observer as unknown as { _cb: ResizeObserverCallback })._cb([], observer))
-    expect(scrollTo).toHaveBeenCalledWith({ top: 44 })
-    observe.mockRestore()
+    container.scrollTop = 120
+    const initialStyle = container.style.cssText
+    fireEvent.click(screen.getByRole('button', { name: 'Agent 状态链路' }))
+    expect(screen.getByRole('dialog', { name: 'Agent 状态链路' })).toHaveClass('absolute')
+    expect(container.scrollTop).toBe(120)
+    expect(container.style.cssText).toBe(initialStyle)
   })
 
   it('普通模式可见区域缩小时重新判断流式回复高度', () => {
@@ -327,14 +315,14 @@ describe('AI 面板视图返回', () => {
     Object.defineProperty(container, 'clientHeight', { configurable: true, value: 300 })
     Object.defineProperty(container, 'scrollHeight', { configurable: true, value: 800 })
     vi.spyOn(container, 'getBoundingClientRect').mockReturnValue({ top: 100 } as DOMRect)
-    vi.spyOn(reply, 'getBoundingClientRect').mockReturnValue({ top: 300, height: 250 } as DOMRect)
+    vi.spyOn(reply, 'getBoundingClientRect').mockReturnValue({ top: 300, bottom: 550, height: 250 } as DOMRect)
     aiChat.streaming = true
     aiChat.messages = [...aiChat.messages.slice(0, 1), { ...aiChat.messages[1], content: '流式内容' }]
     view.rerender(<AiPanel />)
     scrollTo.mockClear()
     Object.defineProperty(container, 'clientHeight', { configurable: true, value: 200 })
-    act(() => (observer as unknown as { _cb: ResizeObserverCallback })._cb([], observer))
-    expect(scrollTo).toHaveBeenCalledWith({ top: 200, behavior: 'instant' })
+    act(() => (observer as unknown as { _cb: ResizeObserverCallback })._cb([{ target: container } as ResizeObserverEntry], observer))
+    expect(scrollTo).toHaveBeenCalledWith({ top: 200 })
     observe.mockRestore()
   })
 
@@ -347,16 +335,17 @@ describe('AI 面板视图返回', () => {
     Object.defineProperty(container, 'clientHeight', { configurable: true, value: 300 })
     Object.defineProperty(container, 'scrollHeight', { configurable: true, value: 700 })
     vi.spyOn(container, 'getBoundingClientRect').mockReturnValue({ top: 100 } as DOMRect)
-    const replyRect = vi.spyOn(reply, 'getBoundingClientRect').mockReturnValue({ top: 450, height: 200 } as DOMRect)
+    const replyRect = vi.spyOn(reply, 'getBoundingClientRect').mockReturnValue({ top: 450, bottom: 650, height: 200 } as DOMRect)
     aiChat.streaming = true
     aiChat.messages = [...aiChat.messages.slice(0, 1), { ...aiChat.messages[1], content: '流式内容' }]
     scrollTo.mockClear()
     view.rerender(<AiPanel fullscreenDragHandleProps={props} />)
-    expect(scrollTo).not.toHaveBeenCalled()
-    replyRect.mockReturnValue({ top: 450, height: 260 } as DOMRect)
+    expect(scrollTo).toHaveBeenCalledWith({ top: 278 })
+    scrollTo.mockClear()
+    replyRect.mockReturnValue({ top: 450, bottom: 710, height: 260 } as DOMRect)
     aiChat.streaming = false
     view.rerender(<AiPanel fullscreenDragHandleProps={props} />)
-    expect(scrollTo).toHaveBeenCalledWith({ top: 278, behavior: 'instant' })
+    expect(scrollTo).not.toHaveBeenCalled()
     scrollTo.mockClear()
     aiChat.messages = [...aiChat.messages.slice(0, 1), { ...aiChat.messages[1], content: '完成后的内容' }]
     view.rerender(<AiPanel fullscreenDragHandleProps={props} />)
@@ -378,9 +367,8 @@ describe('AI 面板视图返回', () => {
     expect(scrollTo).not.toHaveBeenCalled()
   })
 
-  it('小窗滚动以缓出结束，回复结束后的动画可由用户中断', () => {
-    let frameTime = performance.now()
-    const clock = vi.spyOn(performance, 'now').mockImplementation(() => frameTime)
+  it('小窗流式回复定位后允许用户中断后续跟随', () => {
+    const frameTime = performance.now()
     const frames = new Map<number, FrameRequestCallback>()
     let frameId = 0
     vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => { frames.set(++frameId, callback); return frameId })
@@ -389,6 +377,7 @@ describe('AI 面板视图返回', () => {
     const props = { onPointerDown: vi.fn(), onPointerMove: vi.fn(), onPointerUp: vi.fn(), onPointerCancel: vi.fn() }
     const view = render(<AiPanel fullscreenDragHandleProps={props} />)
     flush()
+    scrollTo.mockClear()
     const reply = document.querySelector<HTMLElement>('[data-chat-message-id="assistant-1"]')!
     const container = reply.parentElement!.parentElement!
     Object.defineProperty(container, 'clientHeight', { configurable: true, value: 200 })
@@ -398,22 +387,14 @@ describe('AI 面板视图返回', () => {
     aiChat.messages = [...aiChat.messages.slice(0, 1), { ...aiChat.messages[1], content: '短回复' }]
     view.rerender(<AiPanel fullscreenDragHandleProps={props} />)
     flush()
+    expect(scrollTo).toHaveBeenCalledWith({ top: 312 })
+    scrollTo.mockClear()
     aiChat.streaming = false
     view.rerender(<AiPanel fullscreenDragHandleProps={props} />)
     flush()
-    frameTime += 300
-    flush()
-    const halfway = container.scrollTop
-    frameTime += 150
-    flush()
-    const nearEnd = container.scrollTop
-    expect(halfway).toBeGreaterThan(140)
-    expect(296 - nearEnd).toBeLessThan(nearEnd - halfway)
     fireEvent.wheel(container)
-    frameTime += 150
     flush()
-    expect(container.scrollTop).toBe(nearEnd)
-    clock.mockRestore()
+    expect(scrollTo).not.toHaveBeenCalled()
   })
 
   it('流式输出时手动滚动暂停跟随，回到底部后恢复', () => {
@@ -425,7 +406,11 @@ describe('AI 面板视图返回', () => {
     const container = reply.parentElement!.parentElement!
     Object.defineProperty(container, 'clientHeight', { configurable: true, value: 200 })
     Object.defineProperty(container, 'scrollHeight', { configurable: true, value: 500 })
-    vi.spyOn(reply, 'getBoundingClientRect').mockReturnValue({ top: 400, bottom: 480, height: 80 } as DOMRect)
+    vi.spyOn(reply, 'getBoundingClientRect').mockImplementation(() => ({
+      top: 400 - container.scrollTop,
+      bottom: 480 - container.scrollTop,
+      height: 80,
+    } as DOMRect))
     aiChat.streaming = true
     aiChat.messages = [...aiChat.messages.slice(0, 1), { ...aiChat.messages[1], content: '流式内容' }]
     view.rerender(<AiPanel />)
@@ -437,10 +422,34 @@ describe('AI 面板视图返回', () => {
     now += 1000
     container.scrollTop = 300
     fireEvent.scroll(container)
+    aiChat.messages = [...aiChat.messages.slice(0, 1), { ...aiChat.messages[1], content: '回到底部后继续输出' }]
+    view.rerender(<AiPanel />)
+    expect(scrollTo).toHaveBeenCalledWith({ top: 312 })
+    scrollTo.mockClear()
     aiChat.streaming = false
     view.rerender(<AiPanel />)
-    expect(scrollTo).toHaveBeenCalledWith({ top: 596, behavior: 'instant' })
+    expect(scrollTo).not.toHaveBeenCalled()
     clock.mockRestore()
+  })
+
+  it('流式期间全屏重新挂载后保留手动上翻位置', () => {
+    const fullscreen = useAppStore.getState().isFullscreen
+    aiChat.streaming = true
+    const sidebar = render(<AiPanel />)
+    const container = sidebar.container.querySelector<HTMLElement>('.gm-ai-chat-viewport')!
+    container.scrollTop = 120
+    fireEvent.wheel(container)
+
+    act(() => useAppStore.setState({ isFullscreen: !fullscreen }))
+    sidebar.unmount()
+    scrollTo.mockClear()
+    const popup = render(<AiPanel fullscreenDragHandleProps={{}} />)
+    expect(popup.container.querySelector('.gm-ai-chat-viewport')?.scrollTop).toBe(120)
+    expect(scrollTo).not.toHaveBeenCalled()
+
+    popup.unmount()
+    act(() => useAppStore.setState({ isFullscreen: fullscreen }))
+    act(() => useChatStore.getState().clearMessages())
   })
 
   it('收起侧栏时暂停最新回复的头像动画，重开后恢复', () => {
@@ -476,13 +485,70 @@ describe('AI 面板视图返回', () => {
     expect(screen.queryByTitle('阅读提醒（功能开发中）')).toBeNull()
   })
 
-  it('阅读成果视图不显示聊天的 Agent 状态链路', () => {
+  it('Agent 状态链路通过浮层查看，Esc 恢复焦点且切换阅读成果后关闭', () => {
     aiChat.timeline = [{ id: 'timeline-1', type: 'done', label: '生成回答完成', timestamp: 1 } as TimelineItem]
     render(<AiPanel />)
 
-    expect(screen.getByText('Agent 状态链路：')).toBeInTheDocument()
+    const trigger = screen.getByRole('button', { name: 'Agent 状态链路' })
+    fireEvent.click(trigger)
+    expect(screen.getByRole('dialog', { name: 'Agent 状态链路' })).toHaveTextContent('生成回答完成')
+    expect(screen.getByRole('dialog', { name: 'Agent 状态链路' })).toHaveFocus()
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByRole('dialog', { name: 'Agent 状态链路' })).not.toBeInTheDocument()
+    expect(trigger).toHaveFocus()
+
+    fireEvent.click(trigger)
     fireEvent(window, new Event(OPEN_READING_ARTIFACTS_EVENT))
-    expect(screen.queryByText('Agent 状态链路：')).not.toBeInTheDocument()
+    expect(screen.queryByRole('dialog', { name: 'Agent 状态链路' })).not.toBeInTheDocument()
+  })
+
+  it('状态入口固定宽度并实时展示真实状态，空链路可展开和关闭', () => {
+    aiChat.timeline = []
+    aiChat.streaming = true
+    const view = render(<AiPanel />)
+    const trigger = screen.getByRole('button', { name: 'Agent 状态链路' })
+    expect(trigger).toHaveTextContent('思考中')
+    expect(trigger).toHaveClass('w-[68px]')
+    fireEvent.click(trigger)
+    expect(screen.getByRole('dialog', { name: 'Agent 状态链路' })).toHaveTextContent('暂无 Agent 阶段记录')
+    aiChat.timeline = [{ id: 'one', type: 'local_search_start', label: '检索资料', timestamp: 1 }]
+    view.rerender(<AiPanel />)
+    expect(trigger).toHaveTextContent('执行中')
+    expect(screen.getByRole('dialog', { name: 'Agent 状态链路' })).toHaveTextContent('检索资料')
+    aiChat.timeline = [{ id: 'two', type: 'answer_streaming', label: '生成回答', timestamp: 2 }]
+    view.rerender(<AiPanel />)
+    expect(trigger).toHaveTextContent('回复中')
+    fireEvent.click(trigger)
+    expect(screen.queryByRole('dialog', { name: 'Agent 状态链路' })).not.toBeInTheDocument()
+    aiChat.streaming = false
+    aiChat.timeline = [{ id: 'three', type: 'done', label: '完成', timestamp: 3 }]
+    view.rerender(<AiPanel />)
+    expect(trigger).toHaveTextContent('已完成')
+    aiChat.timeline = []
+    view.rerender(<AiPanel />)
+    expect(screen.queryByRole('button', { name: 'Agent 状态链路' })).not.toBeInTheDocument()
+    aiChat.timeline = [{ id: 'four', type: 'error', label: '请求失败', timestamp: 4 }]
+    view.rerender(<AiPanel />)
+    const errorTrigger = screen.getByRole('button', { name: 'Agent 状态链路' })
+    expect(errorTrigger).toHaveTextContent('异常')
+    fireEvent.click(errorTrigger)
+    expect(screen.getByRole('img', { name: '异常' })).toBeInTheDocument()
+  })
+
+  it('全屏小窗展示已取消状态，Escape 关闭浮层并恢复焦点', () => {
+    aiChat.timeline = [{ id: 'cancelled', type: 'cancelled', label: '已停止生成', timestamp: 1 }]
+    const onPointerDown = vi.fn()
+    render(<AiPanel fullscreenDragHandleProps={{ onPointerDown }} />)
+
+    const trigger = screen.getByRole('button', { name: 'Agent 状态链路' })
+    expect(trigger).toHaveTextContent('已取消')
+    fireEvent.pointerDown(trigger)
+    expect(onPointerDown).not.toHaveBeenCalled()
+    fireEvent.click(trigger)
+    expect(screen.getByRole('dialog', { name: 'Agent 状态链路' })).toHaveTextContent('已停止生成')
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByRole('dialog', { name: 'Agent 状态链路' })).not.toBeInTheDocument()
+    expect(trigger).toHaveFocus()
   })
 
   it('阅读成果首次访问后切换聊天和提醒仍保留页面与滚动位置', () => {
@@ -699,13 +765,13 @@ describe('AI 面板视图返回', () => {
     useChatStore.getState().addContextTag({ type: 'selection', title: '新草稿', filePath: null, content: '不能用的当前选区', preview: '新草稿' })
     render(<AiPanel />)
     const assistant = document.querySelector('[data-chat-message-id="assistant-1"]')!
-    const contextToggle = within(assistant as HTMLElement).getByRole('button', { name: /^来源 · / })
+    const contextToggle = within(assistant as HTMLElement).getByRole('button', { name: /^\d+ 个来源$/ })
     expect(contextToggle).toHaveAttribute('aria-expanded', 'false')
     expect(within(assistant as HTMLElement).queryByText('当轮选中文本')).not.toBeInTheDocument()
     fireEvent.click(contextToggle)
     expect(contextToggle).toHaveAttribute('aria-expanded', 'true')
-    expect(within(assistant as HTMLElement).getByTitle('Open C:/anonymous/A.md:2-3')).toBeInTheDocument()
-    expect(within(assistant as HTMLElement).getByTitle('Open C:/anonymous/A.md:5-6')).toBeInTheDocument()
+    expect(within(assistant as HTMLElement).getByTitle('A.md / C:/anonymous/A.md:2-3')).toBeInTheDocument()
+    expect(within(assistant as HTMLElement).getByTitle('A.md / C:/anonymous/A.md:5-6')).toBeInTheDocument()
     expect(assistant).not.toHaveTextContent('原始选区')
     expect(within(assistant as HTMLElement).queryByText('当轮选中文本')).not.toBeInTheDocument()
     expect(within(assistant as HTMLElement).queryByText('当轮第二选区')).not.toBeInTheDocument()
@@ -719,13 +785,34 @@ describe('AI 面板视图返回', () => {
     }))
   })
 
+  it('历史消息连续展示，来源使用简洁信息并保留完整提示', () => {
+    aiChat.messages = [
+      { id: 'old', role: 'user', content: '历史问题', sessionId: 'old-session', sessionTitle: '旧标题', timestamp: 1 },
+      { id: 'answer', role: 'assistant', content: '当前回答', sources: [
+        { kind: 'local', fileName: 'A.md', filePath: 'C:/anonymous/A.md', titlePath: ['上级', '章节'], startLine: 7, endLine: 7 },
+        { kind: 'memory', memoryId: 'm1', content: '匿名记忆内容' },
+        { kind: 'web', title: '网页标题', url: 'https://example.com', siteName: '网站' },
+      ] },
+    ]
+    render(<AiPanel />)
+    expect(screen.queryByText('旧标题')).not.toBeInTheDocument()
+    expect(screen.queryByTitle('删除这组历史会话')).not.toBeInTheDocument()
+    expect(screen.getByTitle('清空对话')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '3 个来源' }))
+    const local = screen.getByTitle('A.md / 上级 / 章节 / C:/anonymous/A.md:7-7')
+    expect(local).toHaveTextContent('章节 · L7')
+    expect(local).not.toHaveTextContent('上级')
+    expect(screen.getByTitle('匿名记忆内容')).toHaveTextContent('匿名记忆内容')
+    expect(screen.getByTitle('网页标题 / 网站 / https://example.com')).toHaveTextContent('网站')
+  })
+
   it('没有关联用户消息时不猜相邻选区', () => {
     aiChat.messages = [
       { id: 'user-1', role: 'user', content: '问题', tags: [{ type: 'selection', title: '片段', filePath: null, content: '不可猜测', preview: '预览' }] },
       { id: 'assistant-1', parentId: 'missing', role: 'assistant', content: '匿名回答' },
     ]
     render(<AiPanel />)
-    expect(document.querySelector('[data-chat-message-id="assistant-1"]')).not.toHaveTextContent('来源 · ')
+    expect(document.querySelector('[data-chat-message-id="assistant-1"]')).not.toHaveTextContent('个来源')
   })
 
   it('默认关闭时按 Enter 发送不会创建光点', () => {

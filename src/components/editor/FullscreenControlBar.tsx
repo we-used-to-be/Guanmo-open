@@ -268,7 +268,8 @@ export function FullscreenControlBar({
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return
-      if (document.querySelector('[data-editor-search-overlay], [data-context-menu="true"]')) return
+      if (document.querySelector('[data-editor-search-overlay], [data-context-menu="true"], [data-agent-timeline]')) return
+      if (e.target instanceof Element && e.target.closest('[data-fullscreen-ai-navigation-expanded]')) return
       if (activeOptionPanel) {
         e.preventDefault()
         e.stopPropagation()

@@ -31,6 +31,7 @@ export type TimelineType =
   | 'web_search_done'
   | 'answer_streaming'
   | 'done'
+  | 'cancelled'
   | 'error'
 
 export interface TimelineItem {

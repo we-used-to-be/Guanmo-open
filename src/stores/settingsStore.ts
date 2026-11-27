@@ -61,6 +61,7 @@ export type AiAvatarStyle = typeof AI_AVATAR_STYLES[number]
 
 interface AppearanceSettings extends AppearanceConfigV1 {
   customCursorEnabled: boolean
+  aiAssistantName: string
   aiAvatarStyle: AiAvatarStyle
   aiAssistantFontSize: AiAssistantFontSize
   fullscreenTransitionEnabled: boolean
@@ -176,6 +177,7 @@ const DEFAULT_EDITOR_SETTINGS: EditorSettings = {
 const DEFAULT_APPEARANCE_SETTINGS: AppearanceSettings = {
   ...DEFAULT_APPEARANCE_CONFIG_V1,
   customCursorEnabled: false,
+  aiAssistantName: 'Momo',
   aiAvatarStyle: 'sprite',
   aiAssistantFontSize: 14,
   fullscreenTransitionEnabled: true,
@@ -637,6 +639,9 @@ export const useSettingsStore = create<SettingsState>()(
                 : Boolean(savedAppearance.fullscreenBackgroundPath) && !legacyBackgroundHidden,
               fullscreenBackgroundScene: resolveFullscreenBackgroundScene(savedAppearance.fullscreenBackgroundScene),
               ...resolved,
+              aiAssistantName: typeof savedAppearance.aiAssistantName === 'string'
+                ? savedAppearance.aiAssistantName
+                : DEFAULT_APPEARANCE_SETTINGS.aiAssistantName,
               themeId,
               lastLightThemeId,
             }

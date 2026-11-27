@@ -30,7 +30,7 @@ export function FullscreenNavigationHint({ active, suppressed, navigationExpande
     },
     {
       id: 'window-drag', target: `${PANEL} [data-fullscreen-ai-drag-handle]`, targetExclude: SWITCHER,
-      title: '拖动小窗，放在顺手的位置', content: '按住小窗顶部除三点按钮外的任意位置拖动，即可移动小窗。',
+      title: '拖动小窗，放在顺手的位置', content: '按住小窗顶部空白处拖动，即可移动小窗。',
       placement: 'bottom', surface: 'fullscreen',
     },
     {

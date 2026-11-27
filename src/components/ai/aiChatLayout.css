@@ -1,0 +1,75 @@
+/* AI 对话专用间距；不影响文档预览或阅读成果。 */
+.gm-ai-chat-viewport {
+  container: ai-chat / inline-size;
+  --gm-ai-message-inset: 12px;
+  --gm-ai-message-pair-gap: 16px;
+  --gm-ai-message-turn-gap: 28px;
+  --gm-ai-message-block-gap: 10px;
+  --gm-ai-message-large-gap: 12px;
+}
+
+@container ai-chat (min-width: 400px) {
+  .gm-ai-message-list { --gm-ai-message-inset: 16px; }
+}
+
+@container ai-chat (min-width: 620px) {
+  .gm-ai-message-list { --gm-ai-message-inset: 20px; }
+}
+
+.gm-ai-message-list {
+  padding: 12px var(--gm-ai-message-inset);
+}
+
+.gm-ai-message-list > * + * {
+  margin-top: var(--gm-ai-message-pair-gap);
+}
+
+.gm-ai-message-list > [data-chat-role='assistant'] + [data-chat-role='user'] {
+  margin-top: var(--gm-ai-message-turn-gap);
+}
+
+.gm-ai-reply-body {
+  line-height: 1.7;
+}
+
+.gm-ai-message-actions {
+  margin-top: var(--gm-ai-message-large-gap);
+}
+
+.gm-ai-reply-body .ai-message-content > * {
+  margin-top: 0;
+  margin-bottom: 0;
+}
+
+.gm-ai-reply-body .ai-message-content > * + * {
+  margin-top: var(--gm-ai-message-block-gap);
+}
+
+.gm-ai-reply-body .ai-message-content > :is(h1, h2, h3, h4, h5, h6):not(:first-child) {
+  margin-top: 16px;
+}
+
+.gm-ai-reply-body .ai-message-content > :is(h1, h2, h3, h4, h5, h6) + * {
+  margin-top: 8px;
+}
+
+.gm-ai-reply-body .ai-message-content > :is(pre, .gm-ai-markdown-block):not(:first-child),
+.gm-ai-reply-body .ai-message-content > :is(pre, .gm-ai-markdown-block) + * {
+  margin-top: var(--gm-ai-message-large-gap);
+}
+
+.gm-ai-reply-body .ai-message-content > pre > .gm-ai-markdown-block {
+  margin: 0;
+}
+
+.gm-ai-reply-body .ai-message-content :is(p, li) {
+  line-height: 1.7;
+}
+
+.gm-ai-reply-body .ai-message-content :is(li, blockquote) > p {
+  margin: 0;
+}
+
+.gm-ai-reply-body .ai-message-content :is(li, blockquote) > p + p {
+  margin-top: var(--gm-ai-message-block-gap);
+}

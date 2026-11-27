@@ -47,7 +47,7 @@ export function StreamingBubbleContent({ active, children }: { active: boolean; 
 
 // Presentation only: the chat store keeps the complete content for saving, tools and references.
 export function SmoothStreamingText({ content }: { content: string }) {
-  const [words, setWords] = useState(() => splitWords(content))
+  const [words, setWords] = useState(() => splitWords(content, 0, false))
   const visibleRef = useRef(content)
   const targetRef = useRef(content)
   const frameRef = useRef<number | null>(null)
