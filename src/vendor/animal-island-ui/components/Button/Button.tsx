@@ -46,6 +46,7 @@ export const Button: React.FC<ButtonProps> = ({
 }) => {
     const classNames = [
         styles.btn,
+        'gm-library-button',
         styles[`btn-${type}`],
         styles[`btn-${size}`],
         danger && styles['btn-danger'],

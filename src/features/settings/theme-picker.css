@@ -32,7 +32,7 @@
   min-width: 0;
   padding: 6px;
   border: 1px solid var(--gm-border);
-  border-radius: 10px;
+  border-radius: var(--gm-radius-surface);
   background: var(--gm-surface);
   color: var(--gm-text-secondary);
   text-align: left;
@@ -111,7 +111,7 @@
   top: 6px;
   right: 6px;
   padding: 2px 5px;
-  border-radius: 5px;
+  border-radius: var(--gm-radius-compact);
   background: var(--gm-surface);
   color: var(--gm-text-tertiary);
   font-size: 9px;
@@ -120,7 +120,7 @@
 .gm-theme-card__remove {
   padding: 2px 5px;
   border: 0;
-  border-radius: 5px;
+  border-radius: var(--gm-radius-compact);
   background: color-mix(in srgb, var(--gm-error) 10%, transparent);
   color: var(--gm-error);
   font-size: 9px;
@@ -137,7 +137,7 @@
   padding: 5px 6px 6px;
   overflow: hidden;
   border: 1px solid var(--gm-preview-border);
-  border-radius: 7px;
+  border-radius: var(--gm-radius-control);
   background: var(--gm-preview-canvas);
 }
 
@@ -172,7 +172,7 @@
   flex: 2;
   min-width: 0;
   padding: 4px;
-  border-radius: 5px;
+  border-radius: var(--gm-radius-compact);
   background: var(--gm-preview-surface);
 }
 
@@ -242,7 +242,7 @@
 .gm-theme-card__action {
   padding: 2px 4px;
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--gm-radius-compact);
   background: transparent;
   color: var(--gm-primary);
   font-size: 10px;
@@ -261,7 +261,7 @@
 .gm-theme-editor__group {
   padding: 10px 12px;
   border: 1px solid var(--gm-border-subtle);
-  border-radius: 10px;
+  border-radius: var(--gm-radius-surface);
   background: var(--gm-surface);
 }
 
@@ -304,7 +304,7 @@
   height: 24px;
   padding: 2px;
   border: 1px solid var(--gm-border);
-  border-radius: 6px;
+  border-radius: var(--gm-radius-control);
   background: var(--gm-surface-elevated);
   cursor: pointer;
 }
@@ -314,7 +314,7 @@
   width: 180px;
   height: 120px;
   margin-bottom: 8px;
-  border-radius: 4px;
+  border-radius: var(--gm-radius-compact);
   background-image: linear-gradient(to top, #000, transparent), linear-gradient(to right, #fff, transparent);
   cursor: crosshair;
   touch-action: none;
@@ -335,7 +335,7 @@
   width: 180px;
   height: 12px;
   appearance: none;
-  border-radius: 6px;
+  border-radius: var(--gm-radius-control);
   background: linear-gradient(to right, red, #ff0, lime, cyan, blue, magenta, red);
 }
 

@@ -101,7 +101,7 @@ export function SettingSlider({
       <datalist id={datalistId}>
         {ticks.map((tick) => <option key={tick} value={tick} />)}
       </datalist>
-      <span className={`text-mono text-caption text-gm-text-secondary text-right tabular-nums ${valueClassName}`}>
+      <span className={`gm-setting-slider__value shrink-0 text-mono text-caption text-gm-text-secondary text-right tabular-nums ${valueClassName}`}>
         {format ? format(displayValue) : displayValue}
       </span>
     </div>

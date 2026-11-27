@@ -1298,6 +1298,22 @@ html[data-fullscreen-transition-phase='focusing'] #root {
   }
 }
 
+/* Settings-only overrides for component-library controls. */
+:is(.gm-settings-tabs, .gm-settings-controls) .gm-library-button,
+:is(.gm-settings-tabs, .gm-settings-controls) .gm-library-input,
+:is(.gm-settings-tabs, .gm-settings-controls) .gm-library-select-trigger[aria-haspopup="listbox"] {
+  border-radius: var(--gm-radius-surface);
+}
+
+.gm-settings-tabs .gm-segmented-tabs {
+  border-radius: var(--gm-radius-surface);
+}
+
+.gm-settings-tabs .gm-segmented-tabs__indicator,
+.gm-settings-tabs .gm-segmented-tabs__item {
+  border-radius: var(--gm-radius-compact);
+}
+
 /* animal-island-ui Tabs adapter for the settings modal. */
 .gm-settings-tabs {
   height: 100%;
@@ -1357,7 +1373,7 @@ html[data-fullscreen-transition-phase='focusing'] #root {
 
 .gm-setting-field,
 .gm-setting-control,
-.gm-setting-control > span,
+.gm-setting-control > span:not(.gm-setting-slider__value),
 .gm-setting-control > div {
   width: 100%;
 }
@@ -1497,7 +1513,7 @@ html[data-gm-runtime='web'] .gm-settings-tabs--web > div:nth-child(2) {
 .gm-settings-modal > div {
   clip-path: none !important;
   border: 1px solid var(--gm-settings-modal-border);
-  border-radius: 22px;
+  border-radius: var(--gm-radius-floating);
   background: var(--gm-settings-modal-bg) !important;
   color: var(--gm-text) !important;
   padding: 14px 16px 8px 16px !important;
@@ -2354,7 +2370,7 @@ html[data-gm-runtime='web'] .gm-settings-tabs--web > div:nth-child(2) {
   width: min(360px, 90vw);
   padding: 20px;
   border: 1px solid var(--gm-settings-modal-border);
-  border-radius: 22px;
+  border-radius: var(--gm-radius-floating);
   background: var(--gm-settings-modal-bg);
   box-shadow: var(--gm-settings-modal-shadow);
   animation: gmReleaseModalDialogIn 220ms cubic-bezier(0.16, 1, 0.3, 1);

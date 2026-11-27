@@ -303,7 +303,7 @@ function WebApiKeySettings() {
   }
 
   return (
-    <div className="mb-4 rounded-xl border border-gm-border bg-gm-surface-elevated p-3">
+    <div className="mb-4 rounded-[var(--gm-radius-surface)] border border-gm-border bg-gm-surface-elevated p-3">
       <div className="mb-2 text-body font-semibold text-gm-text">Web API Key</div>
       <p className="mb-2 text-caption text-gm-text-tertiary">API Key 仍在下方对话 API / 搜索 API 配置中填写；此处只选择保存方式。文档正文默认不会发送。</p>
       {!runtime.unlocked && (
@@ -329,7 +329,7 @@ function WebApiKeySettings() {
       </div>
       {showPlaintextWarning && (
         <div className="gm-settings-mask fixed inset-0 z-[1200] flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="web-key-warning-title">
-          <div className="gm-settings-modal w-full max-w-md rounded-xl border border-gm-border bg-gm-surface p-5 shadow-lg">
+          <div className="gm-settings-modal w-full max-w-md rounded-[var(--gm-radius-floating)] border border-gm-border bg-gm-surface p-5 shadow-lg">
             <h3 id="web-key-warning-title" className="text-body font-semibold text-gm-text">低安全性存储</h3>
             <p className="mt-2 text-caption text-gm-text-secondary">明文 LocalStorage 可能被同源脚本读取，仅建议用于免费且可随时撤销的 API Key。</p>
             <div className="mt-4 flex justify-end gap-2">
@@ -356,7 +356,7 @@ function AiSpritePreviewModal({
 
   return (
     <div
-      className="gm-ai-sprite-preview-scrim fixed inset-0 z-[1110] flex items-center justify-center bg-black/45 p-5"
+      className="gm-ai-sprite-preview-scrim gm-settings-controls fixed inset-0 z-[1110] flex items-center justify-center bg-black/45 p-5"
       role="dialog"
       aria-modal="true"
       aria-labelledby="ai-sprite-preview-title"
@@ -364,7 +364,7 @@ function AiSpritePreviewModal({
         if (event.target === event.currentTarget) onClose()
       }}
     >
-      <section className="gm-ai-sprite-preview-dialog w-full max-w-lg overflow-hidden rounded-2xl border border-gm-border bg-gm-surface shadow-2xl">
+      <section className="gm-ai-sprite-preview-dialog w-full max-w-lg overflow-hidden rounded-[var(--gm-radius-floating)] border border-gm-border bg-gm-surface shadow-2xl">
         <header className="flex items-start justify-between gap-4 border-b border-gm-border px-5 py-4">
           <div>
             <h2 id="ai-sprite-preview-title" className="text-heading font-bold text-gm-text">
@@ -383,7 +383,7 @@ function AiSpritePreviewModal({
           {AI_SPRITE_PREVIEW_STATES.map((item) => (
             <div
               key={item.state}
-              className="flex min-h-[112px] flex-col items-center justify-center rounded-xl border border-gm-border-subtle bg-gm-surface-elevated px-2 py-3"
+              className="flex min-h-[112px] flex-col items-center justify-center rounded-[var(--gm-radius-surface)] border border-gm-border-subtle bg-gm-surface-elevated px-2 py-3"
             >
               <AssistantVisual visualId={visualId} state={item.state} size={56} className="mb-2" />
               <span className="text-caption font-bold text-gm-text">{item.label}</span>
@@ -778,7 +778,7 @@ function AiSettings({ onOpenKnowledgeManager }: { onOpenKnowledgeManager: () => 
   return (
     <div data-product-tour="ai-settings-content" className="w-full pb-6">
       {!isTauri() && (
-        <div className="mb-4 rounded-xl border border-gm-border bg-gm-surface-elevated p-3">
+        <div className="mb-4 rounded-[var(--gm-radius-surface)] border border-gm-border bg-gm-surface-elevated p-3">
           <p className="text-caption text-gm-text-tertiary">
             浏览器模式下 AI 仅支持当前会话对话和联网搜索；Embedding、RAG、长期记忆及持久聊天历史保持禁用。
           </p>
@@ -868,7 +868,7 @@ function AiSettings({ onOpenKnowledgeManager }: { onOpenKnowledgeManager: () => 
         <p className="text-caption text-gm-text-secondary py-1">连接中…</p>
       )}
       {chatTestResult && !chatTesting && (
-        <div className={`rounded-lg border px-3 py-2 mb-1 text-caption ${
+        <div className={`rounded-[var(--gm-radius-surface)] border px-3 py-2 mb-1 text-caption ${
           chatTestResult.ok
             ? 'border-gm-success/30 bg-gm-success/5 text-gm-success'
             : 'border-gm-error/30 bg-gm-error/5 text-gm-error'
@@ -975,7 +975,7 @@ function AiSettings({ onOpenKnowledgeManager }: { onOpenKnowledgeManager: () => 
         <p className="text-caption text-gm-text-secondary py-1">连接中…</p>
       )}
       {embTestResult && !embTesting && (
-        <div className={`rounded-lg border px-3 py-2 mb-1 text-caption ${
+        <div className={`rounded-[var(--gm-radius-surface)] border px-3 py-2 mb-1 text-caption ${
           embTestResult.ok
             ? 'border-gm-success/30 bg-gm-success/5 text-gm-success'
             : 'border-gm-error/30 bg-gm-error/5 text-gm-error'
@@ -1043,7 +1043,7 @@ function AiSettings({ onOpenKnowledgeManager }: { onOpenKnowledgeManager: () => 
           onChange={(e) => updateAiConfig({ customPreferencePrompt: e.target.value })}
           placeholder="例如：回答更简洁；优先用中文；给出结论后再补充依据。"
           rows={4}
-          className="w-full rounded-lg border border-gm-border-subtle bg-gm-surface px-3 py-2 text-body text-gm-text placeholder:text-gm-text-tertiary resize-y focus:outline-none focus:border-gm-primary"
+          className="w-full rounded-[var(--gm-radius-control)] border border-gm-border-subtle bg-gm-surface px-3 py-2 text-body text-gm-text placeholder:text-gm-text-tertiary resize-y focus:outline-none focus:border-gm-primary"
         />
       </SettingField>
 
@@ -1095,7 +1095,7 @@ function AiSettings({ onOpenKnowledgeManager }: { onOpenKnowledgeManager: () => 
         <p className="text-caption text-gm-text-secondary py-1">连接中…</p>
       )}
       {webSearchTestResult && !webSearchTesting && (
-        <div className={`rounded-lg border px-3 py-2 mb-1 text-caption ${
+        <div className={`rounded-[var(--gm-radius-surface)] border px-3 py-2 mb-1 text-caption ${
           webSearchTestResult.ok
             ? 'border-gm-success/30 bg-gm-success/5 text-gm-success'
             : 'border-gm-error/30 bg-gm-error/5 text-gm-error'
@@ -1115,7 +1115,7 @@ function AiSettings({ onOpenKnowledgeManager }: { onOpenKnowledgeManager: () => 
 
       <SectionTitle>知识库</SectionTitle>
       {!isTauri() && (
-        <div className="mb-3 rounded-xl border border-gm-border bg-gm-surface-elevated p-3">
+        <div className="mb-3 rounded-[var(--gm-radius-surface)] border border-gm-border bg-gm-surface-elevated p-3">
           <p className="text-caption text-gm-text-tertiary">
             浏览器模式下知识库不可用，请下载桌面版体验完整功能
           </p>
@@ -1166,7 +1166,7 @@ function AuthorizedApiOrigins() {
       ) : (
         <div className="space-y-2 py-1">
           {origins.map((item) => (
-            <div key={item.origin} className="flex items-center justify-between gap-3 rounded-lg border border-gm-border bg-gm-surface-elevated px-3 py-2">
+            <div key={item.origin} className="flex items-center justify-between gap-3 rounded-[var(--gm-radius-surface)] border border-gm-border bg-gm-surface-elevated px-3 py-2">
               <div className="min-w-0">
                 <p className="break-all text-body text-gm-text">{item.origin}</p>
                 <p className="text-caption text-gm-text-tertiary">{item.persistence === 'permanent' ? '始终允许' : '仅本次'}</p>
@@ -1271,7 +1271,7 @@ function KnowledgeStats({ onOpenKnowledgeManager }: { onOpenKnowledgeManager: ()
         <StatItem label="已嵌入" value={stats.embeddedChunks} />
         <StatItem label="待嵌入" value={stats.pendingEmbeddings} />
       </div>
-      <div className="rounded-xl border border-gm-border bg-gm-surface-elevated px-3 py-2 text-caption text-gm-text-secondary">
+      <div className="rounded-[var(--gm-radius-surface)] border border-gm-border bg-gm-surface-elevated px-3 py-2 text-caption text-gm-text-secondary">
         自动队列：待处理 {jobStats.pending} / 运行中 {jobStats.running} / 已完成 {jobStats.done} / 失败 {jobStats.failed}
       </div>
       <div className="flex flex-wrap items-center gap-2">
@@ -1296,12 +1296,12 @@ function KnowledgeStats({ onOpenKnowledgeManager }: { onOpenKnowledgeManager: ()
         {message && <span className="text-caption text-gm-text-secondary">{message}</span>}
       </div>
       {dbStatus === 'loading' && (
-        <div className="rounded-xl border border-gm-border bg-gm-surface-elevated px-3 py-2 text-caption text-gm-text-secondary flex items-center gap-2">
+        <div className="rounded-[var(--gm-radius-surface)] border border-gm-border bg-gm-surface-elevated px-3 py-2 text-caption text-gm-text-secondary flex items-center gap-2">
           <span className="inline-block animate-spin">⏳</span> 数据库加载中，请等待……
         </div>
       )}
       {dbStatus === 'error' && (
-        <div className="rounded-xl border border-red-300 bg-red-50 px-3 py-2 text-caption text-red-600">
+        <div className="rounded-[var(--gm-radius-surface)] border border-red-300 bg-red-50 px-3 py-2 text-caption text-red-600">
           ❌ 数据库加载失败
         </div>
       )}
@@ -1311,7 +1311,7 @@ function KnowledgeStats({ onOpenKnowledgeManager }: { onOpenKnowledgeManager: ()
 
 function StatItem({ label, value }: { label: string; value: number }) {
   return (
-    <div className="rounded-xl border border-gm-border bg-gm-surface-elevated px-4 py-3 text-center">
+    <div className="rounded-[var(--gm-radius-surface)] border border-gm-border bg-gm-surface-elevated px-4 py-3 text-center">
       <div className="text-2xl font-bold text-gm-text tabular-nums">{value}</div>
       <div className="text-micro text-gm-text-tertiary mt-0.5">{label}</div>
     </div>
@@ -1386,7 +1386,7 @@ function ShortcutSettings() {
   return (
     <div className="w-full pb-6">
       <SectionTitle>快捷键总览</SectionTitle>
-      {conflicts.length > 0 && <div className="mb-3 rounded-xl border border-gm-error/30 bg-gm-error/5 px-3 py-2 text-caption text-gm-error">发现快捷键冲突：{conflicts.join('；')}</div>}
+      {conflicts.length > 0 && <div className="mb-3 rounded-[var(--gm-radius-surface)] border border-gm-error/30 bg-gm-error/5 px-3 py-2 text-caption text-gm-error">发现快捷键冲突：{conflicts.join('；')}</div>}
       <div className="space-y-5">
         {categories.map((category) => (
           <div key={category}>
@@ -2081,7 +2081,7 @@ export function MemorySettings() {
         {MemoryExtractionSimulator && <MemoryExtractionSimulator />}
       </Suspense>}
       {!isTauri() && (
-        <div className="mb-3 rounded-xl border border-gm-border bg-gm-surface-elevated p-3">
+        <div className="mb-3 rounded-[var(--gm-radius-surface)] border border-gm-border bg-gm-surface-elevated p-3">
           <p className="text-caption text-gm-text-tertiary">
             浏览器模式下长期记忆不可用，请下载桌面版体验完整功能
           </p>
@@ -2103,13 +2103,13 @@ export function MemorySettings() {
       </div>
 
       {showForm && (
-        <div className="mb-4 rounded-xl border border-gm-border bg-gm-surface-elevated p-3 space-y-2">
+        <div className="mb-4 rounded-[var(--gm-radius-surface)] border border-gm-border bg-gm-surface-elevated p-3 space-y-2">
           <textarea
             value={newContent}
             onChange={(e) => setNewContent(e.target.value)}
             placeholder="输入要记住的内容..."
             rows={3}
-            className="w-full rounded-lg border border-gm-border-subtle bg-gm-surface px-3 py-2 text-body text-gm-text placeholder:text-gm-text-tertiary resize-none focus:outline-none focus:border-gm-primary"
+            className="w-full rounded-[var(--gm-radius-control)] border border-gm-border-subtle bg-gm-surface px-3 py-2 text-body text-gm-text placeholder:text-gm-text-tertiary resize-none focus:outline-none focus:border-gm-primary"
           />
           <div className="flex items-center justify-between">
             <Select
@@ -2152,14 +2152,14 @@ export function MemorySettings() {
               const conflictReady = conflicts.every(snapshot => conflictMemories.some(item => item.id === snapshot.id
                 && item.updatedAt === snapshot.updatedAt && contentHash(item.content) === snapshot.contentHash))
               return (
-              <div key={memory.id} className="rounded-xl border border-gm-border bg-gm-surface-elevated p-3">
+              <div key={memory.id} className="rounded-[var(--gm-radius-surface)] border border-gm-border bg-gm-surface-elevated p-3">
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2 mb-1">
-                      <span className="inline-block px-1.5 py-0.5 rounded text-micro bg-gm-primary/10 text-gm-primary">
+                      <span className="inline-block px-1.5 py-0.5 rounded-[var(--gm-radius-compact)] text-micro bg-gm-primary/10 text-gm-primary">
                         {MEMORY_CATEGORY_LABELS[memory.category] || memory.category}
                       </span>
-                      <span className="inline-block px-1.5 py-0.5 rounded text-micro bg-gm-warning/10 text-gm-warning">
+                      <span className="inline-block px-1.5 py-0.5 rounded-[var(--gm-radius-compact)] text-micro bg-gm-warning/10 text-gm-warning">
                         待确认
                       </span>
                       <span className="text-micro text-gm-text-tertiary">
@@ -2235,12 +2235,12 @@ export function MemorySettings() {
       )}
 
       {showMemoryFilters && createPortal(
-        <div className="gm-settings-mask gm-ai-shortcut-dialog-mask fixed inset-0 z-[1100] flex items-center justify-center p-4" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowMemoryFilters(false) }}>
+        <div className="gm-settings-mask gm-settings-controls gm-ai-shortcut-dialog-mask fixed inset-0 z-[1100] flex items-center justify-center p-4" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowMemoryFilters(false) }}>
           <div className="gm-settings-modal gm-ai-shortcut-dialog-panel w-full max-w-[560px]">
             <div role="dialog" aria-modal="true" aria-labelledby="memory-filter-title" className="max-h-[calc(100vh-32px)] overflow-y-auto">
               <div className="flex items-center justify-between border-b border-gm-border-subtle pb-3">
                 <h2 id="memory-filter-title" className="text-heading font-bold text-gm-text">筛选记忆</h2>
-                <button type="button" autoFocus aria-label="关闭筛选记忆" onClick={() => setShowMemoryFilters(false)} className="rounded-lg px-2 py-1 text-body text-gm-text-secondary hover:bg-gm-surface-hover">×</button>
+                <button type="button" autoFocus aria-label="关闭筛选记忆" onClick={() => setShowMemoryFilters(false)} className="rounded-[var(--gm-radius-control)] px-2 py-1 text-body text-gm-text-secondary hover:bg-gm-surface-hover">×</button>
               </div>
               <div className="space-y-4 py-4">
         <div>
@@ -2259,7 +2259,7 @@ export function MemorySettings() {
                   setCandidatePage(0)
                 }}
                  disabled={!databaseEnabled || (scope === 'project' && !workspacePath)}
-                 className={`min-h-8 rounded-lg border px-3 py-1.5 text-caption font-bold transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
+                 className={`min-h-8 rounded-[var(--gm-radius-control)] border px-3 py-1.5 text-caption font-bold transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
                   scopeFilter === scope
                     ? 'border-gm-primary bg-gm-primary/10 text-gm-primary'
                     : 'border-gm-border-subtle bg-gm-surface text-gm-text-secondary hover:border-gm-primary/50 hover:text-gm-text'
@@ -2286,7 +2286,7 @@ export function MemorySettings() {
                    setActivePage(0)
                  }}
                  disabled={!databaseEnabled}
-                className={`min-h-8 rounded-lg border px-3 py-1.5 text-caption font-bold transition-colors ${
+                className={`min-h-8 rounded-[var(--gm-radius-control)] border px-3 py-1.5 text-caption font-bold transition-colors ${
                   filter === cat
                     ? 'border-gm-primary bg-gm-primary/10 text-gm-primary'
                     : 'border-gm-border-subtle bg-gm-surface text-gm-text-secondary hover:border-gm-primary/50 hover:text-gm-text'
@@ -2325,17 +2325,17 @@ export function MemorySettings() {
                 return (
                   <div className="min-w-0 py-1">
                     <div className="mb-1 flex flex-wrap items-center gap-2">
-                      <span className="inline-block rounded px-1.5 py-0.5 text-micro bg-gm-primary/10 text-gm-text">
+                      <span className="inline-block rounded-[var(--gm-radius-compact)] px-1.5 py-0.5 text-micro bg-gm-primary/10 text-gm-text">
                         {MEMORY_CATEGORY_LABELS[memory.category] || memory.category}
                       </span>
-                      <span className="inline-block rounded px-1.5 py-0.5 text-micro bg-gm-surface text-gm-text-secondary">
+                      <span className="inline-block rounded-[var(--gm-radius-compact)] px-1.5 py-0.5 text-micro bg-gm-surface text-gm-text-secondary">
                         {MEMORY_SOURCE_LABELS[memory.source] || memory.source}
                       </span>
-                      <span className="inline-block rounded px-1.5 py-0.5 text-micro bg-gm-surface text-gm-text-secondary">
+                      <span className="inline-block rounded-[var(--gm-radius-compact)] px-1.5 py-0.5 text-micro bg-gm-surface text-gm-text-secondary">
                         {memory.scopeType === 'project' ? '当前项目' : '全局'}
                       </span>
                       {memory.locked && (
-                        <span className="inline-block rounded px-1.5 py-0.5 text-micro bg-gm-warning/10 text-gm-warning">
+                        <span className="inline-block rounded-[var(--gm-radius-compact)] px-1.5 py-0.5 text-micro bg-gm-warning/10 text-gm-warning">
                           已锁定
                         </span>
                       )}

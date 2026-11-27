@@ -127,22 +127,22 @@ export function MemoryExtractionSimulator() {
   }
 
   if (!import.meta.env.DEV || !isTauri()) return null
-  return <section className="mb-4 rounded-xl border border-gm-border bg-gm-surface-elevated p-3">
+  return <section className="mb-4 rounded-[var(--gm-radius-surface)] border border-gm-border bg-gm-surface-elevated p-3">
     <h3 className="text-caption font-bold text-gm-text">记忆提取演练</h3>
     <p className="my-2 text-micro text-gm-text-tertiary">从最近 30 组问答中选择起点，取后续 8 组进行只读演练。</p>
     <select aria-label="选择起始对话" value={start} disabled={busy} onChange={event => { setStart(Number(event.target.value)); setPreview([]); setResults([]); setRejections([]); setFeedback('') }}
-      className="w-full rounded-lg border border-gm-border-subtle bg-gm-surface px-2 py-1.5 text-caption text-gm-text">
+      className="w-full rounded-[var(--gm-radius-control)] border border-gm-border-subtle bg-gm-surface px-2 py-1.5 text-caption text-gm-text">
       <option value={-1}>选择起始对话</option>
       {rows.map((row, index) => <option key={row.id} value={index}>{index + 1} · {displayText(row).replace(/\s+/g, ' ').slice(0, 80)}</option>)}
     </select>
     {start >= 0 && <p className="my-2 text-caption text-gm-text-secondary">已选 {selected.length} / 8 组问答{selected.length < 8 ? '，后续对话不足' : ''}</p>}
     <button type="button" disabled={selected.length !== 8 || busy} onClick={() => void run()}
-      className="my-2 rounded-lg bg-gm-primary px-3 py-1.5 text-caption text-white disabled:opacity-50">{busy ? '演练中…' : '运行演练'}</button>
+      className="my-2 rounded-[var(--gm-radius-control)] bg-gm-primary px-3 py-1.5 text-caption text-white disabled:opacity-50">{busy ? '演练中…' : '运行演练'}</button>
     <p aria-live="polite" className="text-caption text-gm-text-secondary">{feedback}</p>
     {preview.length > 0 && <details className="mt-2 text-caption text-gm-text-secondary"><summary>请求上下文</summary>
       {preview.map((line, index) => <p key={index} className="mt-2 whitespace-pre-wrap break-words">{line}</p>)}</details>}
     {rejections.map((reason, index) => <p key={index} className="mt-1 text-caption text-gm-text-secondary">校验拒绝：{reason}</p>)}
-    {results.map((result, index) => <div key={index} className="mt-2 rounded-lg border border-gm-border p-2 text-caption text-gm-text">
+    {results.map((result, index) => <div key={index} className="mt-2 rounded-[var(--gm-radius-surface)] border border-gm-border p-2 text-caption text-gm-text">
       <p>{result.content}</p><p className="mt-1 text-gm-text-secondary">{result.relation}</p>
       {result.target && <p className="mt-1 text-gm-text-secondary">相关记忆：{result.target}</p>}
     </div>)}

@@ -309,13 +309,13 @@ export function ThemeManager() {
                   type="button"
                   onClick={closeDialog}
                   aria-label="关闭主题导入弹窗"
-                  className="rounded-lg px-2 py-1 text-body text-gm-text-secondary hover:bg-gm-surface-hover hover:text-gm-text"
+                  className="rounded-[var(--gm-radius-control)] px-2 py-1 text-body text-gm-text-secondary hover:bg-gm-surface-hover hover:text-gm-text"
                 >
                   ×
                 </button>
               </div>
               <div className="space-y-4 py-4">
-                <div className="rounded-xl border border-gm-border-subtle bg-gm-surface-elevated p-3">
+                <div className="rounded-[var(--gm-radius-surface)] border border-gm-border-subtle bg-gm-surface-elevated p-3">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-caption font-semibold text-gm-text">主题生成提示词</span>
                     <Button type="default" size="small" onClick={() => void copyPrompt()}>复制</Button>
@@ -324,7 +324,7 @@ export function ThemeManager() {
                 </div>
                 <label className="block" htmlFor="theme-import-json">
                   <span className="block text-caption font-semibold text-gm-text">粘贴主题 JSON</span>
-                  <textarea id="theme-import-json" value={draft} onChange={(event) => { setDraft(event.target.value); setError('') }} rows={10} spellCheck={false} className="mt-2 min-h-40 w-full resize-y rounded-xl border border-gm-border bg-gm-surface-elevated px-3 py-2 font-mono text-micro leading-relaxed text-gm-text outline-none transition-colors focus:border-gm-primary" placeholder={'{\n  "version": 1,\n  ...\n}'} />
+                  <textarea id="theme-import-json" value={draft} onChange={(event) => { setDraft(event.target.value); setError('') }} rows={10} spellCheck={false} className="mt-2 min-h-40 w-full resize-y rounded-[var(--gm-radius-control)] border border-gm-border bg-gm-surface-elevated px-3 py-2 font-mono text-micro leading-relaxed text-gm-text outline-none transition-colors focus:border-gm-primary" placeholder={'{\n  "version": 1,\n  ...\n}'} />
                   {error && <span className="mt-2 block text-caption text-gm-error" role="alert">{error}</span>}
                 </label>
               </div>
@@ -350,7 +350,7 @@ export function ThemeManager() {
                   type="button"
                   onClick={closeDialog}
                   aria-label="关闭主题编辑"
-                  className="rounded-lg px-2 py-1 text-body text-gm-text-secondary hover:bg-gm-surface-hover hover:text-gm-text"
+                  className="rounded-[var(--gm-radius-control)] px-2 py-1 text-body text-gm-text-secondary hover:bg-gm-surface-hover hover:text-gm-text"
                 >
                   ×
                 </button>
@@ -394,7 +394,7 @@ export function ThemeManager() {
                   type="button"
                   onClick={closeDialog}
                   aria-label="关闭删除主题弹窗"
-                  className="rounded-lg px-2 py-1 text-body text-gm-text-secondary hover:bg-gm-surface-hover hover:text-gm-text"
+                  className="rounded-[var(--gm-radius-control)] px-2 py-1 text-body text-gm-text-secondary hover:bg-gm-surface-hover hover:text-gm-text"
                 >
                   ×
                 </button>

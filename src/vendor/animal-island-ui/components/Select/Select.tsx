@@ -45,7 +45,7 @@ export const Select: React.FC<SelectProps> = ({
                 aria-haspopup="listbox"
                 aria-expanded={open && !disabled}
                 aria-controls={open && !disabled ? menuId : undefined}
-                className={`${styles.trigger} w-full ${open ? styles.open : ''}`}
+                className={`${styles.trigger} gm-library-select-trigger w-full ${open ? styles.open : ''}`}
                 onClick={() => setOpen((current) => !current)}
             >
                 <span className={value ? styles.value : styles.placeholder}>{currentLabel}</span>

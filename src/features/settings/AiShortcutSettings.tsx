@@ -153,7 +153,7 @@ export function AiShortcutSettings() {
 
       <div className="space-y-2">
         {actions.length === 0 && (
-          <div className="rounded-xl border border-dashed border-gm-border bg-gm-surface-elevated px-4 py-6 text-center text-caption text-gm-text-secondary">
+          <div className="rounded-[var(--gm-radius-surface)] border border-dashed border-gm-border bg-gm-surface-elevated px-4 py-6 text-center text-caption text-gm-text-secondary">
             当前没有快捷操作，可新增操作或恢复默认列表。
           </div>
         )}
@@ -161,14 +161,14 @@ export function AiShortcutSettings() {
           <div
             key={action.id}
             data-ai-shortcut-row={action.id}
-            className="flex items-center gap-2 rounded-xl border border-gm-border bg-gm-surface-elevated px-3 py-2"
+            className="flex items-center gap-2 rounded-[var(--gm-radius-surface)] border border-gm-border bg-gm-surface-elevated px-3 py-2"
           >
             <div className="flex shrink-0 flex-col" aria-label={`调整“${action.label}”顺序`}>
               <button
                 type="button"
                 aria-label={`上移“${action.label}”`}
                 disabled={index === 0}
-                className="flex h-5 w-6 items-center justify-center rounded text-caption leading-none text-gm-text-tertiary transition-colors hover:bg-gm-surface-hover hover:text-gm-text disabled:cursor-not-allowed disabled:opacity-30"
+                className="flex h-5 w-6 items-center justify-center rounded-[var(--gm-radius-compact)] text-caption leading-none text-gm-text-tertiary transition-colors hover:bg-gm-surface-hover hover:text-gm-text disabled:cursor-not-allowed disabled:opacity-30"
                 onClick={() => moveAction(index, index - 1)}
               >
                 ↑
@@ -177,7 +177,7 @@ export function AiShortcutSettings() {
                 type="button"
                 aria-label={`下移“${action.label}”`}
                 disabled={index === actions.length - 1}
-                className="flex h-5 w-6 items-center justify-center rounded text-caption leading-none text-gm-text-tertiary transition-colors hover:bg-gm-surface-hover hover:text-gm-text disabled:cursor-not-allowed disabled:opacity-30"
+                className="flex h-5 w-6 items-center justify-center rounded-[var(--gm-radius-compact)] text-caption leading-none text-gm-text-tertiary transition-colors hover:bg-gm-surface-hover hover:text-gm-text disabled:cursor-not-allowed disabled:opacity-30"
                 onClick={() => moveAction(index, index + 1)}
               >
                 ↓
@@ -199,7 +199,7 @@ export function AiShortcutSettings() {
 
       {draft && createPortal(
         <div
-          className={`gm-settings-mask gm-ai-shortcut-dialog-mask fixed inset-0 z-[1100] flex items-center justify-center p-4 ${
+          className={`gm-settings-mask gm-settings-controls gm-ai-shortcut-dialog-mask fixed inset-0 z-[1100] flex items-center justify-center p-4 ${
             editorClosing ? 'is-closing pointer-events-none' : ''
           }`}
           onMouseDown={(event) => {
@@ -222,7 +222,7 @@ export function AiShortcutSettings() {
                 <button
                   type="button"
                   aria-label="关闭快捷操作编辑弹窗"
-                  className="rounded-lg px-2 py-1 text-body text-gm-text-secondary hover:bg-gm-surface-hover hover:text-gm-text"
+                  className="rounded-[var(--gm-radius-control)] px-2 py-1 text-body text-gm-text-secondary hover:bg-gm-surface-hover hover:text-gm-text"
                   onClick={closeEditor}
                 >
                   ×
@@ -251,7 +251,7 @@ export function AiShortcutSettings() {
                     value={draft.prompt}
                     maxLength={AI_SHORTCUT_PROMPT_MAX_LENGTH}
                     placeholder="描述 AI 应如何处理当前选区"
-                    className={`min-h-36 w-full resize-y rounded-xl border bg-gm-surface px-3 py-2 text-body text-gm-text outline-none transition-colors placeholder:text-gm-text-tertiary ${
+                    className={`min-h-36 w-full resize-y rounded-[var(--gm-radius-control)] border bg-gm-surface px-3 py-2 text-body text-gm-text outline-none transition-colors placeholder:text-gm-text-tertiary ${
                       errors.prompt ? 'border-gm-error' : 'border-gm-border focus:border-gm-primary'
                     }`}
                     onChange={(event) => {

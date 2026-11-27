@@ -32,7 +32,7 @@ export function PreviewScrollSettings({ value, onChange }: { value: number; onCh
       <AnimatePresence initial={false}>
         {expanded && (
           <motion.div id={contentId} initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={reducedMotion ? { duration: 0 } : MORPHING_MOTION_TOKENS.surface} style={{ overflow: 'hidden' }}>
-            <div className="mt-3 overflow-hidden rounded-lg border border-gm-border bg-gm-surface" style={{ height: 240 }}>
+            <div className="mt-3 overflow-hidden rounded-[var(--gm-radius-surface)] border border-gm-border bg-gm-surface" style={{ height: 240 }}>
             <div ref={sampleRef} role="region" aria-label="滚动手感试验区" tabIndex={0} style={{ height: 'calc(100% - 12px)', margin: 6, overflowY: 'auto' }} className="px-3 py-2 text-body leading-relaxed text-gm-text-secondary">
               <p className="mb-3 font-medium text-gm-text">在这里滚动，试试阅读的节奏</p>
               <p className="mb-3">把鼠标移到这段文字上，滚动几次，感受页面开始和停止的速度。</p>

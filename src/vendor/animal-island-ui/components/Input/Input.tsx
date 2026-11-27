@@ -68,6 +68,7 @@ export const Input: React.FC<InputProps> = ({
 
     const wrapperCls = [
         styles.wrapper,
+        'gm-library-input',
         styles[`wrapper-${size}`],
         status && styles[`wrapper-${status}`],
         disabled && styles['wrapper-disabled'],

@@ -12,6 +12,8 @@
 ## 圆角规范
 
 - 使用 `--gm-radius-container`（0px）、`--gm-radius-compact`（4px）、`--gm-radius-control`（6px）、`--gm-radius-surface`（8px）、`--gm-radius-floating`（12px）及 `--gm-radius-full`。分区、紧凑元素、控件、卡片与菜单、浮层分别使用对应等级；头像、状态点等特殊形态保留圆形。
+- 设置界面的组件库按钮、输入框和选择框触发器使用 `--gm-radius-surface`（8px）；其他普通控件默认仍使用 `--gm-radius-control`（6px）。选择框下拉菜单仍须遵守全局菜单契约。
+- 设置界面的分段选择器外框使用 `--gm-radius-surface`（8px），选中底色和选项使用 `--gm-radius-compact`（4px）；滑块轨道及手柄保留圆形形态。
 
 ## 全局菜单
 

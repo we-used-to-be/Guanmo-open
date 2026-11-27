@@ -116,11 +116,11 @@ export function MemoryExtractionStatus() {
 
   return <>
     <button type="button" disabled={error} onClick={() => setOpen(true)}
-      className="mb-4 flex w-full items-center justify-between rounded-xl border border-gm-border bg-gm-surface-elevated p-3 text-left text-caption text-gm-text hover:bg-gm-surface-hover disabled:opacity-60">
+      className="mb-4 flex w-full items-center justify-between rounded-[var(--gm-radius-surface)] border border-gm-border bg-gm-surface-elevated p-3 text-left text-caption text-gm-text hover:bg-gm-surface-hover disabled:opacity-60">
       <span>{error ? '记忆提取状态暂不可用' : batches.length ? `记忆提取 · ${batches.filter(batch => batch.running).length} 批处理中，${batches.filter(batch => !batch.running).length} 批等待中` : '记忆提取 · 暂无待处理内容'}</span>
       <span className="text-gm-text-tertiary">查看详情 ›</span>
     </button>
-    {open && createPortal(<div className="gm-settings-mask gm-ai-shortcut-dialog-mask fixed inset-0 z-[1100] flex items-center justify-center p-4"
+    {open && createPortal(<div className="gm-settings-mask gm-settings-controls gm-ai-shortcut-dialog-mask fixed inset-0 z-[1100] flex items-center justify-center p-4"
       onMouseDown={event => { if (event.target === event.currentTarget) setOpen(false) }}>
       <div className="gm-settings-modal gm-ai-shortcut-dialog-panel w-full max-w-[800px]">
         <div role="dialog" aria-modal="true" aria-labelledby="memory-extraction-title" className="flex h-[min(480px,calc(100dvh-80px))] flex-col">
@@ -131,7 +131,7 @@ export function MemoryExtractionStatus() {
                 {page ? `${page.status} · ${page.sources.length} 条消息${summary ? ` · ${new Date(summary.completedAt).toLocaleString()}` : ''}` : '暂无批次'}
               </p>
             </div>
-            <button type="button" aria-label="关闭记忆提取队列" className="rounded-lg px-2 py-1 text-body text-gm-text-secondary hover:bg-gm-surface-hover" onClick={() => setOpen(false)}>×</button>
+            <button type="button" aria-label="关闭记忆提取队列" className="rounded-[var(--gm-radius-control)] px-2 py-1 text-body text-gm-text-secondary hover:bg-gm-surface-hover" onClick={() => setOpen(false)}>×</button>
           </div>
           <div className="min-h-0 flex-1 overflow-y-auto py-4">
             {summary && <div className="mb-4">
@@ -144,7 +144,7 @@ export function MemoryExtractionStatus() {
             </div>}
             {page ? (
               details?.key === pageKey ? <div className="grid grid-cols-2 gap-3 max-sm:grid-cols-1">
-                {details.messages.map(message => <div key={message.id} className="min-w-0 rounded-xl border border-gm-border p-3">
+                {details.messages.map(message => <div key={message.id} className="min-w-0 rounded-[var(--gm-radius-surface)] border border-gm-border p-3">
                 <div className="text-micro text-gm-text-tertiary">用户</div><p className="whitespace-pre-wrap break-words text-caption text-gm-text">{message.user}</p>
                 {summary?.decisions?.filter(decision => decision.sourceId === message.id).map((decision, index) => <p key={index} className="mt-1 text-micro text-gm-text-secondary">模型提取了候选 · {decision.outcome === 'inserted' ? (decision.state === 'candidate' ? '待用户确认' : '已写入') : DECISION_LABELS[decision.reason ?? ''] ?? '未写入或已存在'}</p>)}
                 {message.assistantGap && <p className="mt-2 text-micro text-gm-text-tertiary">{ASSISTANT_GAP_LABELS[message.assistantGap] ?? '当前没有可用的配对回复'}</p>}
@@ -155,10 +155,10 @@ export function MemoryExtractionStatus() {
           </div>
           <div className="flex shrink-0 items-center justify-between border-t border-gm-border-subtle pt-3">
             <button type="button" disabled={pageIndex === 0} onClick={() => setSelectedKey(pages[pageIndex - 1]?.key)}
-              className="rounded-lg px-3 py-1 text-caption text-gm-text hover:bg-gm-surface-hover disabled:opacity-50">上一批</button>
+              className="rounded-[var(--gm-radius-control)] px-3 py-1 text-caption text-gm-text hover:bg-gm-surface-hover disabled:opacity-50">上一批</button>
             <span className="text-caption text-gm-text-secondary">{page ? pageIndex + 1 : 0} / {pages.length}</span>
             <button type="button" disabled={pageIndex + 1 >= pages.length} onClick={() => setSelectedKey(pages[pageIndex + 1]?.key)}
-              className="rounded-lg px-3 py-1 text-caption text-gm-text hover:bg-gm-surface-hover disabled:opacity-50">下一批</button>
+              className="rounded-[var(--gm-radius-control)] px-3 py-1 text-caption text-gm-text hover:bg-gm-surface-hover disabled:opacity-50">下一批</button>
           </div>
         </div>
       </div>

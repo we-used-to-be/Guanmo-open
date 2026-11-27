@@ -156,7 +156,7 @@ export function KnowledgeBaseManager({ open, onClose }: KnowledgeBaseManagerProp
   return (
     <div
       data-closing={closing || undefined}
-      className="gm-kb-modal-scrim fixed inset-0 z-[1100] flex items-center justify-center bg-black/45 p-5"
+      className="gm-kb-modal-scrim gm-settings-controls fixed inset-0 z-[1100] flex items-center justify-center bg-black/45 p-5"
       role="dialog"
       aria-modal="true"
       aria-labelledby="kb-manager-title"
@@ -164,7 +164,7 @@ export function KnowledgeBaseManager({ open, onClose }: KnowledgeBaseManagerProp
         if (event.target === event.currentTarget) requestClose()
       }}
     >
-      <section className="gm-kb-modal-dialog flex max-h-[85vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-gm-border bg-gm-surface shadow-2xl">
+      <section className="gm-kb-modal-dialog flex max-h-[85vh] w-full max-w-xl flex-col overflow-hidden rounded-[var(--gm-radius-floating)] border border-gm-border bg-gm-surface shadow-2xl">
         {/* Header */}
         <header className="flex shrink-0 items-start justify-between gap-4 border-b border-gm-border px-5 py-4">
           <h2 id="kb-manager-title" className="text-heading font-bold text-gm-text">
@@ -175,7 +175,7 @@ export function KnowledgeBaseManager({ open, onClose }: KnowledgeBaseManagerProp
             type="button"
             onClick={requestClose}
             aria-label="关闭知识库管理"
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-gm-text-tertiary transition-colors hover:bg-gm-surface-hover hover:text-gm-text"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[var(--gm-radius-control)] text-gm-text-tertiary transition-colors hover:bg-gm-surface-hover hover:text-gm-text"
           >
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
               <path d="M18 6L6 18M6 6l12 12" />
@@ -286,11 +286,11 @@ export function KnowledgeBaseManager({ open, onClose }: KnowledgeBaseManagerProp
             if (event.target === event.currentTarget) setShowConfirm(false)
           }}
         >
-          <div className="w-full max-w-sm rounded-xl border border-gm-border bg-gm-surface shadow-xl p-5">
+          <div className="w-full max-w-sm rounded-[var(--gm-radius-floating)] border border-gm-border bg-gm-surface shadow-xl p-5">
             <h3 className="text-body font-bold text-gm-text mb-3">确认移除</h3>
             <div className="space-y-2 text-body text-gm-text">
               <p>确认移除选中的 {selected.size} 个文档吗？</p>
-              <div className="rounded-lg border border-gm-error/30 bg-gm-error/5 px-3 py-2 text-caption text-gm-error">
+              <div className="rounded-[var(--gm-radius-surface)] border border-gm-error/30 bg-gm-error/5 px-3 py-2 text-caption text-gm-error">
                 <p>仅删除知识库索引/分块数据；</p>
                 <p>不会删除用户本地 Markdown 文件。</p>
               </div>

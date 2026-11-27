@@ -160,7 +160,7 @@ export function UsageReceiptDialog({ receipt, onClose }: { receipt: UsageReceipt
   }
 
   return createPortal(
-    <div className={`gm-settings-mask gm-ai-shortcut-dialog-mask gm-receipt-mask fixed inset-0 z-[1100] flex items-center justify-center p-4 ${closing ? 'is-closing pointer-events-none' : ''}`}
+    <div className={`gm-settings-mask gm-settings-controls gm-ai-shortcut-dialog-mask gm-receipt-mask fixed inset-0 z-[1100] flex items-center justify-center p-4 ${closing ? 'is-closing pointer-events-none' : ''}`}
       onMouseDown={(event) => { if (event.target === event.currentTarget) setClosing(true) }}>
       <div className={`gm-ai-shortcut-dialog-panel gm-receipt-preview ${closing ? 'is-closing' : ''}`}>
         <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="usage-receipt-title" tabIndex={-1}

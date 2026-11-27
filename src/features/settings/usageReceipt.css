@@ -33,7 +33,7 @@
   list-style: none;
   padding: 2px 8px;
   color: var(--gm-text-secondary);
-  border-radius: 6px;
+  border-radius: var(--gm-radius-control);
 }
 .gm-usage-more summary::-webkit-details-marker { display: none; }
 .gm-usage-more summary:hover { background: var(--gm-surface-hover); }
@@ -95,7 +95,7 @@
   margin: 0 auto;
   padding: 6px 8px;
   border: 1px solid var(--gm-border);
-  border-radius: 8px;
+  border-radius: var(--gm-radius-surface);
   background: var(--gm-surface);
   pointer-events: none;
 }

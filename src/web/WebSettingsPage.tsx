@@ -121,7 +121,7 @@ function WebApiKeySettings() {
   }
 
   return (
-    <div className="mb-4 rounded-xl border border-gm-border bg-gm-surface-elevated p-3">
+    <div className="mb-4 rounded-[var(--gm-radius-surface)] border border-gm-border bg-gm-surface-elevated p-3">
       <div className="mb-2 text-body font-semibold text-gm-text">Web API Key</div>
       <p className="mb-2 text-caption text-gm-text-tertiary">API Key 仍在下方对话 API / 搜索 API 配置中填写；此处只选择保存方式。文档正文默认不会发送。</p>
       <p className="mb-3 text-caption text-gm-text-secondary">浏览器运行期间，恶意脚本可能读取或使用 API Key；密码加密保存不能消除这一风险。建议使用专用、低额度、可随时撤销的 Key，并在供应商后台设置消费上限。</p>
@@ -148,7 +148,7 @@ function WebApiKeySettings() {
       </div>
       {showWarning && (
         <div className="gm-settings-mask fixed inset-0 z-[1200] flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="web-key-warning-title">
-          <div className="gm-settings-modal w-full max-w-md rounded-xl border border-gm-border bg-gm-surface p-5 shadow-lg">
+          <div className="gm-settings-modal w-full max-w-md rounded-[var(--gm-radius-floating)] border border-gm-border bg-gm-surface p-5 shadow-lg">
             <h3 id="web-key-warning-title" className="text-body font-semibold text-gm-text">低安全性存储</h3>
             <p className="mt-2 text-caption text-gm-text-secondary">明文 LocalStorage 可能被同源脚本读取，仅建议用于免费且可随时撤销的 API Key。</p>
             <div className="mt-4 flex justify-end gap-2">
@@ -275,7 +275,7 @@ function WebAiSettings() {
 
   return (
     <div data-product-tour="ai-settings-content" className="w-full pb-6">
-      <div className="mb-4 rounded-xl border border-gm-border bg-gm-surface-elevated p-3">
+      <div className="mb-4 rounded-[var(--gm-radius-surface)] border border-gm-border bg-gm-surface-elevated p-3">
         <p className="text-caption text-gm-text-tertiary">浏览器模式下仅支持当前会话对话和联网搜索；RAG、长期记忆、持久聊天历史和 Embedding 不可用。</p>
       </div>
       <WebApiKeySettings />
@@ -323,11 +323,11 @@ function WebAiSettings() {
       <SettingField label="流式输出" description="实时显示 AI 回复"><Switch checked={ai.streamEnabled} onChange={(value) => updateAiConfig({ streamEnabled: value })} /></SettingField>
       <SettingField label="联网搜索"><Switch checked={ai.webSearchEnabled} onChange={(value) => updateAiConfig({ webSearchEnabled: value })} /></SettingField>
       <SettingField label="用户偏好提示词">
-        <textarea aria-label="用户偏好提示词" value={ai.customPreferencePrompt} onChange={(event) => updateAiConfig({ customPreferencePrompt: event.target.value })} placeholder="例如：回答更简洁；优先用中文。" rows={3} className="w-full resize-y rounded-lg border border-gm-border-subtle bg-gm-surface px-3 py-2 text-body text-gm-text placeholder:text-gm-text-tertiary focus:border-gm-primary focus:outline-none" />
+        <textarea aria-label="用户偏好提示词" value={ai.customPreferencePrompt} onChange={(event) => updateAiConfig({ customPreferencePrompt: event.target.value })} placeholder="例如：回答更简洁；优先用中文。" rows={3} className="w-full resize-y rounded-[var(--gm-radius-control)] border border-gm-border-subtle bg-gm-surface px-3 py-2 text-body text-gm-text placeholder:text-gm-text-tertiary focus:border-gm-primary focus:outline-none" />
       </SettingField>
       <Sep />
       <SectionTitle>Embedding</SectionTitle>
-      <div className="rounded-xl border border-gm-border bg-gm-surface-elevated p-3"><p className="text-caption text-gm-text-tertiary">Embedding 在 Web 端固定禁用。</p></div>
+      <div className="rounded-[var(--gm-radius-surface)] border border-gm-border bg-gm-surface-elevated p-3"><p className="text-caption text-gm-text-tertiary">Embedding 在 Web 端固定禁用。</p></div>
       <Sep />
       <SectionTitle>Web 搜索</SectionTitle>
       <SettingField label="搜索引擎">
@@ -370,7 +370,7 @@ function WebEditorSettings() {
 function WebShortcutSettings() {
   const conflicts = findShortcutConflicts()
   const categories = Array.from(new Set(SHORTCUTS.map((item) => item.category)))
-  return <div className="w-full pb-6"><SectionTitle>快捷键总览</SectionTitle>{conflicts.length > 0 && <div className="mb-3 rounded-xl border border-gm-error/30 bg-gm-error/5 px-3 py-2 text-caption text-gm-error">发现快捷键冲突：{conflicts.join('；')}</div>}{categories.map((category) => <div key={category} className="mb-4"><h4 className="mb-2 text-caption font-semibold text-gm-text-tertiary">{category}</h4><div className="overflow-hidden rounded-xl border border-gm-border"><table className="w-full text-caption"><tbody>{SHORTCUTS.filter((item) => item.category === category).map((item) => <tr key={item.id} className="border-b border-gm-border-subtle last:border-b-0"><td className="px-3 py-2 text-gm-text">{item.label}</td><td className="px-3 py-2 text-right font-mono text-gm-text-secondary">{item.key}</td></tr>)}</tbody></table></div></div>)}</div>
+  return <div className="w-full pb-6"><SectionTitle>快捷键总览</SectionTitle>{conflicts.length > 0 && <div className="mb-3 rounded-[var(--gm-radius-surface)] border border-gm-error/30 bg-gm-error/5 px-3 py-2 text-caption text-gm-error">发现快捷键冲突：{conflicts.join('；')}</div>}{categories.map((category) => <div key={category} className="mb-4"><h4 className="mb-2 text-caption font-semibold text-gm-text-tertiary">{category}</h4><div className="overflow-hidden rounded-[var(--gm-radius-surface)] border border-gm-border"><table className="w-full text-caption"><tbody>{SHORTCUTS.filter((item) => item.category === category).map((item) => <tr key={item.id} className="border-b border-gm-border-subtle last:border-b-0"><td className="px-3 py-2 text-gm-text">{item.label}</td><td className="px-3 py-2 text-right font-mono text-gm-text-secondary">{item.key}</td></tr>)}</tbody></table></div></div>)}</div>
 }
 
 function WebGeneralSettings() {
@@ -400,7 +400,7 @@ function WebGeneralSettings() {
       </div>
       <Sep />
       <SectionTitle>数据边界</SectionTitle>
-      <div className="rounded-xl border border-gm-border bg-gm-surface-elevated p-3 text-caption text-gm-text-tertiary">网页端不初始化数据库；文件、标签页和聊天消息不会跨刷新保留。</div>
+      <div className="rounded-[var(--gm-radius-surface)] border border-gm-border bg-gm-surface-elevated p-3 text-caption text-gm-text-tertiary">网页端不初始化数据库；文件、标签页和聊天消息不会跨刷新保留。</div>
       <div className="mt-3 flex flex-wrap gap-2">
         <Button type="default" size="small" onClick={requestProductTour}>产品导览</Button>
         <Button type="text" size="small" onClick={() => { reset(); clearChat() }}>恢复快捷操作默认值并清空当前会话</Button>

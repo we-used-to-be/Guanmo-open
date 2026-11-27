@@ -47,12 +47,12 @@ export function DiagnosticsSettings() {
         </p>
       </div>
       {!desktop ? (
-        <p className="rounded-xl border border-gm-border bg-gm-surface-elevated p-3 text-caption text-gm-text-secondary">
+        <p className="rounded-[var(--gm-radius-surface)] border border-gm-border bg-gm-surface-elevated p-3 text-caption text-gm-text-secondary">
           网页版不提供本地诊断日志。
         </p>
       ) : (
         <>
-          <div className="flex items-center justify-between gap-3 rounded-xl border border-gm-border bg-gm-surface-elevated p-3">
+          <div className="flex items-center justify-between gap-3 rounded-[var(--gm-radius-surface)] border border-gm-border bg-gm-surface-elevated p-3">
             <div>
               <div className="text-body text-gm-text">详细诊断模式</div>
               <p className="text-caption text-gm-text-secondary">额外记录慢路径；关闭后仅保留启动指标和关键失败。设置在下次启动后继续生效。</p>
@@ -72,7 +72,7 @@ export function DiagnosticsSettings() {
             <Button type="text" size="small" className="text-gm-error" disabled={busy} onClick={() => setConfirmClear(true)}>清除日志</Button>
           </div>
           {confirmClear && (
-            <div className="rounded-xl border border-gm-border bg-gm-surface-elevated p-3 text-caption text-gm-text-secondary">
+            <div className="rounded-[var(--gm-radius-surface)] border border-gm-border bg-gm-surface-elevated p-3 text-caption text-gm-text-secondary">
               <p>仅清除诊断目录中的 diagnostics-0.jsonl 至 diagnostics-4.jsonl；不会删除性能测试文件、设置或用户数据。确定清除？</p>
               <div className="mt-3 flex gap-2">
                 <Button type="text" size="small" className="text-gm-error" disabled={busy} onClick={() => void run(async () => {
