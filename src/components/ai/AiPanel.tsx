@@ -1430,7 +1430,7 @@ export function AiPanel({ fullscreenDragHandleProps, productTourActive = false }
       {/* Header */}
       <div
         className={`flex items-center ${
-          fullscreenDragHandleProps ? 'absolute inset-x-0 top-0 z-30 h-6 cursor-grab touch-none bg-transparent px-3 active:cursor-grabbing' : 'relative z-10 h-10 border-b border-gm-border-subtle bg-gm-surface px-3'
+          fullscreenDragHandleProps ? 'absolute inset-x-0 top-0 z-30 h-6 cursor-grab touch-none bg-transparent px-3 active:cursor-grabbing' : 'gm-panel-toolbar relative z-10 px-3'
         }`}
         aria-label={fullscreenDragHandleProps ? '拖动 AI 助手' : undefined}
         data-fullscreen-ai-drag-handle={fullscreenDragHandleProps ? '' : undefined}

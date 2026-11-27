@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Button } from 'animal-island-ui'
 import { ThemePicker } from './ThemePicker'
+import { ContextMenu } from '@/components/common/ContextMenu'
 import {
   createCustomThemeImport,
   createAppearanceRegistry,
@@ -52,6 +53,48 @@ const THEME_COLOR_GROUPS: { title: string; fields: { key: CustomThemeColorKey; l
     { key: 'error', label: '错误状态' },
   ] },
 ]
+
+function hexToHsv(color: string): [number, number, number] {
+  const [r, g, b] = [1, 3, 5].map((offset) => parseInt(color.slice(offset, offset + 2), 16) / 255)
+  const max = Math.max(r, g, b), min = Math.min(r, g, b), delta = max - min
+  const hue = !delta ? 0 : max === r ? ((g - b) / delta + 6) % 6 : max === g ? (b - r) / delta + 2 : (r - g) / delta + 4
+  return [hue * 60, max === 0 ? 0 : delta / max, max]
+}
+
+function hsvToHex(h: number, s: number, v: number): string {
+  const chroma = v * s, x = chroma * (1 - Math.abs((h / 60) % 2 - 1)), m = v - chroma
+  const rgb = h < 60 ? [chroma, x, 0] : h < 120 ? [x, chroma, 0] : h < 180 ? [0, chroma, x]
+    : h < 240 ? [0, x, chroma] : h < 300 ? [x, 0, chroma] : [chroma, 0, x]
+  return `#${rgb.map((part) => Math.round((part + m) * 255).toString(16).padStart(2, '0')).join('')}`
+}
+
+function ThemeColorControl({ label, color, onChange }: { label: string; color: string; onChange: (color: string) => void }) {
+  const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null)
+  const [hsv, setHsv] = useState<[number, number, number]>(() => hexToHsv(color))
+  const update = (next: [number, number, number]) => { setHsv(next); onChange(hsvToHex(...next)) }
+  const selectPoint = (event: React.PointerEvent<HTMLDivElement>) => {
+    const rect = event.currentTarget.getBoundingClientRect()
+    if (!rect.width || !rect.height) return
+    update([hsv[0], Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width)), Math.max(0, Math.min(1, 1 - (event.clientY - rect.top) / rect.height))])
+  }
+  return (
+    <span className="gm-theme-editor__control">
+      <code>{color}</code>
+      <button type="button" className="gm-theme-editor__swatch" aria-label={`${label}颜色`} aria-expanded={Boolean(anchor)}
+        style={{ backgroundColor: color }} onClick={(event) => { if (!anchor) setHsv(hexToHsv(color)); setAnchor(anchor ? null : event.currentTarget) }} />
+      {anchor && <ContextMenu anchor={anchor} role="dialog" aria-label={`${label}选色`} placement="bottom-end" className="!z-[1200]" onClose={() => setAnchor(null)}>
+        <div className="gm-theme-editor__palette" style={{ backgroundColor: `hsl(${hsv[0]} 100% 50%)` }}
+          onPointerDown={(event) => { event.currentTarget.setPointerCapture(event.pointerId); selectPoint(event) }}
+          onPointerMove={(event) => { if (event.currentTarget.hasPointerCapture(event.pointerId)) selectPoint(event) }}>
+          <span className="gm-theme-editor__palette-marker" style={{ left: `${hsv[1] * 100}%`, top: `${(1 - hsv[2]) * 100}%` }} />
+        </div>
+        <input className="gm-theme-editor__hue" type="range" min="0" max="359" value={hsv[0]} aria-label={`${label}色相`} onChange={(event) => update([Number(event.target.value), hsv[1], hsv[2]])} />
+        <label className="gm-theme-editor__channel">饱和度<input type="range" min="0" max="100" value={Math.round(hsv[1] * 100)} aria-label={`${label}饱和度`} onChange={(event) => update([hsv[0], Number(event.target.value) / 100, hsv[2]])} /></label>
+        <label className="gm-theme-editor__channel">亮度<input type="range" min="0" max="100" value={Math.round(hsv[2] * 100)} aria-label={`${label}亮度`} onChange={(event) => update([hsv[0], hsv[1], Number(event.target.value) / 100])} /></label>
+      </ContextMenu>}
+    </span>
+  )
+}
 
 function createThemeId() {
   try {
@@ -174,19 +217,14 @@ export function ThemeManager() {
     toast.success(`主题“${editingTheme.label}”已保存`)
   }
 
-  const exportTheme = (theme: ThemeDefinition) => {
-    const storedSlot = useSettingsStore.getState().appearance.themeSlots.find((slot) => (
-      slot?.kind === 'custom' && slot.theme.id === theme.id
-    ))
-    if (!storedSlot || storedSlot.kind !== 'custom') return
-    const blob = new Blob([JSON.stringify(createCustomThemeImport(storedSlot.theme), null, 2)], { type: 'application/json' })
-    const url = URL.createObjectURL(blob)
-    const link = document.createElement('a')
-    link.href = url
-    link.download = `${storedSlot.theme.label.replace(/[\\/:*?"<>|]/g, '-') || 'guanmo-theme'}.json`
-    link.click()
-    window.setTimeout(() => URL.revokeObjectURL(url), 0)
-    toast.success(`主题“${storedSlot.theme.label}”已导出`)
+  const copyTheme = async () => {
+    if (!editingTheme) return
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(createCustomThemeImport(editingTheme), null, 2))
+      toast.success('主题 JSON 已复制')
+    } catch {
+      toast.error('复制主题 JSON 失败')
+    }
   }
 
   const importTheme = () => {
@@ -256,7 +294,6 @@ export function ThemeManager() {
         slots={appearance.themeSlots}
         onAddSlot={openAdd}
         onEdit={editTheme}
-        onExport={exportTheme}
         onRemove={(theme) => { setPendingDelete(theme); setDialog('delete') }}
       />
       {dialog === 'add' && (
@@ -326,18 +363,10 @@ export function ThemeManager() {
                       {group.fields.map((field) => {
                         const color = editingTheme.palette[field.key] ?? '#ffffff'
                         return (
-                          <label key={field.key} className="gm-theme-editor__field">
+                          <div key={field.key} className="gm-theme-editor__field">
                             <span>{field.label}</span>
-                            <span className="gm-theme-editor__control">
-                              <code>{color}</code>
-                              <input
-                                type="color"
-                                aria-label={`${field.label}颜色`}
-                                value={color}
-                                onChange={(event) => updateDraftColor(field.key, event.target.value)}
-                              />
-                            </span>
-                          </label>
+                            <ThemeColorControl label={field.label} color={color} onChange={(value) => updateDraftColor(field.key, value)} />
+                          </div>
                         )
                       })}
                     </div>
@@ -347,6 +376,7 @@ export function ThemeManager() {
               </div>
               <div className="flex justify-end gap-2 border-t border-gm-border-subtle pt-3">
                 <Button type="default" size="small" onClick={closeDialog}>取消</Button>
+                <Button type="default" size="small" onClick={() => void copyTheme()}>复制</Button>
                 <Button type="primary" size="small" onClick={saveEditedTheme}>保存主题</Button>
               </div>
             </div>

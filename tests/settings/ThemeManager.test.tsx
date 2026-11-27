@@ -17,6 +17,14 @@ const customThemeJson = JSON.stringify({
   },
 })
 
+function changePrimaryColor() {
+  fireEvent.click(screen.getByRole('button', { name: '主色颜色' }))
+  fireEvent.change(screen.getByLabelText('主色色相'), { target: { value: '0' } })
+  fireEvent.change(screen.getByLabelText('主色饱和度'), { target: { value: '100' } })
+  fireEvent.change(screen.getByLabelText('主色亮度'), { target: { value: '100' } })
+  fireEvent.keyDown(window, { key: 'Escape' })
+}
+
 describe('ThemeManager', () => {
   beforeEach(() => {
     useSettingsStore.getState().restoreDefaultThemes()
@@ -49,8 +57,8 @@ describe('ThemeManager', () => {
     render(<ThemeManager />)
 
     fireEvent.click(screen.getByRole('button', { name: '编辑主题 海盐蓝' }))
-    fireEvent.change(screen.getByLabelText('主色颜色'), { target: { value: '#8040a0' } })
-    expect(document.documentElement.style.getPropertyValue('--gm-primary')).toBe('#8040a0')
+    changePrimaryColor()
+    expect(document.documentElement.style.getPropertyValue('--gm-primary')).toBe('#ff0000')
     expect(useSettingsStore.getState().appearance.themeSlots[0]).toMatchObject({
       kind: 'custom', theme: { palette: { primary: '#2563EB' } },
     })
@@ -60,29 +68,26 @@ describe('ThemeManager', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
 
     fireEvent.click(screen.getByRole('button', { name: '编辑主题 海盐蓝' }))
-    fireEvent.change(screen.getByLabelText('主色颜色'), { target: { value: '#8040a0' } })
+    changePrimaryColor()
     fireEvent.click(screen.getByRole('button', { name: '保存主题' }))
     expect(useSettingsStore.getState().appearance.themeSlots[0]).toMatchObject({
-      kind: 'custom', theme: { id: 'custom-salt-blue', palette: { primary: '#8040a0' } },
+      kind: 'custom', theme: { id: 'custom-salt-blue', palette: { primary: '#ff0000' } },
     })
-    expect(document.documentElement.style.getPropertyValue('--gm-primary')).toBe('#8040a0')
+    expect(document.documentElement.style.getPropertyValue('--gm-primary')).toBe('#ff0000')
   })
 
-  it('为自定义主题导出 JSON 文件', async () => {
+  it('在编辑弹窗复制当前草稿的主题 JSON', async () => {
     const theme = createCustomThemeDefinition(JSON.parse(customThemeJson), 'custom-salt-blue')
     useSettingsStore.getState().addCustomTheme(theme)
-    const createObjectURL = vi.fn(() => 'blob:theme')
-    const revokeObjectURL = vi.fn()
-    vi.stubGlobal('URL', { createObjectURL, revokeObjectURL })
-    const clickAnchor = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
     render(<ThemeManager />)
 
-    fireEvent.click(screen.getByRole('button', { name: '导出主题 海盐蓝' }))
-    expect(createObjectURL).toHaveBeenCalledWith(expect.any(Blob))
-    expect(clickAnchor).toHaveBeenCalled()
-    await waitFor(() => expect(revokeObjectURL).toHaveBeenCalledWith('blob:theme'))
-
-    clickAnchor.mockRestore()
-    vi.unstubAllGlobals()
+    expect(screen.queryByRole('button', { name: '导出主题 海盐蓝' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '编辑主题 海盐蓝' }))
+    changePrimaryColor()
+    fireEvent.click(screen.getByRole('button', { name: '复制' }))
+    await waitFor(() => expect(writeText).toHaveBeenCalledOnce())
+    expect(JSON.parse(writeText.mock.calls[0][0])).toMatchObject({ name: '海盐蓝', colors: { primary: '#ff0000' } })
   })
 })

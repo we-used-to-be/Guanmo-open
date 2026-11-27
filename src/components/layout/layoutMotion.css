@@ -1,3 +1,11 @@
+.gm-panel-toolbar {
+  box-sizing: border-box;
+  height: 40px;
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--gm-border-subtle);
+  background: var(--gm-navigation-toolbar);
+}
+
 .gm-layout-sidebar.gm-instant-color {
   min-width: 0;
   transition: none !important;

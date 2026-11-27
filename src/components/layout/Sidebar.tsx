@@ -210,7 +210,7 @@ export function Sidebar({ collapsed, width, onResizeStart, onOpenSettings }: Sid
         onMouseDown={onResizeStart}
       />
       {/* Header */}
-      <div className="flex h-11 shrink-0 items-center justify-between border-b border-gm-border-subtle px-2">
+      <div className="gm-panel-toolbar flex items-center justify-between px-2">
         <div className="flex min-w-0 items-center gap-1.5">
           {showSearch && (
             <Button type="text" size="small" title="返回文件列表" aria-label="返回文件列表"
@@ -285,7 +285,7 @@ export function Sidebar({ collapsed, width, onResizeStart, onOpenSettings }: Sid
       </div>
 
       {/* Bottom Actions */}
-      <div className="absolute bottom-0 left-0 right-0 z-20 bg-gm-surface/70 shadow-[0_-8px_24px_0_rgba(61,52,40,0.08)] backdrop-blur-xl">
+      <div className="absolute bottom-0 left-0 right-0 z-20 bg-gm-navigation-toolbar shadow-[0_-8px_24px_0_rgba(61,52,40,0.08)] backdrop-blur-xl">
         <Divider type="line-brown" />
         <div className="flex items-center gap-1 p-2">
           <div data-product-tour="open-file">

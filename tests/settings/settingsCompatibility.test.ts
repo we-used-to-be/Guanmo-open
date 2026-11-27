@@ -193,8 +193,8 @@ describe('设置兼容', () => {
     expect(storedSlot.theme.palette).toMatchObject({ windowFrame: 'url(x)', navigationToolbar: null, vendorColor: '#AABBCC' })
 
     store.getState().updateAppearanceSettings({ themeId: invalidTheme.id })
-    expect(document.documentElement.style.getPropertyValue('--gm-window-frame')).toBe('#F5F8FC')
-    expect(document.documentElement.style.getPropertyValue('--gm-navigation-toolbar')).toBe('#FFFFFF')
+    expect(document.documentElement.style.getPropertyValue('--gm-window-frame')).toBe('#f4f4f4')
+    expect(document.documentElement.style.getPropertyValue('--gm-navigation-toolbar')).toBe('#fafafa')
     expect(document.documentElement.style.getPropertyValue('--gm-primary')).toBe('#2563EB')
   })
 

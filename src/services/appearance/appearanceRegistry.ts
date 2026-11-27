@@ -45,7 +45,7 @@ const BUILT_IN_THEME_DEFINITIONS: readonly ThemeDefinition<ThemeId>[] = [
     colorScheme: 'light',
     tokens: {
       canvas: '#f8f4e8',
-      surface: '#f7f3df',
+      surface: '#faf6eb',
       border: '#f0ece2',
       text: '#794f27',
       placeholder: 'rgba(121, 79, 39, 0.08)',
@@ -60,7 +60,7 @@ const BUILT_IN_THEME_DEFINITIONS: readonly ThemeDefinition<ThemeId>[] = [
     colorScheme: 'light',
     tokens: {
       canvas: '#ffffff',
-      surface: '#ffffff',
+      surface: '#f9fafb',
       border: '#f1f3f5',
       text: '#1f2937',
       placeholder: 'rgba(31, 41, 55, 0.06)',
@@ -123,6 +123,15 @@ const KNOWN_PALETTE_KEYS = new Set<string>([
   ...OPTIONAL_PALETTE_KEYS,
 ])
 
+// Derive legacy chrome from the editor itself, keeping its hue instead of adding grey.
+function legacyChromeColor(background: string, frame: boolean): string {
+  const channels = [1, 3, 5].map((offset) => parseInt(background.slice(offset, offset + 2), 16))
+  const dark = (channels[0] * 0.2126 + channels[1] * 0.7152 + channels[2] * 0.0722) < 128
+  const target = dark && !frame ? 255 : 0
+  const amount = dark ? (frame ? 0.08 : 0.025) : (frame ? 0.045 : 0.02)
+  return `#${channels.map((channel) => Math.round(channel + (target - channel) * amount).toString(16).padStart(2, '0')).join('')}`
+}
+
 function isThemeTokens(value: unknown): value is ThemeTokens {
   if (!value || typeof value !== 'object') return false
   const tokens = value as Record<string, unknown>
@@ -151,8 +160,8 @@ export function normalizeCustomThemePalette(value: unknown): CustomThemePalette 
 
   return {
     ...Object.fromEntries(CUSTOM_THEME_REQUIRED_COLOR_KEYS.map((key) => [key, raw[key]])),
-    windowFrame: typeof raw.windowFrame === 'string' && HEX_COLOR.test(raw.windowFrame) ? raw.windowFrame : raw.canvas as string,
-    navigationToolbar: typeof raw.navigationToolbar === 'string' && HEX_COLOR.test(raw.navigationToolbar) ? raw.navigationToolbar : raw.surface as string,
+    windowFrame: typeof raw.windowFrame === 'string' && HEX_COLOR.test(raw.windowFrame) ? raw.windowFrame : legacyChromeColor(raw.editorBackground as string, true),
+    navigationToolbar: typeof raw.navigationToolbar === 'string' && HEX_COLOR.test(raw.navigationToolbar) ? raw.navigationToolbar : legacyChromeColor(raw.editorBackground as string, false),
     ...(Object.keys(extensions).length > 0 ? { extensions } : {}),
   } as CustomThemePalette
 }

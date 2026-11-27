@@ -3,6 +3,23 @@ import type { AppearanceConfigV1, ThemeId } from './appearanceSchema'
 
 let activeAppearanceRegistry: AppearanceRegistry = appearanceRegistry
 
+const BUILTIN_CHROME: Record<string, { frame: string; navigation: string }> = {
+  warm: { frame: '#f5eee0', navigation: '#f8f3e6' },
+  light: { frame: '#f0f2f3', navigation: '#f6f7f8' },
+  dark: { frame: '#15130f', navigation: '#1c1914' },
+  paper: { frame: '#f5eddf', navigation: '#f8f1e5' },
+  'github-light': { frame: '#f2f4f6', navigation: '#f8f9fa' },
+}
+
+export function resolveThemeChrome(theme: ThemeDefinition) {
+  const palette = theme.palette ? normalizeCustomThemePalette(theme.palette) : null
+  const chrome = BUILTIN_CHROME[theme.id]
+  return {
+    frame: palette?.windowFrame ?? chrome?.frame ?? theme.tokens.canvas,
+    navigation: palette?.navigationToolbar ?? chrome?.navigation ?? theme.tokens.surface,
+  }
+}
+
 export function setAppearanceRegistry(registry: AppearanceRegistry) {
   activeAppearanceRegistry = registry
 }
@@ -41,8 +58,9 @@ function applyThemeDefinition(theme: ThemeDefinition, root: HTMLElement): ThemeD
   root.style.setProperty('--gmss-text', resolvedTheme.tokens.text)
   root.style.setProperty('--gmss-placeholder', resolvedTheme.tokens.placeholder)
   root.style.setProperty('--gmss-placeholder-strong', resolvedTheme.tokens.placeholderStrong)
-  root.style.setProperty('--gm-window-frame', resolvedTheme.palette?.windowFrame ?? resolvedTheme.tokens.canvas)
-  root.style.setProperty('--gm-navigation-toolbar', resolvedTheme.palette?.navigationToolbar ?? resolvedTheme.tokens.surface)
+  const chrome = resolveThemeChrome(resolvedTheme)
+  root.style.setProperty('--gm-window-frame', chrome.frame)
+  root.style.setProperty('--gm-navigation-toolbar', chrome.navigation)
   if (resolvedTheme.palette) applyCustomPalette(root, resolvedTheme)
   delete root.dataset.lightPalette
   return resolvedTheme
