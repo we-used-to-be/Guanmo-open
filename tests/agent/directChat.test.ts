@@ -23,11 +23,17 @@ beforeEach(() => {
   mocks.available = true
   mocks.eligibility.desktop = true
   mocks.eligibility.databaseAvailable = true
+  mocks.eligibility.hasSelection = false
   vi.spyOn(console, 'warn').mockImplementation(() => {})
   for (const name of ['search_memory', 'search_knowledge']) registerTool({ name, description: 'anonymous',
     parameters: [{ name: 'query', type: 'string', description: '查询', required: true },
       { name: 'topK', type: 'number', description: '数量', required: false }],
     isAvailable: () => mocks.available, execute: async () => '' })
+  registerTool({ name: 'read_selection_context', description: '匿名选区读取', parameters: [
+    { name: 'targetId', type: 'string', description: '目标', required: false },
+    { name: 'level', type: 'number', description: '层级', required: false },
+    { name: 'direction', type: 'string', description: '方向', required: false },
+  ], execute: async () => '' })
 })
 
 function setup(responses: Array<Partial<ChatResponse> | Error>) {
@@ -48,8 +54,82 @@ function setup(responses: Array<Partial<ChatResponse> | Error>) {
 }
 
 const memoryCall = (args: Record<string, unknown> = { query: '安排' }) => ({ id: 'call-1', name: 'search_memory', args })
+const selectionScope = {
+  contextTags: [{ id: 'tag-1', type: 'selection' as const, title: '匿名.md', filePath: 'C:/Temp/anonymous.md',
+    content: '选区正文', preview: '选区正文', selectionFrom: 10, selectionTo: 15 }],
+  editTargets: [{ id: 'edit-target-1', type: 'selection' as const, title: '匿名.md', filePath: 'C:/Temp/anonymous.md',
+    selectionFrom: 10, selectionTo: 15 }],
+}
+const selectionCall = (level: 1 | 2, id = `selection-${level}`) => ({
+  id, name: 'read_selection_context', args: { targetId: 'edit-target-1', level },
+})
+const selectionResult = (level: 1 | 2) => {
+  const result = JSON.stringify({
+    chunks: [{ role: level === 1 ? 'current' : 'after', headingPath: ['前提'], content: `邻近依据 ${level}` }],
+    source: { kind: 'selection_context', filePath: 'C:/Temp/anonymous.md', fileName: 'anonymous.md', title: '匿名.md' },
+  })
+  return { result, rawResult: result, status: 'success' as const }
+}
 
 describe('bounded Direct core tools', () => {
+  it('offers selection context for a valid selection even when fast requests disable core tools', async () => {
+    mocks.eligibility.hasSelection = true
+    const s = setup([{ content: '译文' }])
+    await streamDirectChat({ ...s.options, query: '把这段翻译成中文', enabled: false, selectionScope })
+    expect(s.requests).toHaveLength(1)
+    expect(s.requests[0].tools?.map(tool => tool.function.name)).toEqual(['read_selection_context'])
+    expect(mocks.execute).not.toHaveBeenCalled()
+    expect(s.updates).toEqual(['译文'])
+  })
+
+  it('never offers selection context from wording when no valid document selection is present', async () => {
+    const s = setup([{ content: '按已提供的内容回答' }])
+    await streamDirectChat({ ...s.options, query: '结合上文解释这个结论' })
+    expect(s.requests[0].tools?.map(tool => tool.function.name)).toEqual(['search_memory', 'search_knowledge'])
+  })
+
+  it('allows a successful Level 1 read followed by one Level 2 read and a tool-free answer', async () => {
+    mocks.eligibility.hasSelection = true
+    mocks.execute.mockResolvedValueOnce(selectionResult(1)).mockResolvedValueOnce(selectionResult(2))
+    const s = setup([
+      { toolCalls: [selectionCall(1)] },
+      { toolCalls: [selectionCall(2)] },
+      { content: '依据邻文回答' },
+    ])
+    await streamDirectChat({ ...s.options, enabled: false, selectionScope })
+    expect(s.requests).toHaveLength(3)
+    expect(s.requests[0].tools?.map(tool => tool.function.name)).toEqual(['read_selection_context'])
+    expect(s.requests[1].tools?.map(tool => tool.function.name)).toEqual(['read_selection_context'])
+    expect(s.requests[2].tools).toBeUndefined()
+    expect(mocks.execute.mock.calls.map(call => call[0])).toEqual(['read_selection_context', 'read_selection_context'])
+    expect(mocks.execute.mock.calls.map(call => call[1])).toEqual([
+      { targetId: 'edit-target-1', level: 1 }, { targetId: 'edit-target-1', level: 2 },
+    ])
+    expect(mocks.execute.mock.calls[0][7]).toMatchObject({ selectionScope })
+    expect(s.updates.at(-1)).toBe('依据邻文回答')
+  })
+
+  it('keeps core retrieval budget separate and exposes only selection reads after the first batch', async () => {
+    mocks.eligibility.hasSelection = true
+    mocks.execute.mockResolvedValueOnce({ result: '记忆事实', rawResult: '记忆事实', status: 'success' })
+      .mockResolvedValueOnce({ result: '知识片段', rawResult: '知识片段', status: 'success' })
+      .mockResolvedValueOnce(selectionResult(1)).mockResolvedValueOnce(selectionResult(2))
+    const s = setup([
+      { toolCalls: [memoryCall(), { id: 'knowledge-call', name: 'search_knowledge', args: { query: '资料' } }] },
+      { toolCalls: [selectionCall(1)] },
+      { toolCalls: [selectionCall(2)] },
+      { content: '综合依据回答' },
+    ])
+    await streamDirectChat({ ...s.options, selectionScope })
+    expect(s.requests).toHaveLength(4)
+    expect(s.requests[0].tools?.map(tool => tool.function.name)).toEqual([
+      'search_memory', 'search_knowledge', 'read_selection_context',
+    ])
+    expect(s.requests.slice(1, 3).every(request => request.tools?.map(tool => tool.function.name).join() === 'read_selection_context')).toBe(true)
+    expect(s.requests[3].tools).toBeUndefined()
+    expect(mocks.execute).toHaveBeenCalledTimes(4)
+  })
+
   it('does not offer knowledge search when complete attachment evidence is preferred', async () => {
     const s = setup([{ content: '基于附件回答' }])
     await streamDirectChat({ ...s.options, preferFileEvidence: true })
@@ -154,7 +234,8 @@ describe('bounded Direct core tools', () => {
       memoryCall(),
     ] }, { content: '未执行写入' }])
     await streamDirectChat(s.options)
-    expect(mocks.execute).not.toHaveBeenCalled()
+    expect(mocks.execute).toHaveBeenCalledTimes(1)
+    expect(mocks.execute.mock.calls[0][0]).toBe('search_memory')
     expect(s.requests[1].messages.filter(message => message.role === 'tool')).toHaveLength(3)
   })
 

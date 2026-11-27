@@ -23,12 +23,24 @@ export function currentToolEligibilityContext(query: string, scope: {
       && normalizeFilePath(tag.filePath) === normalizeFilePath(target.filePath)
       && (target.type !== 'selection' || (tag.selectionFrom === target.selectionFrom && tag.selectionTo === target.selectionTo)))
     && tabs.some(tab => tab.filePath && normalizeFilePath(tab.filePath) === normalizeFilePath(target.filePath)))
+  const hasSelection = (scope?.contextTags || []).some(tag => {
+    if (tag.type !== 'selection' || !tag.filePath
+      || typeof tag.selectionFrom !== 'number' || typeof tag.selectionTo !== 'number'
+      || !Number.isInteger(tag.selectionFrom) || !Number.isInteger(tag.selectionTo)
+      || tag.selectionFrom < 0 || tag.selectionTo <= tag.selectionFrom) return false
+    const target = (scope?.editTargets || []).find(candidate => candidate.type === 'selection'
+      && normalizeFilePath(candidate.filePath) === normalizeFilePath(tag.filePath)
+      && candidate.selectionFrom === tag.selectionFrom && candidate.selectionTo === tag.selectionTo)
+    const tab = tabs.find(candidate => candidate.filePath
+      && normalizeFilePath(candidate.filePath) === normalizeFilePath(tag.filePath))
+    return Boolean(target && (!tab || tag.selectionTo <= tab.content.length))
+  })
   return {
     desktop: isTauri(),
     databaseAvailable: isDatabaseReady(),
     readAllowed: true,
     writeAllowed: true, // The existing per-tool scope and confirmation remain mandatory.
-    hasSelection: tags.some(tag => tag.type === 'selection' && Boolean(tag.filePath)),
+    hasSelection,
     hasReadableContext: tags.some(tag => (tag.type === 'file' && Boolean(tag.filePath))
       || (tag.type === 'folder' && Boolean(tag.folderPath)))
       || Boolean(scope?.fullReadSelectionPath),

@@ -1,5 +1,7 @@
 import type { AgentConfig, AgentProgressStage, AgentStep, AgentResult, AgentRunRequest, RoutingDecision } from './types'
 import type { ChatMessageSource, ModelMessage, ReadingArtifactMessageReference } from '@/services/ai/types'
+import type { AgentEditTarget } from '@/services/aiScope'
+import type { ContextTag } from '@/types/contextTag'
 import { getAiClient, isAiReady } from '@/services/ai/aiClient'
 import { getAllTools, getTool, getToolDescriptions, getToolsForLLM } from './toolRegistry'
 import { contextFileVersionMatches, registerBuiltinTools } from './tools'
@@ -100,11 +102,11 @@ actionMessage 必须是简短的单行行动说明，只描述接下来要做的
 当你能直接回答时，直接输出答案文本。
 
 选区上下文读取规则：
-1. selection 标签正文已直接提供；用户明确要求读取或结合选区外内容，或选区正文不足以回答且需要周围内容时，才调用 read_selection_context；仅提及上下文等词不代表需要读取。
+1. 有效文档 selection 会提供 read_selection_context，但是否调用取决于缺少的回答依据。选区正文已直接提供；例如“把这段翻译成中文”只翻译正文，不读取邻文。只有用户明确要求结合邻文，或正文缺少所需指代、前提或关系时才调用。
 2. 需要额外读取时，工具顺序为：选区正文 → read_selection_context Level 1 → 必要时 Level 2 → 用户明确要求全文时 read_context_file。不得因为存在 selection 标签就默认读取全文。
 3. 用户明确说“上文、上方、前面、之前”时传 direction=before；说“下文、下方、下面、后面、之后、后续”时传 direction=after；说“前后文、两侧、周围”时传 direction=both；未指定方向时传 direction=auto。明确方向是硬约束，禁止用 auto 代替。
 4. read_selection_context 必须先调用 Level 1：总预算 700 tokens。direction=auto 按语义相关性读取；before/after/both 按指定方向和文档顺序读取。框选 Markdown 标题并读取 after 时，范围是该标题及其子标题管辖的正文。
-5. 只有原因、推导、对比、关系、错误分析等问题在 Level 1 后仍明显信息不足，或选区是孤立片段时，才调用 Level 2；累计预算扩展到 1400 tokens，且只返回 Level 1 尚未读取的新增 Chunk。同一轮禁止跳级或重复读取同一层。
+5. 只有 Level 1 成功后，原因、推导、对比、关系、错误分析等问题仍明显缺少关键依据，或选区是孤立片段时，才调用 Level 2；累计预算扩展到 1400 tokens，且只返回 Level 1 尚未读取的新增 Chunk。每个选区每级最多调用一次，同一轮禁止跳级或重复读取同一层。
 6. 不得因为 Level 2 仍不足就直接读取全文；只有用户明确要求阅读全文或全文分析时，才调用 read_context_file。
 
 修改文档的强制规则：
@@ -616,7 +618,10 @@ export async function executeTool(
   signal?: AbortSignal,
   onProgress?: (stage: AgentProgressStage) => void,
   diagnosticRunId?: string,
-  readScope?: { workspacePath: string | null },
+  readScope?: {
+    workspacePath: string | null
+    selectionScope?: { contextTags: ContextTag[]; editTargets?: AgentEditTarget[] }
+  },
 ): Promise<ToolExecutionResult> {
   const tool = getTool(name)
   if (!tool) {
@@ -625,12 +630,16 @@ export async function executeTool(
   }
 
   if (readScope && (!['search_memory', 'search_knowledge'].includes(name)
+    && !(name === 'read_selection_context' && readScope.selectionScope)
     || tool.effect !== 'read' || tool.confirmationPolicy !== 'never')) {
-    const result = '工具调用被拒绝：普通聊天仅允许核心只读检索。'
+    const result = '工具调用被拒绝：普通聊天仅允许本轮授权的核心只读检索和选区上下文读取。'
     return { result, rawResult: result, status: 'tool_error' }
   }
 
-  const eligibility = qualifyTool(name, currentToolEligibilityContext(userIntent, readScope ? { contextTags: [] } : undefined))
+  const eligibilityScope = readScope
+    ? readScope.selectionScope || { contextTags: [] }
+    : undefined
+  const eligibility = qualifyTool(name, currentToolEligibilityContext(userIntent, eligibilityScope))
   if (eligibility !== 'available') {
     const result = eligibility === 'needs_input'
       ? '工具暂不可执行：缺少本轮授权的必要上下文，请用户补充目标。'
@@ -673,7 +682,10 @@ export async function executeTool(
   try {
     execution = await runToolWithTimeout(
       toolSignal => toolSignal.aborted ? Promise.reject(new DOMException('cancelled', 'AbortError'))
-        : tool.execute(args, { signal: toolSignal, onProgress, ...(readScope ? { workspacePath: readScope.workspacePath } : {}) }),
+        : tool.execute(args, { signal: toolSignal, onProgress,
+          ...(readScope ? { workspacePath: readScope.workspacePath } : {}),
+          ...(readScope?.selectionScope ? { agentScope: readScope.selectionScope } : {}),
+        }),
       timeout,
       signal,
     )
@@ -742,6 +754,7 @@ async function executeToolCalls(
   userIntent: string,
   signal?: AbortSignal,
   selectionContextReadLevels?: Map<string, 1 | 2>,
+  selectionContextReadAttempts?: Set<string>,
   onProgress?: (stage: AgentProgressStage) => void,
   readResultCache?: Map<string, Promise<ToolExecutionResult>>,
   maxNewToolCalls = Number.POSITIVE_INFINITY,
@@ -756,6 +769,8 @@ async function executeToolCalls(
 
   const regularReadCalls = readCalls.filter((call) => call.name !== 'read_selection_context')
   const selectionContextCalls = readCalls.filter((call) => call.name === 'read_selection_context')
+  const completedSelectionLevelsAtBatchStart = new Map(selectionContextReadLevels)
+  const selectionAttemptsThisBatch = new Set<string>()
   let remainingNewToolCalls = maxNewToolCalls
 
   // 普通读类工具并行执行；selectionContext 需要按层级串行执行。
@@ -822,13 +837,18 @@ async function executeToolCalls(
     const targetId = typeof call.args.targetId === 'string'
       ? call.args.targetId
       : selectionTargets.length === 1 ? selectionTargets[0].id : '__unresolved_selection__'
-    const completedLevel = selectionContextReadLevels?.get(targetId) || 0
-    const rejected = validateSelectionContextReadLevel(completedLevel, level)
+    const completedLevel = completedSelectionLevelsAtBatchStart.get(targetId) || 0
+    const attemptKey = `${targetId}:${level}`
+    const rejected = selectionContextReadAttempts?.has(attemptKey) || selectionAttemptsThisBatch.has(attemptKey)
+      ? `系统拒绝重复读取：read_selection_context level=${level} 已在本轮调用。`
+      : validateSelectionContextReadLevel(completedLevel, level)
     if (rejected) {
       results.push({ name: call.name, result: rejected, rawResult: rejected, executed: false })
       continue
     }
 
+    selectionContextReadAttempts?.add(attemptKey)
+    selectionAttemptsThisBatch.add(attemptKey)
     remainingNewToolCalls--
     const executed = await executeTool(call.name, call.args, timeout, userIntent, signal, onProgress, diagnosticRunId)
     let succeeded = false
@@ -840,7 +860,7 @@ async function executeToolCalls(
           : [],
       )
       succeeded = level === 1
-        ? roles.has('before') && roles.has('current') && roles.has('after')
+        ? roles.has('current')
         : Array.isArray(parsed?.chunks) && parsed.chunks.length > 0
     } catch {
       succeeded = false
@@ -972,30 +992,27 @@ async function runAgentInternal({
     : (candidateToolNames && candidateToolNames.length > 0
       ? normalizeAgentToolNames(candidateToolNames)
       : buildCandidateTools(detectIntentScores(userIntent, fallbackAppContext()).candidates))
+  const selectionToolStatus = qualifyTool('read_selection_context', currentToolEligibilityContext(userIntent))
+  const selectionToolEligible = selectionToolStatus === 'available'
+  const filteredSelectedTools: AgentToolName[] = selectedTools.filter((name) => name !== 'read_selection_context')
+  if (selectionToolEligible) filteredSelectedTools.push('read_selection_context')
 
   // 工具列表调整（rd 已包含调整，回退时需手动调整）
   if (!rd) {
-    const fbCtx = fallbackAppContext()
-    const fbIntent = detectIntentScores(userIntent, fbCtx)
-    if (
-      isDocumentRewrite
-      && fbCtx.hasSelection
-      && fbIntent.candidates.includes('selection_context')
-      && !selectedTools.includes('read_selection_context')
-    ) {
-      selectedTools.unshift('read_selection_context')
-    }
     if (isFileSummary && !selectedTools.includes('read_context_file')) {
-      selectedTools.unshift('read_context_file')
+      filteredSelectedTools.unshift('read_context_file')
     }
   }
 
   const eligibilityContext = currentToolEligibilityContext(userIntent)
   const coreFallback = qualifyAgentCoreReadTools(rd, userIntent, eligibilityContext)
-  const qualified = qualifyCandidates([...selectedTools, ...coreFallback].filter(name => !preferFileEvidence || name !== 'search_knowledge'), eligibilityContext)
+  const qualified = qualifyCandidates([...filteredSelectedTools, ...coreFallback].filter(name => !preferFileEvidence || name !== 'search_knowledge'), eligibilityContext)
   const candidateTools = qualified.available
-  const needsInput = [...new Set([...(rd?.needsInputTools || []), ...qualified.needsInput])]
-  const hasBlockedTools = Boolean(rd?.blockedTools?.length || qualified.blocked.length)
+  const selectionReadRequired = mergedRequired.includes('selection_context')
+  const needsInput = [...new Set([...(rd?.needsInputTools || []), ...qualified.needsInput,
+    ...(selectionReadRequired && selectionToolStatus === 'needs_input' ? ['read_selection_context'] : [])])]
+  const hasBlockedTools = Boolean(rd?.blockedTools?.length || qualified.blocked.length
+    || selectionReadRequired && selectionToolStatus === 'blocked')
 
   if (isDocumentRewrite && currentEditTargetCount === 0) {
     return {
@@ -1083,6 +1100,7 @@ async function runAgentInternal({
   const unmetReadCapabilities = () => checkRequiredCapabilities(requiredReadCapabilities, successfulReadToolNames.filter(countsAsReadEvidence))
   let readRepairAttempted = false
   const selectionContextReadLevels = new Map<string, 1 | 2>()
+  const selectionContextReadAttempts = new Set<string>()
   const readResultCache = new Map<string, Promise<ToolExecutionResult>>()
   if (prefetchedMemory && !prefetchedMemory.categories?.length) {
     const result: ToolExecutionResult = { result: prefetchedMemory.result, rawResult: prefetchedMemory.result, status: 'success' }
@@ -1313,6 +1331,7 @@ async function runAgentInternal({
       userIntent,
       signal,
       selectionContextReadLevels,
+      selectionContextReadAttempts,
       pushToolProgress,
       readResultCache,
       Math.max(0, mergedConfig.maxToolCalls - toolCalls),
@@ -1558,6 +1577,7 @@ async function runAgentInternal({
       userIntent,
       signal,
       selectionContextReadLevels,
+      selectionContextReadAttempts,
       pushToolProgress,
       readResultCache,
       Math.max(0, mergedConfig.maxToolCalls - toolCalls),

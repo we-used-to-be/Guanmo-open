@@ -33,6 +33,7 @@ import {
   type AgentToolName,
 } from '@/services/agent/toolSelector'
 import { makeRoutingDecision } from '@/services/agent/routingService'
+import { routingCategoryMetadata } from '@/services/agent/semanticRouter'
 import type { RoutingReasonCode } from '@/services/agent/types'
 
 describe('解释性追问', () => {
@@ -43,6 +44,27 @@ describe('解释性追问', () => {
     expect(decision.candidateTools).not.toContain('replace_current_tab_text')
     expect(isDocumentRewriteIntent('请把这段改为数字相加')).toBe(true)
     expect(isDocumentRewriteIntent('为什么这样不对？请把这段改为正确的写法')).toBe(true)
+  })
+})
+
+describe('选区上下文工具分配', () => {
+  it.each([
+    '把这段翻译成中文',
+    '概括这段',
+    '这里的它指谁',
+    '结合上文解释这个结论',
+  ])('路由规则不根据请求措辞直接分配选区工具：%s', (query) => {
+    const decision = makeRoutingDecision(query, { hasSelection: true, hasContextTags: true }, { contextTagCount: 1 })
+    expect(decision.candidateTools).not.toContain('read_selection_context')
+  })
+
+  it('does not expose the selection category to semantic tool assignment', () => {
+    expect(routingCategoryMetadata().map(entry => entry.category)).not.toContain('selection_context')
+  })
+
+  it('keeps an ordinary selection question mentioning context in Direct', () => {
+    const decision = makeRoutingDecision('这里的上下文是什么意思', { hasSelection: true, hasContextTags: true })
+    expect(decision.mode).toBe('direct')
   })
 })
 
@@ -1131,7 +1153,7 @@ describe('classifySelectionRequest', () => {
   it.each(['这里的上下文是什么意思', '当前章节是什么意思', '解释这个标题', '优化这段代码的逻辑',
     '分析这段代码里的上下文对象', '不用结合前后文，只解释选中的代码'])('仅提及关键词时读取为候选：%s', (query) => {
     const decision = makeRoutingDecision(query, selectionContext)
-    expect(decision.candidateTools).toContain('read_selection_context')
+    expect(decision.candidateTools).not.toContain('read_selection_context')
     expect(decision.required).not.toContain('selection_context')
     expect(decision.readingScope).not.toBe('section')
   })
@@ -1153,7 +1175,7 @@ describe('classifySelectionRequest', () => {
   it('明确要求上文仍读取选区上下文', () => {
     const decision = makeRoutingDecision('结合上文解释', selectionContext)
     expect(decision.required).toContain('selection_context')
-    expect(decision.candidateTools).toContain('read_selection_context')
+    expect(decision.candidateTools).not.toContain('read_selection_context')
   })
 
   it('选区搜索返回 explicit_lookup', () => {

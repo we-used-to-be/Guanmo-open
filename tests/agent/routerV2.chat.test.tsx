@@ -72,6 +72,18 @@ beforeEach(() => {
 })
 
 describe('Router V2 real chat orchestration', () => {
+  it('offers the selection tool on the first chat in a fresh module runtime', async () => {
+    const { result } = renderHook(() => useAiChat())
+    await act(async () => { await result.current.sendMessage('把这段翻译成中文', false, [{
+      id: 'selection-1', type: 'selection', title: '匿名.md', filePath: 'C:/Temp/anonymous.md',
+      content: 'Hello.', preview: 'Hello.', selectionFrom: 0, selectionTo: 6,
+    }]) })
+    expect(mocks.answer).toHaveBeenCalledTimes(1)
+    expect(mocks.answer.mock.calls[0][0].tools?.map((tool: { function: { name: string } }) => tool.function.name))
+      .toEqual(['read_selection_context'])
+    expect(mocks.agent).not.toHaveBeenCalled()
+  })
+
   it('shows the current route in the timeline and clears the previous route on a new request', async () => {
     const { result } = renderHook(() => useAiChat())
     await act(async () => { await result.current.sendMessage('你好') })
@@ -222,7 +234,8 @@ describe('Router V2 real chat orchestration', () => {
     expect(mocks.classify).not.toHaveBeenCalled()
     expect(mocks.memory).not.toHaveBeenCalled()
     expect(mocks.agent).not.toHaveBeenCalled()
-    expect(mocks.answer.mock.calls[0][0].tools).toBeUndefined()
+    expect(mocks.answer.mock.calls[0][0].tools?.map((tool: { function: { name: string } }) => tool.function.name))
+      .toEqual(['read_selection_context'])
     expect(mocks.answer.mock.calls[0][0].messages.some((message: { content: string }) => message.content.includes('hello'))).toBe(true)
   })
 

@@ -11,7 +11,7 @@ export interface AgentEditTarget {
   selectionTo?: number
 }
 
-interface AgentScopeContext {
+export interface AgentScopeContext {
   contextTags: ContextTag[]
   editTargets?: AgentEditTarget[]
   workspacePath?: string | null

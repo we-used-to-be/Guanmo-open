@@ -74,7 +74,7 @@ export const CORE_READ_TOOLS = ['search_memory', 'search_knowledge'] as const
 export function qualifyAgentCoreReadTools(decision: RoutingDecision | undefined, query: string, context: ToolEligibilityContext) {
   return decision?.mode === 'agent' && !decision.isDocumentRewrite && !decision.isFileSummary
     && !decision.requiresEditConfirmation && decision.selectionRequestKind !== 'fast'
-    && decision.readingScope !== 'section' && !decision.candidateTools.includes('read_selection_context')
+    && decision.readingScope !== 'section' && !decision.candidates.includes('selection_context')
     ? qualifyCoreReadTools(query, context) : []
 }
 

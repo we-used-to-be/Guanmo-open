@@ -53,7 +53,7 @@ export function semanticRoutingTriggers(
 }
 
 export function routingCategoryMetadata() {
-  return (Object.keys(CAPABILITY_TOOLS) as Capability[]).flatMap(category => {
+  return (Object.keys(CAPABILITY_TOOLS) as Capability[]).filter(category => category !== 'selection_context').flatMap(category => {
     const tools = CAPABILITY_TOOLS[category].flatMap(name => {
       const tool = getTool(name)
       return tool && tool.enabled !== false ? [{ name, effect: tool.effect }] : []
@@ -68,7 +68,7 @@ export function parseSemanticRoute(text: string, config: RouterConfig): Semantic
     const value: unknown = JSON.parse(text)
     if (!value || typeof value !== 'object' || Array.isArray(value)) return null
     const result = value as Record<string, unknown>
-    const allowed = new Set(routingCategoryMetadata().map(entry => entry.category))
+    const allowed = new Set<Capability>(routingCategoryMetadata().map(entry => entry.category))
     if (!['tools', 'no_tool'].includes(String(result.intent)) || !Array.isArray(result.toolCategories)
       || result.toolCategories.length > config.maxCategories
       || result.toolCategories.some(category => !allowed.has(category as Capability))

@@ -228,17 +228,12 @@ export function makeRoutingDecision(
   let candidateTools = inheritedAgentContext
     ? [...inheritedAgentContext.toolNames]
     : buildCandidateTools(mergedCandidates)
+  candidateTools = candidateTools.filter((name) => name !== 'read_selection_context')
   if (attachmentRoute || selectionFullRead) candidateTools.push('read_context_file')
 
   // 工具列表调整
   if (contextTagCount > 0 && candidateTools.includes('replace_current_tab_text')) {
     candidateTools.unshift('list_current_edit_targets')
-  }
-  if (candidateTools.includes('read_selection_context')) {
-    candidateTools = [
-      'read_selection_context',
-      ...candidateTools.filter((name) => name !== 'read_selection_context'),
-    ]
   }
   if (explicitMemoryWriteIntent && !candidateTools.includes('save_memory')) {
     candidateTools.push('save_memory', 'list_memories')
@@ -268,7 +263,8 @@ export function makeRoutingDecision(
 
   // 单一弱词（不含空格）不应被 regex 视为强信号
   const isSingleWeakWord = !content.includes(' ')
-  const hasStrongSignal = intentResult.scores.some((s) =>
+  const scoresForMode = intentResult.scores.filter(score => score.capability !== 'selection_context' || score.isRequired)
+  const hasStrongSignal = scoresForMode.some((s) =>
     s.signals.some(
       (sig) => {
         if (sig.startsWith('strong:') || sig.startsWith('classifier:') || sig.startsWith('context:')) {
@@ -286,7 +282,7 @@ export function makeRoutingDecision(
   // 统计不同弱关键词数量（同一词触发多个 capability 只算一个）
   const weakKeywords = new Set<string>()
   const weakCapabilities = new Set<Capability>()
-  for (const s of intentResult.scores) {
+  for (const s of scoresForMode) {
     if (s.score > 0 && !s.isRequired) {
       for (const sig of s.signals) {
         if (sig.startsWith('weak:')) {
@@ -299,7 +295,7 @@ export function makeRoutingDecision(
   const hasWeakCombo = weakKeywords.size >= 2 && weakCapabilities.size >= 2
 
   const computedMode = computeAgentMode(
-    mergedCandidates,
+    mergedCandidates.filter(capability => capability !== 'selection_context' || mergedRequired.includes(capability)),
     mergedRequired,
     hasManualOverride,
     hasContinuation,

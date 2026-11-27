@@ -1,6 +1,7 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChatRequest, StreamChunk } from '@/services/ai/types'
 import { getAgentScopeContext, setAgentScopeContext } from '@/services/aiScope'
+import { currentToolEligibilityContext } from '@/services/agent/toolEligibilityContext'
 import { useSettingsStore } from '@/stores/settingsStore'
 import * as executor from '@/services/agent/executor'
 import { registerTool } from '@/services/agent/toolRegistry'
@@ -39,6 +40,22 @@ describe('Router V2 execution boundary', () => {
     useSettingsStore.setState(state => ({ ai: { ...state.ai, webSearchEnabled: true } }))
   })
   afterEach(() => setAgentScopeContext(null))
+
+  it('only treats a precise current selection range bound to its target as readable', () => {
+    const scope = {
+      contextTags: [{ id: 's', type: 'selection' as const, title: 'anonymous', filePath: 'C:/Temp/anonymous.md',
+        content: 'text', preview: 'text', selectionFrom: 0.5, selectionTo: 4 }],
+      editTargets: [{ id: 'target', type: 'selection' as const, title: 'anonymous', filePath: 'C:/Temp/anonymous.md',
+        selectionFrom: 0.5, selectionTo: 4 }],
+    }
+    expect(currentToolEligibilityContext('anonymous', scope).hasSelection).toBe(false)
+
+    const validScope = {
+      contextTags: [{ ...scope.contextTags[0], selectionFrom: 0, selectionTo: 4 }],
+      editTargets: [{ ...scope.editTargets[0], selectionFrom: 0, selectionTo: 4 }],
+    }
+    expect(currentToolEligibilityContext('anonymous', validScope).hasSelection).toBe(true)
+  })
 
   it('passes a captured Direct memory scope without borrowing or changing the active Agent scope', async () => {
     const execute = vi.fn(async () => 'anonymous memory')
@@ -91,7 +108,9 @@ describe('Router V2 execution boundary', () => {
   it('rechecks current-turn selection authorization after model latency', async () => {
     const execute = vi.fn(async () => 'never read')
     registerTool({ name: 'read_selection_context', description: 'anonymous', parameters: [], execute })
-    setAgentScopeContext({ contextTags: [{ id: 's', type: 'selection', title: 'anonymous', filePath: 'C:/Temp/anonymous.md', content: 'text', preview: 'text' }] })
+    setAgentScopeContext({ contextTags: [{ id: 's', type: 'selection', title: 'anonymous', filePath: 'C:/Temp/anonymous.md',
+      content: 'text', preview: 'text', selectionFrom: 0, selectionTo: 4 }],
+    editTargets: [{ id: 'target', type: 'selection', title: 'anonymous', filePath: 'C:/Temp/anonymous.md', selectionFrom: 0, selectionTo: 4 }] })
     let calls = 0
     stream.mockImplementation(async function* (request) {
       if (++calls === 1) {

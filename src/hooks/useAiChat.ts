@@ -441,6 +441,10 @@ export function useAiChat() {
         messages,
         fileCoverage,
       })
+      const selectionContextTags = (contextTags || []).filter(tag => tag.type === 'selection')
+      const selectionContextScope = selectionContextTags.length
+        ? { contextTags: selectionContextTags, editTargets: buildEditTargets(selectionContextTags) }
+        : undefined
 
       const routingContext = buildRoutingAppContext(contextTags, hasRecentEditContext,
         fileCoverage === 'document_full' || fileCoverage === 'section_chunks')
@@ -470,6 +474,7 @@ export function useAiChat() {
         })
         const qualified = qualifyCandidates([
           ...routingDecision.candidateTools.filter(name => !preferFileEvidence || name !== 'search_knowledge'),
+          ...(qualifyTool('read_selection_context', qualificationContext) === 'available' ? ['read_selection_context' as const] : []),
           ...qualifyAgentCoreReadTools(routingDecision, content, qualificationContext).filter(name => !preferFileEvidence || name !== 'search_knowledge'),
         ], qualificationContext)
         routingDecision = {
@@ -1024,11 +1029,12 @@ export function useAiChat() {
           query: content.trim(),
           preferFileEvidence,
           startedAt: requestStartedAt,
-          enabled: routerConfig.coreToolsEnabled && selectionRequestKind !== 'fast',
+          enabled: routerConfig.coreToolsEnabled && selectionRequestKind !== 'fast' && selectionRequestKind !== 'context',
           workspacePath: workspacePath || null,
           prefetchedMemory,
           sourceRegistry: directRagRegistry,
           includedKnowledgeChunks: directKnowledgeChunks,
+          selectionScope: selectionContextScope,
           onStep: step => {
             if (!isCurrentRequest()) return
             addAgentStep(step)
