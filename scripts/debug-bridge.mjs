@@ -9,7 +9,6 @@ import { connectPage, createEnvironment, getFreePort } from './measure-cold-star
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const tauriCli = join(repoRoot, 'node_modules', '@tauri-apps', 'cli', 'tauri.js')
-const applicationIdentifier = 'com.guanmo.app.debug-bridge'
 const connectionTimeoutMs = 180_000
 
 async function main() {
@@ -18,14 +17,19 @@ async function main() {
 
   const runRoot = mkdtempSync(join(tmpdir(), 'guanmo-debug-bridge-'))
   const sessionId = crypto.randomUUID()
+  const applicationIdentifier = `com.guanmo.app.debug-bridge-${sessionId.replaceAll('-', '')}`
   const fixturePath = join(runRoot, 'anonymous.md')
   const appDataPath = join(runRoot, 'appdata')
   const webviewPath = join(runRoot, 'webview2')
   const hostAppDataPath = resolve(process.env.APPDATA || join(process.env.USERPROFILE || tmpdir(), 'AppData', 'Roaming'))
+  const expectedConfigDirectory = join(hostAppDataPath, applicationIdentifier)
+  if (existsSync(expectedConfigDirectory)) throw new Error('Debug Bridge profile already exists')
   mkdirSync(appDataPath, { recursive: true })
   writeFileSync(fixturePath, '# Debug Bridge fixture\n\nInitial value: GLASS-417\n\nA private note stays in this temporary file.\n', 'utf8')
 
   const port = await getFreePort()
+  const devPort = await getFreePort()
+  const tauriConfig = JSON.parse(readFileSync(join(repoRoot, 'src-tauri', 'tauri.conf.json'), 'utf8'))
   const environment = {
     ...createEnvironment(runRoot, port),
     VITE_GUANMO_DEBUG_BRIDGE: '1',
@@ -39,7 +43,14 @@ async function main() {
     tauriCli,
     'dev',
     '--config',
-    JSON.stringify({ identifier: applicationIdentifier }),
+    JSON.stringify({
+      identifier: applicationIdentifier,
+      build: {
+        devUrl: `http://localhost:${devPort}`,
+        beforeDevCommand: `npm run dev:desktop -- --port ${devPort}`,
+      },
+      app: { security: { devCsp: tauriConfig.app.security.devCsp.replaceAll(':1420', `:${devPort}`) } },
+    }),
     '--',
     '--',
     fixturePath,
@@ -62,8 +73,7 @@ async function main() {
 
       const configDirectory = await cdp.evaluate(`window.__TAURI_INTERNALS__.invoke('plugin:path|resolve_directory', { directory: 13 })`)
       const normalizedConfigDirectory = normalizeWindowsPath(configDirectory)
-      const expectedConfigDirectory = normalizeWindowsPath(join(hostAppDataPath, applicationIdentifier))
-      if (normalizedConfigDirectory !== expectedConfigDirectory
+      if (normalizedConfigDirectory !== normalizeWindowsPath(expectedConfigDirectory)
         || normalizedConfigDirectory === normalizeWindowsPath(join(hostAppDataPath, 'com.guanmo.app'))) {
         throw new StartupInvariantError(`Tauri did not resolve the dedicated debug profile: ${normalizedConfigDirectory}`)
       }
