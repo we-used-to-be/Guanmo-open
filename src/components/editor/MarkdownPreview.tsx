@@ -3286,7 +3286,14 @@ function ImageZoom({ image, onClose, reducedMotion }: {
     setScale(next)
     const transition = reducedMotion ? { duration: 0 } : { type: 'spring' as const, stiffness: 300, damping: 32 }
     const rect = imageRef.current?.getBoundingClientRect()
-    if (point && rect) {
+    // A pointer over the rendered image is the only place that expresses "zoom around
+    // this pixel". Compensating around a backdrop point (or the toolbar / close button,
+    // which are overlay children too) drags the image off-center, so those wheel events
+    // use the same center-based path as the zoom buttons below.
+    const anchored = Boolean(point && rect
+      && point.x >= rect.left && point.x <= rect.right
+      && point.y >= rect.top && point.y <= rect.bottom)
+    if (anchored && point && rect) {
       const ratio = next / imageScale.get()
       animate(x, x.get() + (point.x - (rect.left + rect.width / 2)) * (1 - ratio), transition)
       animate(y, y.get() + (point.y - (rect.top + rect.height / 2)) * (1 - ratio), transition)
