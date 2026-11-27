@@ -1,5 +1,4 @@
-import { useState, useRef, useCallback } from 'react'
-import { motion, useReducedMotion } from 'motion/react'
+import { useState, useRef, useCallback, useEffect } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { useEditorStore, type Tab } from '@/stores/editorStore'
 import { exportMarkdownAsHtml, exportMarkdownAsPdf } from '@/services/markdownExport'
@@ -12,6 +11,7 @@ import { saveTabAsFile } from '@/services/fileEntryActions'
 import { describeFileOperationError } from '@/services/fileOperationErrors'
 import { toast } from '@/services/toast'
 import { useFileRename } from '@/hooks/useFileRename'
+import './tabBar.css'
 
 interface TabBarProps {
   onOpenSettings?: () => void
@@ -34,14 +34,29 @@ export function TabBar({ onOpenSettings }: TabBarProps) {
   const toggleFavorite = useEditorStore((s) => s.toggleFavorite)
   const togglePinTab = useEditorStore((s) => s.togglePinTab)
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; tabId: string } | null>(null)
-  const [exportMenu, setExportMenu] = useState<{ x: number; y: number } | null>(null)
+  const [moreMenu, setMoreMenu] = useState<HTMLElement | null>(null)
   const [kbStatus, setKbStatus] = useState<'idle' | 'checking' | 'not-indexed' | 'indexed' | 'adding'>('idle')
   const [dragState, setDragState] = useState<{ tabId: string; startX: number } | null>(null)
   const [dragOverTabId, setDragOverTabId] = useState<string | null>(null)
   const rename = useFileRename()
-  const exportButtonRef = useRef<HTMLButtonElement>(null)
+  const tabListRef = useRef<HTMLDivElement>(null)
+  const activeTabRef = useRef<HTMLDivElement>(null)
   const draggedTabIdRef = useRef<string | null>(null)
-  const reducedMotion = useReducedMotion() ?? false
+  const lastSingleViewModeRef = useRef<'edit' | 'preview' | null>(null)
+
+  useEffect(() => {
+    const list = tabListRef.current
+    const active = activeTabRef.current
+    if (!list || !active) return
+    const listRect = list.getBoundingClientRect()
+    const tabRect = active.getBoundingClientRect()
+    if (tabRect.left < listRect.left) list.scrollLeft -= listRect.left - tabRect.left
+    else if (tabRect.right > listRect.right) list.scrollLeft += tabRect.right - listRect.right
+  }, [activeTabId, tabs.length])
+
+  if (viewMode === 'edit' || viewMode === 'preview') {
+    lastSingleViewModeRef.current = viewMode
+  }
 
   const handleContextMenu = useCallback((e: React.MouseEvent, tabId: string) => {
     e.preventDefault()
@@ -164,6 +179,9 @@ export function TabBar({ onOpenSettings }: TabBarProps) {
             setViewMode('dual-preview')
           }
           break
+        case 'favorite':
+          if (contextTab?.filePath) toggleFavorite(contextTab.filePath)
+          break
         case 'pinTab':
           togglePinTab(tabId)
           break
@@ -215,12 +233,27 @@ export function TabBar({ onOpenSettings }: TabBarProps) {
           break
       }
     },
-    [contextMenu, contextTab, tabs, closeTab, rename, setRightPaneTabId, viewMode, setViewMode, togglePinTab]
+    [contextMenu, contextTab, tabs, closeTab, rename, setRightPaneTabId, viewMode, setViewMode, togglePinTab, toggleFavorite]
   )
 
   const handleModeChange = useCallback((mode: ViewMode) => {
     setViewMode(mode)
   }, [setViewMode])
+
+  const singleModeTarget = viewMode === 'edit'
+    ? 'preview'
+    : viewMode === 'preview'
+      ? 'edit'
+      : lastSingleViewModeRef.current ?? 'preview'
+  const isSingleViewMode = viewMode === 'edit' || viewMode === 'preview'
+  const singleModeLabel = `${isSingleViewMode ? '切换到' : '返回上次使用的'}${singleModeTarget === 'edit' ? '编辑' : '预览'}模式`
+  const handleSingleModeToggle = useCallback(() => {
+    setViewMode(singleModeTarget)
+  }, [setViewMode, singleModeTarget])
+  const handleMoreMenuModeChange = useCallback((mode: ViewMode) => {
+    setMoreMenu(null)
+    handleModeChange(mode)
+  }, [handleModeChange])
 
   const handleExportHtml = useCallback(async () => {
     const tab = tabs.find((item) => item.id === activeTabId)
@@ -243,24 +276,18 @@ export function TabBar({ onOpenSettings }: TabBarProps) {
     }
   }, [activeTabId, tabs])
 
-  const openExportMenu = useCallback((e: React.MouseEvent<HTMLButtonElement>) => {
-    e.stopPropagation()
-    if (exportMenu) {
-      setExportMenu(null)
-      return
-    }
-    const rect = exportButtonRef.current?.getBoundingClientRect()
-    if (!rect) return
-    setExportMenu({ x: rect.right - 160, y: rect.bottom + 4 })
-  }, [exportMenu])
+  const openMoreMenu = useCallback((event: React.MouseEvent<HTMLButtonElement>) => {
+    const anchor = event.currentTarget
+    setMoreMenu((current) => current ? null : anchor)
+  }, [])
 
   const exportHtmlFromMenu = useCallback(() => {
-    setExportMenu(null)
+    setMoreMenu(null)
     void handleExportHtml()
   }, [handleExportHtml])
 
   const exportPdfFromMenu = useCallback(() => {
-    setExportMenu(null)
+    setMoreMenu(null)
     void handleExportPdf()
   }, [handleExportPdf])
 
@@ -270,7 +297,7 @@ export function TabBar({ onOpenSettings }: TabBarProps) {
     <>
       <div className="gm-instant-color h-10 min-w-0 flex items-center bg-gm-navigation-toolbar border-b border-gm-border overflow-hidden">
         {/* Tabs */}
-        <div className="min-w-0 flex-1 flex items-center overflow-x-auto">
+        <div ref={tabListRef} className="gm-document-tabs min-w-0 flex-1 flex items-center overflow-x-auto">
           {[...tabs].sort((a, b) => {
             if (a.pinned && !b.pinned) return -1
             if (!a.pinned && b.pinned) return 1
@@ -280,11 +307,15 @@ export function TabBar({ onOpenSettings }: TabBarProps) {
             return (
               <div
                 key={tab.id}
+                ref={activeTabId === tab.id ? activeTabRef : undefined}
                 role="button"
                 tabIndex={0}
+                aria-label={tab.title}
+                aria-pressed={activeTabId === tab.id}
                 draggable={!rename.isRenaming(tab.id)}
                 onClick={() => setActiveTab(tab.id)}
                 onKeyDown={(e) => {
+                  if (e.target !== e.currentTarget) return
                   if (e.key === 'Enter' || e.key === ' ') {
                     e.preventDefault()
                     setActiveTab(tab.id)
@@ -296,25 +327,17 @@ export function TabBar({ onOpenSettings }: TabBarProps) {
                 onDragLeave={handleDragLeave}
                 onDrop={(e) => handleDrop(e, tab.id)}
                 onDragEnd={handleDragEnd}
-                className={`relative h-full px-3 flex items-center gap-1.5 text-caption border-r border-gm-border-subtle group select-none cursor-pointer ${
-                  activeTabId === tab.id
-                    ? 'bg-gm-canvas text-gm-text font-bold'
-                    : 'text-gm-text-secondary hover:text-gm-text hover:bg-gm-surface-hover'
+                className={`gm-document-tab group relative flex h-7 max-w-[220px] flex-shrink-0 items-center gap-1.5 rounded-md px-2.5 text-caption select-none cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-gm-primary/40 ${activeTabId === tab.id
+                    ? 'bg-gm-surface-hover text-gm-text font-semibold'
+                    : 'bg-transparent text-gm-text-secondary font-normal hover:text-gm-text'
                 } ${dragState?.tabId === tab.id ? 'opacity-50' : ''} ${
-                  dragOverTabId === tab.id && dragState?.tabId !== tab.id
-                    ? 'border-l-2 border-l-gm-primary'
-                    : ''
+                  dragOverTabId === tab.id && dragState?.tabId !== tab.id ? 'gm-document-tab-drop' : ''
                 }`}
               >
-                {activeTabId === tab.id && (
-                  <motion.span
-                    layoutId="tab-active-indicator"
-                    transition={reducedMotion ? { duration: 0 } : { duration: 0.2, ease: [0.23, 1, 0.32, 1] }}
-                    aria-hidden="true"
-                    data-tab-active-indicator
-                    className="pointer-events-none absolute inset-x-0 bottom-0 h-0.5 bg-gm-primary opacity-100"
-                    style={{ backgroundColor: 'var(--gm-active-indicator)' }}
-                  />
+                {isFav && (
+                  <svg aria-label="已收藏" className="flex-shrink-0 text-gm-primary" width="12" height="12" viewBox="0 0 24 24" fill="currentColor">
+                    <path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z" />
+                  </svg>
                 )}
                 {rename.isRenaming(tab.id) ? (
                   <input
@@ -334,49 +357,31 @@ export function TabBar({ onOpenSettings }: TabBarProps) {
                     className="w-32 rounded border border-gm-primary bg-gm-canvas px-1 py-0.5 text-caption text-gm-text outline-none"
                   />
                 ) : (
-                  <span className="whitespace-nowrap">{tab.title}</span>
+                  <span className="gm-document-tab-title" data-title={tab.title} title={tab.title}><span className="truncate">{tab.title}</span></span>
                 )}
                 {tab.pinned && (
                   <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor" stroke="none" className="flex-shrink-0 text-gm-primary">
                     <path d="M16 12V4h1V2H7v2h1v8l-2 2v2h5.2v6h1.6v-6H18v-2l-2-2z" />
                   </svg>
                 )}
-                {tab.modified && (
-                  <span className="w-2 h-2 rounded-full bg-gm-primary animate-bounceIn" />
-                )}
-                {/* Favorite star */}
-                {tab.filePath && (
-                  <span
+                <span className="gm-document-tab-action relative flex h-4 w-4 flex-shrink-0 items-center justify-center">
+                  {tab.modified && <span aria-label="未保存" className="gm-document-tab-modified absolute h-1.5 w-1.5 rounded-full bg-gm-primary" />}
+                  <button
+                    type="button"
+                    aria-label={`关闭 ${tab.title}`}
                     onClick={(e) => {
                       e.stopPropagation()
-                      toggleFavorite(tab.filePath!)
+                      closeTab(tab.id)
                     }}
-                    className={`opacity-0 group-hover:opacity-100 transition-opacity p-0.5 ${
-                      isFav ? 'opacity-100' : ''
-                    }`}
-                    title={isFav ? '取消收藏' : '收藏'}
+                    className={`gm-document-tab-close flex h-4 w-4 items-center justify-center rounded-md hover:bg-gm-surface-overlay focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gm-primary/40 ${activeTabId === tab.id ? 'is-active' : ''}`}
                     draggable={false}
                     onMouseDown={(e) => e.stopPropagation()}
                     onDragStart={(e) => e.preventDefault()}
                   >
-                    <svg width="12" height="12" viewBox="0 0 24 24" fill={isFav ? 'var(--gm-warning)' : 'none'} stroke={isFav ? 'var(--gm-warning)' : 'currentColor'} strokeWidth="1.5">
-                      <path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z" />
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
+                      <path d="M18 6L6 18M6 6l12 12" />
                     </svg>
-                  </span>
-                )}
-                <span
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    closeTab(tab.id)
-                  }}
-                  className="opacity-0 group-hover:opacity-100 hover:bg-gm-surface-overlay rounded-full p-0.5 transition-opacity"
-                  draggable={false}
-                  onMouseDown={(e) => e.stopPropagation()}
-                  onDragStart={(e) => e.preventDefault()}
-                >
-                  <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                    <path d="M18 6L6 18M6 6l12 12" />
-                  </svg>
+                  </button>
                 </span>
               </div>
             )
@@ -386,7 +391,7 @@ export function TabBar({ onOpenSettings }: TabBarProps) {
             aria-label="新建文档 (Ctrl+N)"
             title="新建文档 (Ctrl+N)"
             onClick={createNewDocument}
-            className="mx-1.5 flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-full text-gm-text-tertiary opacity-60 transition-colors hover:bg-gm-surface-hover hover:text-gm-primary hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gm-primary/40"
+            className="gm-document-tab-new mx-1.5 flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-md text-gm-text-tertiary opacity-60 transition-colors hover:bg-gm-surface-hover hover:text-gm-primary hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gm-primary/40"
           >
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
               <path d="M12 5v14M5 12h14" />
@@ -395,74 +400,61 @@ export function TabBar({ onOpenSettings }: TabBarProps) {
         </div>
 
         {/* View mode switcher */}
-        <div data-product-tour="mode-switcher" className="flex items-center gap-0.5 px-2 border-l border-gm-border-subtle flex-shrink-0">
-          <button
-            type="button"
-            ref={exportButtonRef}
-            onClick={openExportMenu}
-            disabled={!activeTabId}
-            aria-haspopup="menu"
-            aria-expanded={Boolean(exportMenu)}
-            className="mr-2 rounded-lg border border-gm-border bg-gm-surface-elevated px-2.5 py-1 text-caption font-bold text-gm-text-secondary hover:text-gm-primary disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            导出
-          </button>
+        <div data-product-tour="mode-switcher" className="flex items-center gap-1 px-2 border-l border-gm-border-subtle flex-shrink-0">
           <ModeButton
-            active={viewMode === 'edit'}
-            onClick={() => handleModeChange('edit')}
-            title="编辑模式"
+            active={isSingleViewMode}
+            onClick={handleSingleModeToggle}
+            title={singleModeLabel}
+            ariaLabel={singleModeLabel}
           >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
-              <path d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7" />
-              <path d="M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z" />
-            </svg>
+            {singleModeTarget === 'edit' ? (
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
+                <path d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7" />
+                <path d="M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z" />
+              </svg>
+            ) : (
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
+                <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z" />
+                <circle cx="12" cy="12" r="3" />
+              </svg>
+            )}
           </ModeButton>
           <ModeButton
-            active={viewMode === 'preview'}
-            onClick={() => handleModeChange('preview')}
-            title="预览模式"
+            active={!isSingleViewMode}
+            onClick={openMoreMenu}
+            title="更多视图与导出操作"
+            ariaLabel="更多视图与导出操作"
+            ariaHasPopup="menu"
+            ariaExpanded={Boolean(moreMenu)}
           >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
-              <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z" />
-              <circle cx="12" cy="12" r="3" />
-            </svg>
-          </ModeButton>
-          <ModeButton
-            active={viewMode === 'edit-preview'}
-            onClick={() => handleModeChange('edit-preview')}
-            title="编辑+预览"
-          >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
-              <rect x="3" y="3" width="7" height="18" rx="1" />
-              <rect x="14" y="3" width="7" height="18" rx="1" />
-            </svg>
-          </ModeButton>
-          <ModeButton
-            active={viewMode === 'dual-preview'}
-            onClick={() => handleModeChange('dual-preview')}
-            title="对照阅读"
-          >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
-              <rect x="3" y="3" width="7" height="18" rx="1" />
-              <path d="M7 7h-1M7 11h-1M7 15h-1" />
-              <rect x="14" y="3" width="7" height="18" rx="1" />
-              <path d="M18 7h-1M18 11h-1M18 15h-1" />
-            </svg>
-          </ModeButton>
-          <ModeButton
-            active={viewMode === 'diff-preview'}
-            onClick={() => handleModeChange('diff-preview')}
-            title="Diff 对比"
-          >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
-              <path d="M6 3v18M18 3v18M9 8h6M9 16h6" />
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+              <circle cx="5" cy="12" r="1" />
+              <circle cx="12" cy="12" r="1" />
+              <circle cx="19" cy="12" r="1" />
             </svg>
           </ModeButton>
         </div>
       </div>
 
-      {exportMenu && (
-        <ContextMenu position={exportMenu} onClose={() => setExportMenu(null)} minWidth={160} maxWidth={160}>
+      {moreMenu && (
+        <ContextMenu anchor={moreMenu} placement="bottom-end" onClose={() => setMoreMenu(null)} minWidth={190} className="!bg-gm-surface-elevated">
+          <ContextMenuGroupTitle>视图模式</ContextMenuGroupTitle>
+          <ContextMenuItem selected={viewMode === 'edit'} onClick={() => handleMoreMenuModeChange('edit')}>
+            编辑模式
+          </ContextMenuItem>
+          <ContextMenuItem selected={viewMode === 'preview'} onClick={() => handleMoreMenuModeChange('preview')}>
+            预览模式
+          </ContextMenuItem>
+          <ContextMenuItem selected={viewMode === 'edit-preview'} onClick={() => handleMoreMenuModeChange('edit-preview')}>
+            编辑与预览
+          </ContextMenuItem>
+          <ContextMenuItem selected={viewMode === 'dual-preview'} onClick={() => handleMoreMenuModeChange('dual-preview')}>
+            对照阅读
+          </ContextMenuItem>
+          <ContextMenuItem selected={viewMode === 'diff-preview'} onClick={() => handleMoreMenuModeChange('diff-preview')}>
+            Diff 对比
+          </ContextMenuItem>
+          <ContextMenuSeparator />
           <ContextMenuGroupTitle>导出</ContextMenuGroupTitle>
           <ContextMenuItem onClick={exportPdfFromMenu} disabled={!activeTabId}>
             导出 PDF
@@ -477,6 +469,9 @@ export function TabBar({ onOpenSettings }: TabBarProps) {
       {contextMenu && (
         <ContextMenu position={contextMenu} onClose={() => setContextMenu(null)} minWidth={176} maxWidth={176}>
           <ContextMenuGroupTitle>标签操作</ContextMenuGroupTitle>
+          <ContextMenuItem onClick={() => handleContextAction('favorite')} disabled={!contextTab?.filePath}>
+            {contextTab?.filePath && favorites.some((path) => isSameFilePath(path, contextTab.filePath)) ? '取消收藏' : '收藏文档'}
+          </ContextMenuItem>
           <ContextMenuItem onClick={() => handleContextAction('pinTab')}>
             {contextTab?.pinned ? '取消固定' : '固定标签'}
           </ContextMenuItem>
@@ -555,20 +550,28 @@ export function TabBar({ onOpenSettings }: TabBarProps) {
   )
 }
 
-function ModeButton({ children, active, onClick, title }: {
+function ModeButton({ children, active, onClick, title, ariaLabel, ariaHasPopup, ariaExpanded }: {
   children: React.ReactNode
   active: boolean
-  onClick: () => void
+  onClick: (event: React.MouseEvent<HTMLButtonElement>) => void
   title: string
+  ariaLabel?: string
+  ariaHasPopup?: 'menu'
+  ariaExpanded?: boolean
 }) {
   return (
     <button
+      type="button"
       onClick={onClick}
       title={title}
-      className={`p-1.5 rounded-lg ${
+      aria-label={ariaLabel ?? title}
+      aria-haspopup={ariaHasPopup}
+      aria-expanded={ariaExpanded}
+      aria-pressed={ariaHasPopup ? undefined : active}
+      className={`flex h-7 w-7 items-center justify-center rounded-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-gm-primary/40 ${
         active
-          ? 'text-gm-primary'
-          : 'text-gm-text-tertiary hover:text-gm-text-secondary hover:bg-gm-surface-hover'
+          ? 'bg-gm-primary-subtle/30 text-gm-primary'
+          : 'text-gm-text-tertiary hover:text-gm-text hover:bg-gm-surface-hover'
       }`}
     >
       {children}

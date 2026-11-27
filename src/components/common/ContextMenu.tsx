@@ -125,7 +125,7 @@ export function ContextMenu({ position, anchor, placement = 'bottom-start', onCl
       role={role}
       tabIndex={-1}
       data-context-menu="true"
-      className={`gm-menu-surface fixed z-[1100] max-h-[70vh] overflow-y-auto rounded-xl border border-gm-border bg-gm-surface shadow-lg animate-context-menu-in ${role === 'dialog' ? 'p-2' : 'py-1.5'} ${className}`}
+      className={`gm-menu-surface fixed z-[1100] max-h-[70vh] overflow-y-auto rounded-lg border border-gm-border bg-gm-surface shadow-lg animate-context-menu-in ${role === 'dialog' ? 'p-2' : 'py-1.5'} ${className}`}
       style={{ left: adjusted.x, top: adjusted.y, minWidth: Math.min(minWidth, window.innerWidth - 16), maxWidth: Math.min(maxWidth ?? window.innerWidth - 16, window.innerWidth - 16) }}
       onClick={(event) => event.stopPropagation()}
       onKeyDown={(event) => event.stopPropagation()}

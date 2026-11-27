@@ -1,16 +1,12 @@
 import { useState, useEffect, useCallback } from 'react'
-import { useEditorHistoryStore } from '@/stores/editorHistoryStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { resolveThemeDefinition } from '@/services/appearance/appearanceDom'
-import { getActiveEditorView } from '@/services/editorViewRef'
 import { useFullscreen } from '@/hooks/useFullscreen'
 
 import { isTauri } from '@/hooks/useTauri'
 
 export function TitleBar() {
   const [maximized, setMaximized] = useState(false)
-  const canUndo = useEditorHistoryStore((s) => s.canUndo)
-  const canRedo = useEditorHistoryStore((s) => s.canRedo)
   const { isFullscreen, toggleFullscreen } = useFullscreen()
 
   useEffect(() => {
@@ -64,22 +60,6 @@ export function TitleBar() {
       .catch((err) => console.error('TitleBar: close failed:', err))
   }, [])
 
-  const handleUndo = useCallback(() => {
-    const view = getActiveEditorView()
-    if (!view) return
-    void import('@codemirror/commands').then(({ undo }) => {
-      undo({ state: view.state, dispatch: view.dispatch })
-    })
-  }, [])
-
-  const handleRedo = useCallback(() => {
-    const view = getActiveEditorView()
-    if (!view) return
-    void import('@codemirror/commands').then(({ redo }) => {
-      redo({ state: view.state, dispatch: view.dispatch })
-    })
-  }, [])
-
   const themeId = useSettingsStore((s) => s.appearance.themeId)
   const lastLightThemeId = useSettingsStore((s) => s.appearance.lastLightThemeId)
   const toggleTheme = useCallback(() => {
@@ -105,40 +85,12 @@ export function TitleBar() {
         className="flex-1 h-full"
       />
 
-      {/* Undo/Redo + Window controls */}
+      {/* Theme, fullscreen, and window controls */}
       <div className="flex items-center h-full flex-shrink-0">
-        {/* Undo */}
-        <button
-          onClick={handleUndo}
-          disabled={!canUndo}
-          className={`h-full w-10 flex items-center justify-center transition-colors ${
-            canUndo ? 'text-gm-text-secondary hover:bg-gm-surface-hover' : 'text-gm-text-disabled cursor-not-allowed'
-          }`}
-          title="撤销 (Ctrl+Z)"
-        >
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <polyline points="1 4 1 10 7 10" />
-            <path d="M3.51 15a9 9 0 102.13-9.36L1 10" />
-          </svg>
-        </button>
-        {/* Redo */}
-        <button
-          onClick={handleRedo}
-          disabled={!canRedo}
-          className={`h-full w-10 flex items-center justify-center transition-colors ${
-            canRedo ? 'text-gm-text-secondary hover:bg-gm-surface-hover' : 'text-gm-text-disabled cursor-not-allowed'
-          }`}
-          title="重做 (Ctrl+Y)"
-        >
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <polyline points="23 4 23 10 17 10" />
-            <path d="M20.49 15a9 9 0 11-2.12-9.36L23 10" />
-          </svg>
-        </button>
         {/* Theme toggle */}
         <button
           onClick={toggleTheme}
-          className="h-full w-10 flex items-center justify-center text-gm-text-secondary hover:bg-gm-surface-hover transition-colors"
+          className="mx-0.5 flex h-8 w-8 items-center justify-center rounded-md text-gm-text-secondary transition-colors hover:bg-gm-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-gm-primary/40"
           title={resolveThemeDefinition(themeId).colorScheme === 'dark' ? '切换为上次浅色主题' : '切换为深色主题'}
         >
           {resolveThemeDefinition(themeId).colorScheme === 'dark' ? (
@@ -164,15 +116,15 @@ export function TitleBar() {
         <button
           onClick={() => void toggleFullscreen()}
           data-product-tour="fullscreen"
-          className="h-full w-12 flex items-center justify-center text-gm-text-secondary hover:bg-gm-surface-hover transition-colors"
+          className="mx-0.5 flex h-8 w-8 items-center justify-center rounded-md text-gm-text-secondary transition-colors hover:bg-gm-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-gm-primary/40"
           title={isFullscreen ? '退出全屏 F11' : '进入全屏 F11'}
         >
           {isFullscreen ? (
-            <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round">
+            <svg width="14" height="14" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round">
               <path d="M4.5 1.5H1.5v3M7.5 1.5h3v3M4.5 10.5H1.5v-3M7.5 10.5h3v-3" />
             </svg>
           ) : (
-            <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round">
+            <svg width="14" height="14" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round">
               <path d="M1.5 4.5v-3h3M10.5 4.5v-3h-3M1.5 7.5v3h3M10.5 7.5v3h-3" />
             </svg>
           )}

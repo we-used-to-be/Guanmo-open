@@ -9,6 +9,10 @@
 - `type="text"` 用于文字链接样式，`type="danger"` 用于删除等危险操作。
 - 紧凑场景使用 `size="small"`；不指定 `size` 时使用默认中等尺寸。
 
+## 圆角规范
+
+- 使用 `--gm-radius-container`（0px）、`--gm-radius-compact`（4px）、`--gm-radius-control`（6px）、`--gm-radius-surface`（8px）、`--gm-radius-floating`（12px）及 `--gm-radius-full`。分区、紧凑元素、控件、卡片与菜单、浮层分别使用对应等级；头像、状态点等特殊形态保留圆形。
+
 ## 全局菜单
 
 - 适用范围：软件自行渲染的右键菜单、按钮触发的操作菜单、筛选和选择下拉菜单；系统原生菜单和原生文件对话框不属于此组件范围。

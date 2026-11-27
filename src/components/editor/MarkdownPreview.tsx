@@ -3532,7 +3532,7 @@ function CodeBlock({
   )
 
   return (
-    <div className="group gm-code-block relative my-4 rounded-xl border border-gm-border overflow-hidden" data-md-line={startLine} data-md-end-line={endLine}>
+    <div className="group gm-code-block relative my-4 rounded-lg border border-gm-border overflow-hidden" data-md-line={startLine} data-md-end-line={endLine}>
       {language ? (
         <div className="flex items-center justify-between border-b border-gm-border px-4 py-1.5 text-micro text-gm-text-secondary font-mono">
           <span>{language}</span>

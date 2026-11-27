@@ -1,4 +1,5 @@
 import { fireEvent, render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { TabBar } from '@/components/editor/TabBar'
 import { useEditorStore, type Tab } from '@/stores/editorStore'
@@ -32,7 +33,8 @@ describe('TabBar 新建文档按钮', () => {
     const button = screen.getByRole('button', { name: '新建文档 (Ctrl+N)' })
     const existingTab = screen.getByRole('button', { name: '已有文档.md' })
     expect(button).toHaveAttribute('title', '新建文档 (Ctrl+N)')
-    expect(existingTab.querySelector('[data-tab-active-indicator]')).toHaveClass('opacity-100')
+    expect(existingTab).toHaveAttribute('aria-pressed', 'true')
+    expect(existingTab).toHaveClass('bg-gm-surface-hover')
     expect(existingTab.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
 
     fireEvent.click(button)
@@ -45,5 +47,27 @@ describe('TabBar 新建文档按钮', () => {
       title: '未命名.md',
       content: '',
     })
+  })
+
+  it('从组合模式返回最近单栏模式，支持菜单与标签关闭的键盘操作', async () => {
+    const user = userEvent.setup()
+    render(<TabBar />)
+    const more = screen.getByRole('button', { name: '更多视图与导出操作' })
+    await user.click(more)
+    await user.click(screen.getByRole('menuitem', { name: '对照阅读' }))
+    expect(useEditorStore.getState().viewMode).toBe('dual-preview')
+    await user.click(screen.getByRole('button', { name: '返回上次使用的预览模式' }))
+    expect(useEditorStore.getState().viewMode).toBe('preview')
+    await user.click(more)
+    expect(screen.getByRole('menuitem', { name: /PDF/ })).toBeEnabled()
+    expect(screen.getByRole('menuitem', { name: /HTML/ })).toBeEnabled()
+    await user.keyboard('{Escape}')
+    expect(more).toHaveFocus()
+
+    const close = screen.getByRole('button', { name: `关闭 ${tab.title}` })
+    close.focus()
+    await user.keyboard('{Enter}')
+    expect(useEditorStore.getState().tabs).toHaveLength(0)
+    expect(screen.queryByRole('button', { name: '更多视图与导出操作' })).not.toBeInTheDocument()
   })
 })

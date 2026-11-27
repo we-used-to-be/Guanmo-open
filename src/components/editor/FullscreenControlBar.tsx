@@ -735,7 +735,7 @@ export function FullscreenControlBar({
                     data-active={active ? 'true' : 'false'}
                     onClick={() => setActiveTab(tab.id)}
                     onContextMenu={(e) => handleTabContextMenu(e, tab.id)}
-                    className={`group gm-fullscreen-tab-button flex h-9 max-w-[300px] flex-shrink-0 items-center gap-2 rounded-lg px-3 text-body font-semibold transition-colors ${
+                    className={`group gm-fullscreen-tab-button flex h-9 max-w-[300px] flex-shrink-0 items-center gap-2 rounded-md px-3 text-body font-semibold transition-colors ${
                       active
                         ? 'text-gm-primary underline underline-offset-4'
                         : 'text-gm-text-secondary hover:bg-gm-surface-hover hover:text-gm-text'

@@ -52,11 +52,10 @@ export function StatusBar() {
   return (
     <div className="h-8 flex items-center px-4 bg-gm-navigation-toolbar border-t border-gm-border-subtle text-caption text-gm-text-secondary gap-4">
       {/* Left */}
-      <StatusItem className={`min-w-0 max-w-[55%] ${statusDisplay.mode === 'quotes' ? '-ml-1' : ''}`}>
+      <StatusItem className="min-w-0 max-w-[55%]">
         {statusDisplay.mode === 'file' && <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
           <path d="M22 19a2 2 0 01-2 2H4a2 2 0 01-2-2V5a2 2 0 012-2h5l2 3h9a2 2 0 012 2z" />
         </svg>}
-        {statusDisplay.mode === 'quotes' && <span aria-hidden="true">-</span>}
         <span className="truncate">{statusDisplay.mode === 'quotes' ? (quotes.length ? <RotatingQuote key={JSON.stringify(quotes)} quotes={quotes} /> : '请先导入自定义名言') : activeTab?.filePath ? activeTab.title : '未打开文件'}</span>
       </StatusItem>
 
@@ -64,22 +63,19 @@ export function StatusBar() {
 
       {/* Right */}
       {activeTab && (
-        <>
+        <div className="flex items-center gap-3">
           <StatusItem>
-            <span>UTF-8</span>
-          </StatusItem>
-          <StatusItem>
-            <span>{wordCount} 词</span>
+            <span>{new Intl.NumberFormat().format(wordCount)} 词</span>
           </StatusItem>
           {activeTab.modified && (
             <StatusItem>
               <span className="text-gm-primary font-bold">已修改</span>
             </StatusItem>
           )}
-          <StatusDivider />
-        </>
+        </div>
       )}
 
+      {activeTab && <span aria-hidden="true" className="h-4 w-px shrink-0 bg-gm-border" />}
       <div className="flex items-center gap-1">
         <StatusAction
           dataTour="reading-reminder-entry"
@@ -167,7 +163,7 @@ function StatusAction({
   return (
     <button
       type="button"
-      className={`flex h-6 w-7 items-center justify-center rounded-md text-gm-text-tertiary transition-colors hover:bg-gm-surface-hover hover:text-gm-text focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-gm-primary disabled:cursor-not-allowed disabled:opacity-50 ${active ? 'bg-gm-surface-hover' : ''} ${className}`}
+      className={`flex h-7 w-8 items-center justify-center rounded-md text-gm-text-tertiary transition-colors hover:bg-gm-surface-hover hover:text-gm-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gm-primary/40 disabled:cursor-not-allowed disabled:opacity-50 ${active ? 'bg-gm-surface-hover' : ''} ${className}`}
       data-product-tour={dataTour}
       title={title}
       disabled={disabled}
@@ -200,8 +196,4 @@ function StatusItem({
       {children}
     </span>
   )
-}
-
-function StatusDivider() {
-  return <span className="w-px h-3 bg-gm-border" />
 }

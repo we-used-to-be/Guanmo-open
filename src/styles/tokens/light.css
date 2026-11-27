@@ -56,9 +56,15 @@
   --gm-spacing-xl: 24px;
 
   /* === Border Radius (动物岛圆润风格) === */
-  --gm-radius-sm: 16px;
-  --gm-radius-base: 18px;
-  --gm-radius-lg: 24px;
+  --gm-radius-container: 0px;
+  --gm-radius-compact: 4px;
+  --gm-radius-control: 6px;
+  --gm-radius-surface: 8px;
+  --gm-radius-floating: 12px;
+  --gm-radius-full: 9999px;
+  --gm-radius-sm: var(--gm-radius-compact);
+  --gm-radius-base: var(--gm-radius-control);
+  --gm-radius-lg: var(--gm-radius-surface);
 
   /* === Typography === */
   --gm-font-family: 'Nunito', 'Noto Sans SC', 'Zen Maru Gothic', 'HarmonyOS Sans SC', 'MiSans', -apple-system, 'PingFang SC', sans-serif;

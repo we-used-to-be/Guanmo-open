@@ -1,0 +1,71 @@
+.gm-document-tabs {
+  gap: 4px;
+  padding-inline: 4px;
+  scrollbar-width: none;
+}
+
+.gm-document-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.gm-document-tab-close {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.gm-document-tab:hover .gm-document-tab-close,
+.gm-document-tab:focus-within .gm-document-tab-close,
+.gm-document-tab-close.is-active {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.gm-document-tab:has(.gm-document-tab-close.is-active) .gm-document-tab-modified,
+.gm-document-tab:hover .gm-document-tab-modified,
+.gm-document-tab:focus-within .gm-document-tab-modified {
+  z-index: 1;
+  top: 0;
+  right: 0;
+  width: 4px;
+  height: 4px;
+  pointer-events: none;
+}
+
+.gm-document-tab-drop::after {
+  position: absolute;
+  left: -3px;
+  top: 6px;
+  bottom: 6px;
+  width: 2px;
+  background: var(--gm-primary);
+  content: '';
+}
+
+.gm-document-tab.gm-document-tab,
+.gm-document-tab-close.gm-document-tab-close,
+.gm-document-tab-new.gm-document-tab-new {
+  border-radius: var(--gm-radius-control);
+}
+
+.gm-document-tab-title {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+}
+
+.gm-document-tab-title::after {
+  grid-area: 1 / 1;
+  overflow: hidden;
+  visibility: hidden;
+  font-weight: 600;
+  white-space: nowrap;
+  content: attr(data-title);
+}
+
+.gm-document-tab-title > span {
+  grid-area: 1 / 1;
+}
+
+.gm-document-tab[aria-pressed='false']:hover {
+  background-color: color-mix(in srgb, var(--gm-surface-hover) 80%, transparent);
+}

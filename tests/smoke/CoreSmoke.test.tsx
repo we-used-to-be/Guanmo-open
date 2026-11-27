@@ -317,14 +317,17 @@ describe('Core Smoke（真实 Desktop React Tree，隔离原生 I/O）', () => {
     await checkpoint(() => expect(root.querySelector('.cm-content')?.textContent).toContain('Smoke Alpha'))
     expect(useEditorStore.getState().tabs[0]?.filePath).toBe('C:\\smoke\\alpha.md')
 
-    await user.click(screen.getByTitle('预览模式'))
+    await user.click(screen.getByRole('button', { name: '更多视图与导出操作' }))
+    await user.click(screen.getByRole('menuitem', { name: '预览模式' }))
     await checkpoint(() => expect(screen.getByRole('heading', { name: 'Smoke Alpha' })).toBeInTheDocument())
-    await user.click(screen.getByTitle('编辑+预览'))
+    await user.click(screen.getByRole('button', { name: '更多视图与导出操作' }))
+    await user.click(screen.getByRole('menuitem', { name: '编辑与预览' }))
     await checkpoint(() => {
       expect(root.querySelector('.cm-content')?.textContent).toContain('Smoke Alpha')
       expect(screen.getByRole('heading', { name: 'Smoke Alpha' })).toBeInTheDocument()
     })
-    await user.click(screen.getByTitle('预览模式'))
+    await user.click(screen.getByRole('button', { name: '更多视图与导出操作' }))
+    await user.click(screen.getByRole('menuitem', { name: '预览模式' }))
     await user.click(screen.getByTitle('进入全屏 F11'))
     await checkpoint(() => {
       expect(useAppStore.getState().isFullscreen).toBe(true)
@@ -389,7 +392,7 @@ describe('Core Smoke（真实 Desktop React Tree，隔离原生 I/O）', () => {
       await user.click(tab!)
       await checkpoint(() => expect(screen.getByRole('heading', { name: name === 'alpha.md' ? 'Smoke Alpha' : 'Smoke Beta' })).toBeInTheDocument())
     }
-    await user.click(screen.getByTitle('编辑模式'))
+    await user.click(screen.getByTitle('切换到编辑模式'))
     await checkpoint(() => expect(root.querySelector('.cm-content')?.textContent).toContain('Smoke Alpha'))
   }, 30000)
 })

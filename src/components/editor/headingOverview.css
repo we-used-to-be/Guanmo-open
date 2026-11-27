@@ -25,8 +25,14 @@
   inset: 0 auto 0 0;
   width: 3.5rem;
   overflow: visible;
+  opacity: 0.38;
   pointer-events: none;
+  transition: opacity 140ms ease-out;
 }
+
+.gm-heading-overview-section:hover,
+.gm-heading-overview-section:focus-within,
+.gm-heading-overview-section[data-exploring="true"] { opacity: 1; }
 
 .gm-heading-overview--2 .gm-heading-overview-section { width: 2.5rem; }
 .gm-heading-overview--2 .gm-heading-overview-section:first-child { left: 0; }
@@ -181,7 +187,8 @@
 @media (prefers-reduced-motion: reduce) {
   .gm-heading-overview-item,
   .gm-heading-overview-label,
-  .gm-heading-overview-mark {
+  .gm-heading-overview-mark,
+  .gm-heading-overview-section {
     transition: none;
   }
 }
