@@ -368,11 +368,11 @@
 }
 
 .gm-theme-card[data-preview-theme='light'] {
-  --gm-preview-canvas: #f3f4f6;
+  --gm-preview-canvas: #fafbfc;
   --gm-preview-surface: #ffffff;
   --gm-preview-text: #1f2937;
   --gm-preview-primary: #2f9f98;
-  --gm-preview-border: #d1d5db;
+  --gm-preview-border: #e4e7ea;
 }
 
 .gm-theme-card[data-preview-theme='dark'] {

@@ -13,7 +13,8 @@ import { isSameFilePath } from '@/services/pathIdentity'
 import { saveTabAsFile } from '@/services/fileEntryActions'
 import { describeFileOperationError } from '@/services/fileOperationErrors'
 import { toast } from '@/services/toast'
-import { ContextMenu, ContextMenuGroupTitle, ContextMenuItem, ContextMenuSeparator } from '@/components/common/ContextMenu'
+import { ContextMenu, ContextMenuItem } from '@/components/common/ContextMenu'
+import { TabContextMenu } from './TabContextMenu'
 import { useFullscreen } from '@/hooks/useFullscreen'
 import { useFileRename } from '@/hooks/useFileRename'
 import { SettingSlider } from '@/components/common/SettingSlider'
@@ -113,6 +114,7 @@ export function FullscreenControlBar({
   const closeTab = useEditorStore((s) => s.closeTab)
   const setRightPaneTabId = useEditorStore((s) => s.setRightPaneTabId)
   const togglePinTab = useEditorStore((s) => s.togglePinTab)
+  const toggleFavorite = useEditorStore((s) => s.toggleFavorite)
   const favorites = useEditorStore((s) => s.favorites)
   const aiPanelOpen = useAppStore((s) => s.aiPanelOpen)
   const toggleAiPanel = useAppStore((s) => s.toggleAiPanel)
@@ -583,6 +585,9 @@ export function FullscreenControlBar({
       case 'pinTab':
         togglePinTab(tabId)
         break
+      case 'favorite':
+        if (contextTab?.filePath) toggleFavorite(contextTab.filePath)
+        break
       case 'addToKb':
       case 'updateKb': {
         if (!contextTab?.filePath) return
@@ -624,7 +629,7 @@ export function FullscreenControlBar({
         }
         break
     }
-  }, [closeTab, contextMenu, contextTab, rename, setRightPaneTabId, setViewMode, switchPanel, tabs, togglePinTab, viewMode])
+  }, [closeTab, contextMenu, contextTab, rename, setRightPaneTabId, setViewMode, switchPanel, tabs, toggleFavorite, togglePinTab, viewMode])
 
   const sortedTabs = [...tabs].sort((a, b) => {
     if (a.pinned && !b.pinned) return -1
@@ -918,81 +923,17 @@ export function FullscreenControlBar({
       </div>
 
       {contextMenu && (
-        <ContextMenu className="gm-fullscreen-menu !rounded-[var(--gm-radius-floating)]" position={contextMenu} onClose={() => setContextMenu(null)} minWidth={176} maxWidth={176}>
-          <ContextMenuGroupTitle>标签操作</ContextMenuGroupTitle>
-          <ContextMenuItem onClick={() => handleContextAction('pinTab')}>
-            {contextTab?.pinned ? '取消固定' : '固定标签'}
-          </ContextMenuItem>
-          <ContextMenuItem onClick={() => handleContextAction('openInRightPane')}>
-            在右栏打开
-          </ContextMenuItem>
-          <ContextMenuItem onClick={() => handleContextAction('rename')} disabled={!contextTab?.filePath}>
-            重命名
-          </ContextMenuItem>
-          <ContextMenuItem onClick={() => handleContextAction('saveAs')}>
-            另存为
-          </ContextMenuItem>
-          <ContextMenuSeparator />
-          <ContextMenuGroupTitle>AI 助手</ContextMenuGroupTitle>
-          <ContextMenuItem onClick={() => handleContextAction('aiSummarize')}>
-            AI 总结该文件
-          </ContextMenuItem>
-          <ContextMenuItem onClick={() => handleContextAction('addToAi')}>
-            添加文件到 AI 上下文
-          </ContextMenuItem>
-          <ContextMenuSeparator />
-          <ContextMenuGroupTitle>文件与索引</ContextMenuGroupTitle>
-          {contextTab?.filePath && (
-            <ContextMenuItem onClick={() => handleContextAction('copyPath')}>
-              复制路径
-            </ContextMenuItem>
-          )}
-          {contextTab?.filePath && (
-            <ContextMenuItem onClick={() => handleContextAction('revealFile')}>
-              打开文件位置
-            </ContextMenuItem>
-          )}
-          {contextTab?.filePath && isMarkdownPath(contextTab.filePath) && (
-            <>
-              <ContextMenuSeparator />
-              <ContextMenuGroupTitle>知识库</ContextMenuGroupTitle>
-              {kbStatus === 'checking' && (
-                <ContextMenuItem onClick={() => {}} disabled>
-                  正在读取知识库状态…
-                </ContextMenuItem>
-              )}
-              {kbStatus === 'not-indexed' && (
-                <ContextMenuItem onClick={() => handleContextAction('addToKb')}>
-                  加入知识库
-                </ContextMenuItem>
-              )}
-              {kbStatus === 'indexed' && (
-                <ContextMenuItem onClick={() => handleContextAction('updateKb')}>
-                  ✓ 已加入知识库（点击更新）
-                </ContextMenuItem>
-              )}
-              {kbStatus === 'adding' && (
-                <ContextMenuItem onClick={() => {}} disabled>
-                  正在加入知识库…
-                </ContextMenuItem>
-              )}
-            </>
-          )}
-          <ContextMenuSeparator />
-          <ContextMenuGroupTitle>关闭标签</ContextMenuGroupTitle>
-          <ContextMenuItem onClick={() => handleContextAction('close')}>
-            关闭
-          </ContextMenuItem>
-          <ContextMenuItem onClick={() => handleContextAction('closeOthers')}>
-            关闭其他
-          </ContextMenuItem>
-          <ContextMenuItem onClick={() => handleContextAction('closeRight')}>
-            关闭右侧标签
-          </ContextMenuItem>
-          <ContextMenuItem onClick={() => handleContextAction('closeAll')}>
-            全部关闭
-          </ContextMenuItem>
-        </ContextMenu>
+        <TabContextMenu
+          key={contextMenu.tabId}
+          position={contextMenu}
+          onClose={() => setContextMenu(null)}
+          onAction={handleContextAction}
+          hasPath={Boolean(contextTab?.filePath)}
+          favorite={Boolean(contextTab?.filePath && favorites.some((path) => isSameFilePath(path, contextTab.filePath)))}
+          pinned={Boolean(contextTab?.pinned)}
+          kbStatus={kbStatus}
+          fullscreen
+        />
       )}
     </>
   )

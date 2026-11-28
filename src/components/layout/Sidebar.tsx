@@ -224,7 +224,7 @@ export function Sidebar({ collapsed, width, onResizeStart, onOpenSettings }: Sid
         <Button
           type="text"
           size="small"
-          className="!size-8 shrink-0 !p-0"
+          className="!size-8 shrink-0 !rounded-lg !p-0 !text-gm-text-secondary hover:!bg-gm-surface-hover hover:!text-gm-text"
           onClick={toggleSidebar}
           title="折叠侧边栏"
           aria-label="折叠侧边栏"
@@ -289,7 +289,7 @@ export function Sidebar({ collapsed, width, onResizeStart, onOpenSettings }: Sid
         <Divider type="line-brown" />
         <div className="flex items-center gap-1 p-2">
           <div data-product-tour="open-file">
-            <Button type="text" size="small" title="打开文件" onClick={handleOpenFile}
+            <Button type="text" size="small" title="打开文件" onClick={handleOpenFile} className="!rounded-lg !text-gm-text-secondary hover:!bg-gm-surface-hover hover:!text-gm-text"
               icon={
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
                   <path d="M22 19a2 2 0 01-2 2H4a2 2 0 01-2-2V5a2 2 0 012-2h5l2 3h9a2 2 0 012 2z" />
@@ -297,7 +297,7 @@ export function Sidebar({ collapsed, width, onResizeStart, onOpenSettings }: Sid
               }
             />
           </div>
-          <Button type="text" size="small" title="搜索" aria-label="搜索" aria-pressed={showSearch}
+          <Button type="text" size="small" title="搜索" aria-label="搜索" aria-pressed={showSearch} className="!rounded-lg !text-gm-text-secondary hover:!bg-gm-surface-hover hover:!text-gm-text"
             onClick={() => showSearch ? setShowSearch(false) : openSidebarSearch()}
             icon={
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
@@ -306,7 +306,7 @@ export function Sidebar({ collapsed, width, onResizeStart, onOpenSettings }: Sid
               </svg>
             }
           />
-          <Button type="text" size="small" title={browserFileSystem || isTauri() ? '打开文件夹' : '当前浏览器不支持目录工作区'} onClick={handleOpenFolder} disabled={!isTauri() && !browserFileSystem}
+          <Button type="text" size="small" title={browserFileSystem || isTauri() ? '打开文件夹' : '当前浏览器不支持目录工作区'} onClick={handleOpenFolder} disabled={!isTauri() && !browserFileSystem} className="!rounded-lg !text-gm-text-secondary hover:!bg-gm-surface-hover hover:!text-gm-text"
             icon={
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M22 19a2 2 0 01-2 2H4a2 2 0 01-2-2V5a2 2 0 012-2h5l2 3h9a2 2 0 012 2z" />
@@ -316,7 +316,7 @@ export function Sidebar({ collapsed, width, onResizeStart, onOpenSettings }: Sid
           />
           <div className="flex-1" />
           <div className="w-px h-5 bg-gm-border-subtle mx-1" />
-          <Button type="text" size="small" title="设置" onClick={onOpenSettings}
+          <Button type="text" size="small" title="设置" onClick={onOpenSettings} className="!rounded-lg !text-gm-text-secondary hover:!bg-gm-surface-hover hover:!text-gm-text"
             icon={<Settings size={16} strokeWidth={1.5} />} />
         </div>
       </div>

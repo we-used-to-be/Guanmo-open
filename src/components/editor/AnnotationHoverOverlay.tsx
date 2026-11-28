@@ -261,6 +261,7 @@ export const AnnotationHoverOverlay = forwardRef<AnnotationHoverOverlayHandle, A
       mode={state.mode}
       expanded={state.expanded}
       deleteConfirm={state.deleteConfirm}
+      layoutDeleteConfirm={state.deleteConfirm && (hasNote || state.mode !== 'colors')}
       annotationHoverOverlay
       expandOnHover={!hasNote}
       expandOnFocus={!hasNote}

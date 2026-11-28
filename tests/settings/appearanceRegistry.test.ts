@@ -74,7 +74,7 @@ describe('Appearance Schema 与 Registry', () => {
 
   it.each([
     ['warm', '#f5eee0', '#f8f3e6', '#faf6eb'],
-    ['light', '#f0f2f3', '#f6f7f8', '#f9fafb'],
+    ['light', '#f3f4f5', '#f8f9fa', '#fafbfc'],
     ['dark', '#15130f', '#1c1914', '#1d1a15'],
   ])('默认主题 %s 同步窗口、工具栏和辅助面板颜色', (id, frame, toolbar, surface) => {
     syncDocumentTheme(id)

@@ -23,7 +23,7 @@ export function FullscreenPanelNavigation({ active, view, databaseEnabled, produ
   const delayRef = useRef(2000)
   const { surface, reducedMotion } = useMorphingMotion(
     { width: 32, height: 12, borderRadius: 6, padding: 0 },
-    { width: expanded ? 312 : 32, height: expanded ? 44 : 12, borderRadius: expanded ? 22 : 6, padding: expanded ? 4 : 0 },
+    { width: expanded ? 312 : 32, height: expanded ? 44 : 12, borderRadius: expanded ? 10 : 6, padding: expanded ? 4 : 0 },
   )
 
   useEffect(() => {

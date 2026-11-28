@@ -249,9 +249,9 @@ export function ReadingMarkToolbarContent({
                   <button type="button" className="gm-reading-mark-icon-button" style={{ color: 'var(--gm-error)' }} tabIndex={expanded ? 0 : -1} title="确认删除批注" aria-label="确认删除批注" onClick={onConfirmDelete}>
                     <Check aria-hidden="true" size={15} strokeWidth={2.2} />
                   </button>
-                  <button type="button" className="gm-reading-mark-icon-button" tabIndex={expanded ? 0 : -1} title="取消删除" aria-label="取消删除" onClick={onCancelDelete}>
+                  {hasNote && <button type="button" className="gm-reading-mark-icon-button" tabIndex={expanded ? 0 : -1} title="取消删除" aria-label="取消删除" onClick={onCancelDelete}>
                     <Undo2 aria-hidden="true" size={15} strokeWidth={2} />
-                  </button>
+                  </button>}
                 </>
               ) : (
                 <button type="button" className="gm-reading-mark-icon-button" style={{ color: 'var(--gm-error)' }} tabIndex={expanded ? 0 : -1} title="删除标记" aria-label="删除标记" onClick={onDelete}>

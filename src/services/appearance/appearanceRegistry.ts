@@ -60,8 +60,8 @@ const BUILT_IN_THEME_DEFINITIONS: readonly ThemeDefinition<ThemeId>[] = [
     colorScheme: 'light',
     tokens: {
       canvas: '#ffffff',
-      surface: '#f9fafb',
-      border: '#f1f3f5',
+      surface: '#fafbfc',
+      border: '#eceef0',
       text: '#1f2937',
       placeholder: 'rgba(31, 41, 55, 0.06)',
       placeholderStrong: 'rgba(31, 41, 55, 0.1)',

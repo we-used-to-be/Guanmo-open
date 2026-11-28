@@ -5,7 +5,7 @@ let activeAppearanceRegistry: AppearanceRegistry = appearanceRegistry
 
 const BUILTIN_CHROME: Record<string, { frame: string; navigation: string }> = {
   warm: { frame: '#f5eee0', navigation: '#f8f3e6' },
-  light: { frame: '#f0f2f3', navigation: '#f6f7f8' },
+  light: { frame: '#f3f4f5', navigation: '#f8f9fa' },
   dark: { frame: '#15130f', navigation: '#1c1914' },
   paper: { frame: '#f5eddf', navigation: '#f8f1e5' },
   'github-light': { frame: '#f2f4f6', navigation: '#f8f9fa' },

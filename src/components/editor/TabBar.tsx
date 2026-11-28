@@ -1,4 +1,5 @@
 import { useState, useRef, useCallback, useEffect } from 'react'
+import { ChevronLeft, ChevronRight } from 'lucide-react'
 import { invoke } from '@tauri-apps/api/core'
 import { useEditorStore, type Tab } from '@/stores/editorStore'
 import { exportMarkdownAsHtml, exportMarkdownAsPdf } from '@/services/markdownExport'
@@ -7,6 +8,7 @@ import { addFileContextTag, summarizeFileWithAi } from '@/services/aiContext'
 import { addKnowledgeDocument, isKnowledgeDocumentIndexed } from '@/services/rag/knowledgeBase'
 import { isMarkdownPath } from '@/services/rag/indexer'
 import { ContextMenu, ContextMenuGroupTitle, ContextMenuItem, ContextMenuSeparator } from '@/components/common/ContextMenu'
+import { TabContextMenu } from './TabContextMenu'
 import { saveTabAsFile } from '@/services/fileEntryActions'
 import { describeFileOperationError } from '@/services/fileOperationErrors'
 import { toast } from '@/services/toast'
@@ -38,6 +40,7 @@ export function TabBar({ onOpenSettings }: TabBarProps) {
   const [kbStatus, setKbStatus] = useState<'idle' | 'checking' | 'not-indexed' | 'indexed' | 'adding'>('idle')
   const [dragState, setDragState] = useState<{ tabId: string; startX: number } | null>(null)
   const [dragOverTabId, setDragOverTabId] = useState<string | null>(null)
+  const [tabScroll, setTabScroll] = useState({ overflow: false, canLeft: false, canRight: false })
   const rename = useFileRename()
   const tabListRef = useRef<HTMLDivElement>(null)
   const activeTabRef = useRef<HTMLDivElement>(null)
@@ -52,7 +55,43 @@ export function TabBar({ onOpenSettings }: TabBarProps) {
     const tabRect = active.getBoundingClientRect()
     if (tabRect.left < listRect.left) list.scrollLeft -= listRect.left - tabRect.left
     else if (tabRect.right > listRect.right) list.scrollLeft += tabRect.right - listRect.right
-  }, [activeTabId, tabs.length])
+  }, [activeTabId, tabs.length, tabScroll.overflow])
+
+  useEffect(() => {
+    const list = tabListRef.current
+    if (!list) return
+    const update = () => {
+      setTabScroll((previous) => {
+        // When visible, the two 24px controls reduce the space available to the list.
+        const overflow = list.scrollWidth > list.clientWidth + (previous.overflow ? 48 : 0) + 1
+        const canLeft = list.scrollLeft > 1
+        const canRight = list.scrollLeft < list.scrollWidth - list.clientWidth - 1
+        return previous.overflow === overflow && previous.canLeft === canLeft && previous.canRight === canRight
+          ? previous : { overflow, canLeft, canRight }
+      })
+    }
+    const wheel = (event: WheelEvent) => {
+      if (event.ctrlKey || Math.abs(event.deltaX) >= Math.abs(event.deltaY) || !event.deltaY) return
+      const amount = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? list.clientWidth : 1)
+      const max = list.scrollWidth - list.clientWidth
+      if (max <= 0 || (amount < 0 && list.scrollLeft <= 0) || (amount > 0 && list.scrollLeft >= max - 1)) return
+      event.preventDefault()
+      list.scrollLeft += amount
+    }
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(update)
+    observer?.observe(list)
+    Array.from(list.children).forEach((child) => observer?.observe(child))
+    list.addEventListener('scroll', update)
+    list.addEventListener('wheel', wheel, { passive: false })
+    window.addEventListener('resize', update)
+    update()
+    return () => {
+      observer?.disconnect()
+      list.removeEventListener('scroll', update)
+      list.removeEventListener('wheel', wheel)
+      window.removeEventListener('resize', update)
+    }
+  }, [tabs])
 
   if (viewMode === 'edit' || viewMode === 'preview') {
     lastSingleViewModeRef.current = viewMode
@@ -297,6 +336,7 @@ export function TabBar({ onOpenSettings }: TabBarProps) {
     <>
       <div className="gm-instant-color gm-panel-toolbar min-w-0 flex items-center overflow-hidden">
         {/* Tabs */}
+        {tabScroll.overflow && <button type="button" aria-label="向左滚动标签" title="向左滚动标签" disabled={!tabScroll.canLeft} onClick={() => tabListRef.current?.scrollBy({ left: -160 })} className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-gm-text-secondary hover:bg-gm-surface-hover disabled:opacity-30"><ChevronLeft size={16} /></button>}
         <div ref={tabListRef} className="gm-document-tabs min-w-0 flex-1 flex items-center overflow-x-auto">
           {[...tabs].sort((a, b) => {
             if (a.pinned && !b.pinned) return -1
@@ -398,6 +438,7 @@ export function TabBar({ onOpenSettings }: TabBarProps) {
             </svg>
           </button>
         </div>
+        {tabScroll.overflow && <button type="button" aria-label="向右滚动标签" title="向右滚动标签" disabled={!tabScroll.canRight} onClick={() => tabListRef.current?.scrollBy({ left: 160 })} className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-gm-text-secondary hover:bg-gm-surface-hover disabled:opacity-30"><ChevronRight size={16} /></button>}
 
         {/* View mode switcher */}
         <div data-product-tour="mode-switcher" className="flex items-center gap-1 px-2 border-l border-gm-border-subtle flex-shrink-0">
@@ -467,84 +508,16 @@ export function TabBar({ onOpenSettings }: TabBarProps) {
 
       {/* Context Menu */}
       {contextMenu && (
-        <ContextMenu position={contextMenu} onClose={() => setContextMenu(null)} minWidth={176} maxWidth={176}>
-          <ContextMenuGroupTitle>标签操作</ContextMenuGroupTitle>
-          <ContextMenuItem onClick={() => handleContextAction('favorite')} disabled={!contextTab?.filePath}>
-            {contextTab?.filePath && favorites.some((path) => isSameFilePath(path, contextTab.filePath)) ? '取消收藏' : '收藏文档'}
-          </ContextMenuItem>
-          <ContextMenuItem onClick={() => handleContextAction('pinTab')}>
-            {contextTab?.pinned ? '取消固定' : '固定标签'}
-          </ContextMenuItem>
-          <ContextMenuItem onClick={() => handleContextAction('openInRightPane')}>
-            在右栏打开
-          </ContextMenuItem>
-          <ContextMenuItem onClick={() => handleContextAction('rename')} disabled={!contextTab?.filePath}>
-            重命名
-          </ContextMenuItem>
-          <ContextMenuItem onClick={() => handleContextAction('saveAs')}>
-            另存为
-          </ContextMenuItem>
-          <ContextMenuSeparator />
-          <ContextMenuGroupTitle>AI 助手</ContextMenuGroupTitle>
-          <ContextMenuItem onClick={() => handleContextAction('aiSummarize')}>
-            AI 总结该文件
-          </ContextMenuItem>
-          <ContextMenuItem onClick={() => handleContextAction('addToAi')}>
-            添加文件到 AI 上下文
-          </ContextMenuItem>
-          <ContextMenuSeparator />
-          <ContextMenuGroupTitle>文件与索引</ContextMenuGroupTitle>
-          {contextTab?.filePath && (
-            <ContextMenuItem onClick={() => handleContextAction('copyPath')}>
-              复制路径
-            </ContextMenuItem>
-          )}
-          {contextTab?.filePath && (
-            <ContextMenuItem onClick={() => handleContextAction('revealFile')}>
-              打开文件位置
-            </ContextMenuItem>
-          )}
-          {contextTab?.filePath && isMarkdownPath(contextTab.filePath) && (
-            <>
-              <ContextMenuSeparator />
-              <ContextMenuGroupTitle>知识库</ContextMenuGroupTitle>
-              {kbStatus === 'checking' && (
-                <ContextMenuItem onClick={() => {}} disabled>
-                  正在读取知识库状态…
-                </ContextMenuItem>
-              )}
-              {kbStatus === 'not-indexed' && (
-                <ContextMenuItem onClick={() => handleContextAction('addToKb')}>
-                  加入知识库
-                </ContextMenuItem>
-              )}
-              {kbStatus === 'indexed' && (
-                <ContextMenuItem onClick={() => handleContextAction('updateKb')}>
-                  ✓ 已加入知识库（点击更新）
-                </ContextMenuItem>
-              )}
-              {kbStatus === 'adding' && (
-                <ContextMenuItem onClick={() => {}} disabled>
-                  正在加入知识库…
-                </ContextMenuItem>
-              )}
-            </>
-          )}
-          <ContextMenuSeparator />
-          <ContextMenuGroupTitle>关闭标签</ContextMenuGroupTitle>
-          <ContextMenuItem onClick={() => handleContextAction('close')}>
-            关闭
-          </ContextMenuItem>
-          <ContextMenuItem onClick={() => handleContextAction('closeOthers')}>
-            关闭其他
-          </ContextMenuItem>
-          <ContextMenuItem onClick={() => handleContextAction('closeRight')}>
-            关闭右侧标签
-          </ContextMenuItem>
-          <ContextMenuItem onClick={() => handleContextAction('closeAll')}>
-            全部关闭
-          </ContextMenuItem>
-        </ContextMenu>
+        <TabContextMenu
+          key={contextMenu.tabId}
+          position={contextMenu}
+          onClose={() => setContextMenu(null)}
+          onAction={handleContextAction}
+          hasPath={Boolean(contextTab?.filePath)}
+          favorite={Boolean(contextTab?.filePath && favorites.some((path) => isSameFilePath(path, contextTab.filePath)))}
+          pinned={Boolean(contextTab?.pinned)}
+          kbStatus={kbStatus}
+        />
       )}
     </>
   )

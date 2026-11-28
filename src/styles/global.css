@@ -60,6 +60,10 @@
   box-shadow: var(--gm-settings-modal-shadow);
 }
 
+.gm-menu-surface::-webkit-scrollbar-track {
+  margin-block: var(--gm-radius-floating);
+}
+
 .gm-menu-group-title::before {
   content: '';
   width: 2px;
