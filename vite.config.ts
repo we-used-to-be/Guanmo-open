@@ -1,12 +1,26 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import path from 'path'
+import postcss from 'postcss'
 import { addWebCsp } from './scripts/webCsp'
 
 export default defineConfig(({ mode, command }) => ({
   base: './',
   plugins: [
     react(),
+    {
+      name: 'guanmo-web-desktop-settings-css',
+      enforce: 'pre',
+      transform(code, id) {
+        if (mode !== 'web' || !id.replaceAll('\\', '/').endsWith('/src/styles/global.css')) return
+        const root = postcss.parse(code)
+        const desktopOnly = /\.(?:gm-mode-prewarm(?:[\w-]*)?|gm-usage-(?:heatmap|dialog)[\w-]*|gm-animal-table)(?![\w-])/
+        root.walkRules((rule) => {
+          if (rule.selectors.every((selector) => desktopOnly.test(selector))) rule.remove()
+        })
+        return { code: root.toString(), map: null }
+      },
+    },
     {
       name: 'guanmo-build-mode',
       config(config) {
@@ -89,6 +103,7 @@ export default defineConfig(({ mode, command }) => ({
     },
   },
   build: {
+    assetsInlineLimit: mode === 'web' ? (filePath) => /\.(?:woff2?|ttf)$/i.test(filePath) ? false : undefined : 4096,
     rollupOptions: {
       output: {
         manualChunks: mode === 'web'
