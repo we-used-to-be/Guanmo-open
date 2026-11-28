@@ -11,7 +11,7 @@
 
 ## 圆角规范
 
-- 使用 `--gm-radius-container`（0px）、`--gm-radius-compact`（4px）、`--gm-radius-control`（6px）、`--gm-radius-surface`（8px）、`--gm-radius-floating`（12px）及 `--gm-radius-full`。分区、紧凑元素、控件、卡片与菜单、浮层分别使用对应等级；头像、状态点等特殊形态保留圆形。
+- 使用 `--gm-radius-container`（0px）、`--gm-radius-compact`（4px）、`--gm-radius-control`（6px）、`--gm-radius-surface`（8px）、`--gm-radius-floating`（12px）及 `--gm-radius-full`。分区、紧凑元素、控件、卡片、菜单与浮层分别使用对应等级；头像、状态点等特殊形态保留圆形。
 - 设置界面的组件库按钮、输入框和选择框触发器使用 `--gm-radius-surface`（8px）；其他普通控件默认仍使用 `--gm-radius-control`（6px）。选择框下拉菜单仍须遵守全局菜单契约。
 - 设置界面的分段选择器外框使用 `--gm-radius-surface`（8px），选中底色和选项使用 `--gm-radius-compact`（4px）；滑块轨道及手柄保留圆形形态。
 
@@ -21,6 +21,7 @@
 - 新增或改造菜单必须复用项目共享菜单组件，以 `src/components/common/ContextMenu.tsx` 为现有入口；能力不足时扩展共享组件，不另写一套弹层、菜单项或通用事件处理。第三方选择组件的下拉菜单也须遵守此约束。
 - 使用 `ContextMenu` 的 `position` 或 `anchor` 指定位置，使用 `placement` 指定优先方向；通过 `role="menu"`、`role="listbox"` 或 `role="dialog"` 区分动作菜单、选择列表和自定义表单。内容使用 `ContextMenuItem`、`ContextMenuGroupTitle`、`ContextMenuSeparator` 组合；菜单项通过 `selected`、`danger`、`disabled` 表达状态，业务动作执行及完成后的关闭由调用方决定。
 - 共享组件统一管理容器的背景、边框、圆角、阴影、间距、层级和主题令牌，以及选项的悬停、按下、聚焦、禁用、选中和危险操作状态。现有 `.gm-menu-option` 反馈应由共享菜单项使用，业务调用方不得靠复制 CSS 或类名冒充组件统一。
+- 菜单容器使用 elevated 背景、适度边框与柔和阴影；普通项使用主文字色和常规字重，禁用项通过降低文字对比度区分，危险项使用错误色，快捷键使用次级文字色。分类标题使用较小字号、600 字重和次级文字色，以低对比度短竖线标识且不加背景；分类优先通过留白区分。
 - 通用交互统一由共享组件负责：支持坐标或触发元素定位、视口避让、外部点击和 Esc 关闭、菜单项键盘导航、打开时聚焦及关闭后合理恢复焦点；滚动、窗口尺寸变化和卸载处理采用同一策略，内部可滚动内容不应因自身滚动被关闭。
 - 允许通过 `children` 或共享组件支持的组合方式自定义内容，包括图标、说明、快捷键、分组、单选、多选及业务控件。自定义内容不能绕过主题、层级和关闭规则；输入控件保留自身键盘操作，不应被菜单导航拦截。
 - 菜单动作、选择列表和含表单的弹层须使用相应的可访问性语义；不能为追求复用而把所有自定义内容标成 `menuitem`。动画遵循项目 Motion 规范和 reduced-motion。

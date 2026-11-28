@@ -54,6 +54,21 @@
 @tailwind components;
 @tailwind utilities;
 
+.gm-menu-surface {
+  background-color: color-mix(in srgb, var(--gm-surface-elevated) 65%, var(--gm-surface-overlay));
+  border-color: var(--gm-border-strong, var(--gm-border-hover, var(--gm-border)));
+  box-shadow: var(--gm-settings-modal-shadow);
+}
+
+.gm-menu-group-title::before {
+  content: '';
+  width: 2px;
+  height: 12px;
+  flex-shrink: 0;
+  border-radius: var(--gm-radius-full);
+  background-color: color-mix(in srgb, var(--gm-text-secondary) 60%, transparent);
+}
+
 .gm-menu-option {
   transition: background-color 150ms ease, color 150ms ease;
 }
@@ -61,7 +76,14 @@
 .gm-menu-option[data-selected='true'] {
   background-color: var(--gm-primary-subtle);
   color: var(--gm-primary);
-  font-weight: 700;
+}
+
+.gm-menu-option:disabled {
+  color: var(--gm-text-disabled);
+}
+
+.gm-menu-option kbd {
+  color: var(--gm-text-secondary);
 }
 
 .gm-menu-option:not(:disabled):hover,
@@ -78,6 +100,10 @@
 .gm-menu-option[data-danger='true']:hover,
 .gm-menu-option[data-danger='true']:focus-visible {
   color: var(--gm-error) !important;
+}
+
+.gm-menu-option[data-danger='true']:disabled {
+  color: var(--gm-text-disabled) !important;
 }
 
 @media (prefers-reduced-motion: reduce) {

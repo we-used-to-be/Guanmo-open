@@ -125,7 +125,7 @@ export function ContextMenu({ position, anchor, placement = 'bottom-start', onCl
       role={role}
       tabIndex={-1}
       data-context-menu="true"
-      className={`gm-menu-surface fixed z-[1100] max-h-[70vh] overflow-y-auto rounded-lg border border-gm-border bg-gm-surface shadow-lg animate-context-menu-in ${role === 'dialog' ? 'p-2' : 'py-1.5'} ${className}`}
+      className={`gm-menu-surface fixed z-[1100] max-h-[70vh] overflow-y-auto rounded-[var(--gm-radius-floating)] border bg-gm-surface-elevated animate-context-menu-in ${role === 'dialog' ? 'p-2' : 'py-1.5'} ${className}`}
       style={{ left: adjusted.x, top: adjusted.y, minWidth: Math.min(minWidth, window.innerWidth - 16), maxWidth: Math.min(maxWidth ?? window.innerWidth - 16, window.innerWidth - 16) }}
       onClick={(event) => event.stopPropagation()}
       onKeyDown={(event) => event.stopPropagation()}
@@ -160,7 +160,7 @@ export function ContextMenuItem({
       aria-selected={role === 'option' ? selected : undefined}
       onClick={onClick}
       disabled={disabled}
-      className={`${MENU_OPTION_FEEDBACK_CLASS} mx-1.5 flex w-[calc(100%-0.75rem)] items-center gap-2 rounded-md px-2 py-1.5 text-left text-caption font-medium text-gm-text disabled:cursor-not-allowed disabled:opacity-45 ${className}`}
+      className={`${MENU_OPTION_FEEDBACK_CLASS} mx-1.5 flex w-[calc(100%-0.75rem)] items-center gap-2 rounded-[var(--gm-radius-control)] px-2 py-1.5 text-left text-[15px] font-normal leading-normal text-gm-text disabled:cursor-not-allowed ${className}`}
     >
       <span className="min-w-0 flex-1">{children}</span>
       {selected && <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="shrink-0"><path d="m5 12 4 4L19 6" /></svg>}
@@ -170,22 +170,17 @@ export function ContextMenuItem({
 
 export function ContextMenuGroupTitle({
   children,
-  variant = 'default',
 }: {
   children: React.ReactNode
   variant?: 'default' | 'strong'
 }) {
-  const className = variant === 'strong'
-    ? 'mx-1.5 mt-1 rounded-md border-l-2 border-gm-text-secondary/75 bg-gm-primary-subtle/25 px-2 py-1 text-[10px] font-medium uppercase leading-none tracking-[0.14em] text-gm-text-tertiary'
-    : 'mx-1.5 mt-1 rounded-md border-l-2 border-gm-primary/45 bg-gm-primary-subtle/25 px-2 py-1 text-[10px] font-medium uppercase leading-none tracking-[0.14em] text-gm-text-tertiary'
-
   return (
-    <div className={className}>
+    <div className="gm-menu-group-title mx-1.5 mt-1 flex items-center gap-2 px-2 py-1 text-micro font-semibold text-gm-text-secondary">
       {children}
     </div>
   )
 }
 
 export function ContextMenuSeparator() {
-  return <div className="my-1 h-px bg-gm-border-subtle" />
+  return <div role="separator" className="h-2" />
 }
