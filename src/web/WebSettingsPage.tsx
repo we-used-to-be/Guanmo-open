@@ -1,3 +1,4 @@
+import { useSettingsScrollFade } from '@/features/settings/useSettingsScrollFade'
 import { useEffect, useMemo, useState, useSyncExternalStore, type ChangeEvent, type ReactNode } from 'react'
 import { Button, Collapse, Divider, Footer, Input, Select, Switch, Tabs } from 'animal-island-ui'
 import { SegmentedTabs } from '@/components/common/SegmentedTabs'
@@ -42,7 +43,7 @@ function SettingField({ label, description, children }: { label: string; descrip
 }
 
 function Sep() {
-  return <Divider type="line-brown" className="gm-settings-sep my-3 opacity-45" />
+  return <Divider type="line-brown" className="gm-settings-sep my-2 opacity-45" />
 }
 
 function ApiKeyInput({ value, onChange, placeholder, disabled, ariaLabel }: {
@@ -414,6 +415,7 @@ function WebGeneralSettings() {
 
 export function WebSettingsPage({ initialSection = null, onSectionChange }: { initialSection?: string | null; onSectionChange?: (section: string) => void }) {
   const [active, setActive] = useState(initialSection ?? 'ai')
+  const scrollFadeRef = useSettingsScrollFade(active)
   useEffect(() => { if (initialSection) setActive(initialSection) }, [initialSection])
   const tabs = useMemo(() => [
     { key: 'ai', label: <span data-product-tour="settings-ai-tab" className="text-body">AI 模型</span>, children: <WebAiSettings /> },
@@ -422,7 +424,7 @@ export function WebSettingsPage({ initialSection = null, onSectionChange }: { in
     { key: 'shortcuts', label: <span className="text-body">快捷键</span>, children: <WebShortcutSettings /> },
     { key: 'general', label: <span className="text-body">通用</span>, children: <WebGeneralSettings /> },
   ], [])
-  return <div className="h-full flex flex-col"><div className="mb-4 flex-shrink-0"><h2 className="text-heading font-bold text-gm-text">设置</h2></div><div data-product-tour="settings-tabs" data-product-tour-viewport="settings" className="flex min-h-0 flex-1 flex-col"><Tabs items={tabs} activeKey={active} onChange={(section) => { setActive(section); onSectionChange?.(section) }} className="gm-settings-tabs gm-settings-tabs--web" leafAnimation={false} shadow={false} /></div></div>
+  return <div ref={scrollFadeRef} className="gm-settings-page h-full flex flex-col"><div className="mb-4 flex-shrink-0"><h2 className="text-heading font-bold text-gm-text">设置</h2></div><div data-product-tour="settings-tabs" data-product-tour-viewport="settings" className="flex min-h-0 flex-1 flex-col"><Tabs items={tabs} activeKey={active} onChange={(section) => { setActive(section); onSectionChange?.(section) }} className="gm-settings-tabs gm-settings-tabs--web" leafAnimation={false} shadow={false} /></div></div>
 }
 
 export const SettingsPage = WebSettingsPage

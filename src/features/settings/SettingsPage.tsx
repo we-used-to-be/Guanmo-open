@@ -1,3 +1,4 @@
+import { useSettingsScrollFade } from './useSettingsScrollFade'
 import { createPortal } from 'react-dom'
 import { StatusDisplaySettings } from './StatusDisplaySettings'
 import { DesktopApiKeyControl } from './DesktopApiKeyControl'
@@ -5,13 +6,15 @@ import { resolveRouterConfig } from '@/services/agent/routerConfig'
 import { decodeMemoryEvidence, memoryEvidenceReviewQuote, memoryEvidenceText } from '@/services/memory/memoryEvidence'
 import { hasApiCredential, embeddingConnection } from '@/services/apiConnection'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { Button, Collapse, Divider, Footer, Icon, Input, Modal, Select, Switch, Table, Tabs } from 'animal-island-ui'
+import { Button, Collapse, Divider, Footer, Icon, Input, Modal, Select, Switch, Tabs } from 'animal-island-ui'
 import appIcon from '@/assets/icon-settings.png'
 
 const MemoryExtractionStatus = import.meta.env.DEV ? lazy(() => import('./MemoryExtractionStatus').then((module) => ({ default: module.MemoryExtractionStatus }))) : null
 const MemoryExtractionSimulator = import.meta.env.DEV ? lazy(() => import('./MemoryExtractionSimulator').then((module) => ({ default: module.MemoryExtractionSimulator }))) : null
 
 import { isTauri } from '@/hooks/useTauri'
+import { RefreshCw, Filter, MoreHorizontal, Lock, LockOpen, Archive, Trash2 } from 'lucide-react'
+import { ContextMenu, ContextMenuItem } from '@/components/common/ContextMenu'
 import { SegmentedTabs } from '@/components/common/SegmentedTabs'
 import { AI_ASSISTANT_FONT_SIZES, useSettingsStore } from '@/stores/settingsStore'
 import type { WebSearchConfig } from '@/services/webSearch'
@@ -133,6 +136,7 @@ const TABS_CONFIG = [
 
 export function SettingsPage({ initialSection = null, onSectionChange }: { initialSection?: string | null; onSectionChange?: (section: string) => void }) {
   const [active, setActive] = useState(initialSection ?? 'ai')
+  const scrollFadeRef = useSettingsScrollFade(active)
   useEffect(() => { if (initialSection) setActive(initialSection) }, [initialSection])
   const [showKnowledgeManager, setShowKnowledgeManager] = useState(false)
   const openKnowledgeManager = useCallback(() => setShowKnowledgeManager(true), [])
@@ -140,14 +144,14 @@ export function SettingsPage({ initialSection = null, onSectionChange }: { initi
 
   const tabs = TABS_CONFIG.map((tab) => ({
     key: tab.key,
-    label: <span data-product-tour={tab.key === 'ai' ? 'settings-ai-tab' : undefined} className="text-body">{tab.text}</span>,
+    label: <span data-product-tour={tab.key === 'ai' ? 'settings-ai-tab' : undefined} className="gm-settings-tab-text text-body" data-label={tab.text}><span>{tab.text}</span></span>,
     children: tab.key === 'ai'
       ? <AiSettings onOpenKnowledgeManager={openKnowledgeManager} />
       : tab.children,
   }))
 
   return (
-    <div className="h-full flex flex-col">
+    <div ref={scrollFadeRef} className="gm-settings-page h-full flex flex-col">
       <div className="flex-shrink-0 mb-4">
         <h2 className="text-heading font-bold text-gm-text">设置</h2>
       </div>
@@ -171,14 +175,14 @@ export function SettingsPage({ initialSection = null, onSectionChange }: { initi
 
 function SectionTitle({ children }: { children: React.ReactNode }) {
   return (
-    <h3 className="text-micro font-bold text-gm-text-tertiary uppercase tracking-wider mt-5 mb-2 first:mt-0">
+    <h3 className="text-body font-semibold text-gm-text mt-5 mb-2 first:mt-0">
       {children}
     </h3>
   )
 }
 
 function Sep() {
-  return <Divider type="line-brown" className="gm-settings-sep my-3 opacity-45" />
+  return <Divider type="line-brown" className="gm-settings-sep my-2 opacity-45" />
 }
 
 function ApiKeyInput({ value, onChange, placeholder, disabled, ariaLabel }: {
@@ -240,7 +244,7 @@ function SettingField({
   return (
     <div className="gm-setting-field flex items-center justify-between py-1.5 min-h-[42px]">
       <div className="pr-6" style={{ width: 260, flexShrink: 0 }}>
-        <span className="text-body text-gm-text">{label}</span>
+        <span className="text-body font-medium text-gm-text">{label}</span>
         {description && <p className={`text-caption text-gm-text-tertiary mt-0.5 ${descriptionClassName}`}>{description}</p>}
       </div>
       <div className="gm-setting-control flex-1 flex items-center justify-end min-w-0">{children}</div>
@@ -424,7 +428,7 @@ function SliderField({
   return (
     <div className="gm-setting-field flex items-center justify-between py-1.5 min-h-[42px]">
       <div style={{ width: 260, flexShrink: 0 }}>
-        <span className="text-body text-gm-text">{label}</span>
+        <span className="text-body font-medium text-gm-text">{label}</span>
         {description && <p className="text-caption text-gm-text-tertiary mt-0.5">{description}</p>}
       </div>
       <SettingSlider
@@ -1190,6 +1194,7 @@ function KnowledgeStats({ onOpenKnowledgeManager }: { onOpenKnowledgeManager: ()
   const [stats, setStats] = useState({ documents: 0, totalChunks: 0, embeddedChunks: 0, pendingEmbeddings: 0 })
   const [jobStats, setJobStats] = useState({ pending: 0, running: 0, done: 0, failed: 0 })
   const [embedding, setEmbedding] = useState(false)
+  const [maintenanceAnchor, setMaintenanceAnchor] = useState<HTMLElement | null>(null)
   const [message, setMessage] = useState<string | null>(null)
   const [dbStatus, setDbStatus] = useState<'loading' | 'ready' | 'error'>('loading')
   const refreshStats = async () => {
@@ -1265,13 +1270,13 @@ function KnowledgeStats({ onOpenKnowledgeManager }: { onOpenKnowledgeManager: ()
 
   return (
     <div className="space-y-3 py-2">
-      <div className="grid grid-cols-2 gap-3">
+      <div className="grid grid-cols-4 rounded-[var(--gm-radius-surface)] border border-gm-border-subtle">
         <StatItem label="文档" value={stats.documents} />
         <StatItem label="分块" value={stats.totalChunks} />
         <StatItem label="已嵌入" value={stats.embeddedChunks} />
         <StatItem label="待嵌入" value={stats.pendingEmbeddings} />
       </div>
-      <div className="rounded-[var(--gm-radius-surface)] border border-gm-border bg-gm-surface-elevated px-3 py-2 text-caption text-gm-text-secondary">
+      <div className="rounded-[var(--gm-radius-surface)] border border-gm-border bg-gm-surface-elevated px-3 py-2 text-caption font-normal text-gm-text-secondary">
         自动队列：待处理 {jobStats.pending} / 运行中 {jobStats.running} / 已完成 {jobStats.done} / 失败 {jobStats.failed}
       </div>
       <div className="flex flex-wrap items-center gap-2">
@@ -1281,19 +1286,16 @@ function KnowledgeStats({ onOpenKnowledgeManager }: { onOpenKnowledgeManager: ()
         <Button type="default" size="small" disabled={!isTauri()} onClick={onOpenKnowledgeManager}>
           管理文档
         </Button>
-        <Button type="text" size="small" disabled={!databaseEnabled || jobStats.failed === 0} onClick={() => runEmbedding(true)}>
-          重试失败
-        </Button>
-        <Button type="text" size="small" disabled={!databaseEnabled} onClick={refreshStats}>
-          刷新统计
-        </Button>
-        <Button type="text" size="small" disabled={!databaseEnabled} loading={embedding} onClick={handleCleanupWorkspace}>
-          清理失效索引
-        </Button>
-        <Button type="text" size="small" disabled={!databaseEnabled} loading={embedding} onClick={handleRebuildWorkspace}>
-          重建当前工作区
-        </Button>
-        {message && <span className="text-caption text-gm-text-secondary">{message}</span>}
+        <div className="ml-auto flex items-center gap-1">
+        <button type="button" className="gm-settings-icon-button" title="刷新统计" aria-label="刷新统计" disabled={!databaseEnabled} onClick={refreshStats}><RefreshCw size={16} /></button>
+        <button type="button" className="gm-settings-icon-button" title="更多维护操作" aria-label="更多维护操作" aria-haspopup="menu" aria-expanded={!!maintenanceAnchor} onClick={(event) => setMaintenanceAnchor(event.currentTarget)}><MoreHorizontal size={18} /></button>
+        {maintenanceAnchor && <ContextMenu anchor={maintenanceAnchor} placement="bottom-end" onClose={() => setMaintenanceAnchor(null)}>
+          <ContextMenuItem disabled={!databaseEnabled || embedding || jobStats.failed === 0} onClick={() => { setMaintenanceAnchor(null); void runEmbedding(true) }}>重试失败</ContextMenuItem>
+          <ContextMenuItem disabled={!databaseEnabled || embedding} onClick={() => { setMaintenanceAnchor(null); void handleCleanupWorkspace() }}>清理失效索引</ContextMenuItem>
+          <ContextMenuItem disabled={!databaseEnabled || embedding} onClick={() => { setMaintenanceAnchor(null); void handleRebuildWorkspace() }}>重建当前工作区</ContextMenuItem>
+        </ContextMenu>}
+        </div>
+        {message && <span className="w-full text-caption text-gm-text-secondary">{message}</span>}
       </div>
       {dbStatus === 'loading' && (
         <div className="rounded-[var(--gm-radius-surface)] border border-gm-border bg-gm-surface-elevated px-3 py-2 text-caption text-gm-text-secondary flex items-center gap-2">
@@ -1311,9 +1313,9 @@ function KnowledgeStats({ onOpenKnowledgeManager }: { onOpenKnowledgeManager: ()
 
 function StatItem({ label, value }: { label: string; value: number }) {
   return (
-    <div className="rounded-[var(--gm-radius-surface)] border border-gm-border bg-gm-surface-elevated px-4 py-3 text-center">
-      <div className="text-2xl font-bold text-gm-text tabular-nums">{value}</div>
-      <div className="text-micro text-gm-text-tertiary mt-0.5">{label}</div>
+    <div className="min-w-0 px-2 py-2 text-center">
+      <div className="text-lg font-medium text-gm-text tabular-nums">{value.toLocaleString()}</div>
+      <div className="text-micro font-normal text-gm-text-secondary mt-0.5">{label}</div>
     </div>
   )
 }
@@ -1390,31 +1392,15 @@ function ShortcutSettings() {
       <div className="space-y-5">
         {categories.map((category) => (
           <div key={category}>
-            <div className="mb-2 text-micro font-bold uppercase tracking-wider text-gm-text-tertiary">{category}</div>
-            <Table
-              showHeader={false}
-              striped
-              rowKey="id"
-              className="gm-animal-table"
-              dataSource={SHORTCUTS.filter((item) => item.category === category).map((item) => ({ ...item }))}
-              columns={[
-                {
-                  title: '操作',
-                  dataIndex: 'label',
-                  render: (value) => <span className="text-body text-gm-text">{String(value)}</span>,
-                },
-                {
-                  title: '快捷键',
-                  dataIndex: 'key',
-                  align: 'right',
-                  render: (value) => (
-                    <kbd className="rounded-full border border-gm-border bg-gm-surface-elevated px-2 py-0.5 font-mono text-micro text-gm-text-secondary">
-                      {String(value)}
-                    </kbd>
-                  ),
-                },
-              ]}
-            />
+            <div className="mb-2 text-caption font-semibold text-gm-text">{category}</div>
+            <div className="gm-settings-list">
+              {SHORTCUTS.filter((item) => item.category === category).map((item) => (
+                <div key={item.id} className="gm-settings-shortcut-row">
+                  <span className="font-medium">{item.label}</span>
+                  <span className="gm-settings-key-combo">{item.key.split(/\s*\+\s*/).map((key, index) => <span key={`${key}-${index}`}>{index > 0 && <span className="gm-settings-key-plus">+</span>}<kbd>{key}</kbd></span>)}</span>
+                </div>
+              ))}
+            </div>
           </div>
         ))}
       </div>
@@ -2092,9 +2078,9 @@ export function MemorySettings() {
           共 {memoryCounts.active} 条已保存记忆，{memoryCounts.candidate} 条候选记忆，{memoryCounts.archived} 条已归档/替代
         </div>
         <div className="flex items-center gap-2">
-          <Button type="text" size="small" onClick={refresh} disabled={!databaseEnabled || queryLoading}>刷新</Button>
+          <button type="button" className="gm-settings-icon-button" title="刷新" aria-label="刷新" onClick={refresh} disabled={!databaseEnabled || queryLoading}><RefreshCw size={16} /></button>
           <div ref={filterTriggerRef}>
-            <Button type="default" size="small" onClick={() => setShowMemoryFilters(true)} disabled={!databaseEnabled}>筛选记忆</Button>
+            <button type="button" className="gm-settings-icon-button" title="筛选记忆" aria-label="筛选记忆" onClick={() => setShowMemoryFilters(true)} disabled={!databaseEnabled}><Filter size={16} /></button>
           </div>
           <Button type="primary" size="small" onClick={() => setShowForm(!showForm)} disabled={!databaseEnabled}>
             {showForm ? '取消' : '添加记忆'}
@@ -2152,7 +2138,7 @@ export function MemorySettings() {
               const conflictReady = conflicts.every(snapshot => conflictMemories.some(item => item.id === snapshot.id
                 && item.updatedAt === snapshot.updatedAt && contentHash(item.content) === snapshot.contentHash))
               return (
-              <div key={memory.id} className="rounded-[var(--gm-radius-surface)] border border-gm-border bg-gm-surface-elevated p-3">
+              <div key={memory.id} className="border-b border-gm-border-subtle py-3">
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2 mb-1">
@@ -2166,7 +2152,7 @@ export function MemorySettings() {
                         {new Date(memory.updatedAt).toLocaleDateString('zh-CN')}
                       </span>
                     </div>
-                    <p className="text-body text-gm-text break-words">{memory.content}</p>
+                    <p className="text-body font-semibold text-gm-text break-words">{memory.content}</p>
                     {memoryEvidenceReviewQuote(memory.evidence) && (
                       <p className="mt-1 text-caption text-gm-text-secondary break-words">请核对原文：{memoryEvidenceReviewQuote(memory.evidence)}</p>
                     )}
@@ -2311,94 +2297,33 @@ export function MemorySettings() {
           {memoryCounts.active === 0 ? '还没有已保存的长期记忆，可以手动添加或确认候选记忆' : '当前分类没有记忆'}
         </div>
       ) : (
-        <Table
-          rowKey="id"
-          striped
-          className="gm-animal-table"
-          dataSource={memories.map((memory) => ({ ...memory }))}
-          columns={[
-            {
-              title: '记忆',
-              dataIndex: 'content',
-              render: (value, record) => {
-                const memory = record as unknown as Memory
-                return (
-                  <div className="min-w-0 py-1">
-                    <div className="mb-1 flex flex-wrap items-center gap-2">
-                      <span className="inline-block rounded-[var(--gm-radius-compact)] px-1.5 py-0.5 text-micro bg-gm-primary/10 text-gm-text">
-                        {MEMORY_CATEGORY_LABELS[memory.category] || memory.category}
-                      </span>
-                      <span className="inline-block rounded-[var(--gm-radius-compact)] px-1.5 py-0.5 text-micro bg-gm-surface text-gm-text-secondary">
-                        {MEMORY_SOURCE_LABELS[memory.source] || memory.source}
-                      </span>
-                      <span className="inline-block rounded-[var(--gm-radius-compact)] px-1.5 py-0.5 text-micro bg-gm-surface text-gm-text-secondary">
-                        {memory.scopeType === 'project' ? '当前项目' : '全局'}
-                      </span>
-                      {memory.locked && (
-                        <span className="inline-block rounded-[var(--gm-radius-compact)] px-1.5 py-0.5 text-micro bg-gm-warning/10 text-gm-warning">
-                          已锁定
-                        </span>
-                      )}
-                      <span className="text-micro text-gm-text-tertiary">
-                        {new Date(memory.updatedAt).toLocaleDateString('zh-CN')}
-                      </span>
-                    </div>
-                    <p className="break-words text-body text-gm-text">{String(value)}</p>
-                    {memory.subject && memory.factKey && (
-                      <p className="mt-1 text-caption text-gm-text-secondary">
-                        事实：{memory.subject}.{memory.factKey} = {memory.factValue || memory.content}
-                      </p>
-                    )}
-                    {memory.evidence && memory.evidence !== memory.content && (
-                      <p className="mt-1 text-caption text-gm-text-tertiary">
-                        依据：{memoryEvidenceText(memory.evidence)}
-                      </p>
-                    )}
-                  </div>
-                )
-              },
-            },
-            {
-              title: '操作',
-              width: 176,
-              align: 'right',
-              render: (_value, record) => {
-                const memory = record as unknown as Memory
-                return (
-                  <div className="flex items-center justify-end gap-1">
-                    <Button
-                      type="text"
-                      size="small"
-                      onClick={() => handleToggleLock(memory.id, memory.locked)}
-                       disabled={!databaseEnabled || loading}
-                      className={memory.locked ? 'text-gm-warning' : 'text-gm-text-tertiary hover:text-gm-warning'}
-                    >
-                      {memory.locked ? '解锁' : '锁定'}
-                    </Button>
-                    <Button
-                      type="text"
-                      size="small"
-                      onClick={() => handleArchive(memory.id)}
-                       disabled={!databaseEnabled || loading}
-                      className="text-gm-text-tertiary hover:text-gm-primary"
-                    >
-                      归档
-                    </Button>
-                    <Button
-                      type="text"
-                      size="small"
-                      onClick={() => handleDelete(memory.id)}
-                       disabled={!databaseEnabled || loading}
-                      className="text-gm-text-tertiary hover:text-gm-error"
-                    >
-                      删除
-                    </Button>
-                  </div>
-                )
-              },
-            },
-          ]}
-        />
+        <div className="gm-memory-list">
+          {memories.map((memory) => (
+            <article key={memory.id} className="gm-memory-item">
+              <div className="flex items-start justify-between gap-3">
+                <p className="min-w-0 flex-1 break-words pt-1 text-body font-semibold text-gm-text">{memory.content}</p>
+                <div className="flex shrink-0 items-center gap-1">
+                  <button type="button" className="gm-settings-icon-button" title={memory.locked ? '解锁' : '锁定'} aria-label={memory.locked ? '解锁' : '锁定'} onClick={() => handleToggleLock(memory.id, memory.locked)} disabled={!databaseEnabled || loading}>{memory.locked ? <LockOpen size={16} /> : <Lock size={16} />}</button>
+                  <button type="button" className="gm-settings-icon-button" title="归档" aria-label="归档" onClick={() => handleArchive(memory.id)} disabled={!databaseEnabled || loading}><Archive size={16} /></button>
+                  <button type="button" className="gm-settings-icon-button gm-settings-icon-button--danger" title="删除" aria-label="删除" onClick={() => handleDelete(memory.id)} disabled={!databaseEnabled || loading}><Trash2 size={16} /></button>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-micro font-normal text-gm-text-secondary">
+                <span>{MEMORY_CATEGORY_LABELS[memory.category] || memory.category}</span>
+                <span>{MEMORY_SOURCE_LABELS[memory.source] || memory.source}</span>
+                <span>{memory.scopeType === 'project' ? '当前项目' : '全局'}</span>
+                {memory.locked && <span className="text-gm-warning">已锁定</span>}
+                <span>{new Date(memory.updatedAt).toLocaleDateString('zh-CN')}</span>
+              </div>
+              {memory.subject && memory.factKey && (
+                <p className="mt-1 break-words text-caption font-normal text-gm-text-secondary">事实：{memory.subject}.{memory.factKey} = {memory.factValue || memory.content}</p>
+              )}
+              {memory.evidence && memory.evidence !== memory.content && (
+                <p className="mt-1 break-words text-caption font-normal text-gm-text-secondary">依据：{memoryEvidenceText(memory.evidence)}</p>
+              )}
+            </article>
+          ))}
+        </div>
       )}
       {activeTotal > MEMORY_PAGE_SIZE && (
         <div className="mt-3 flex items-center justify-end gap-2">

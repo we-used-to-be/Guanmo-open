@@ -1,3 +1,4 @@
+import { Pencil, Trash2 } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Button, Input, Switch } from 'animal-island-ui'
@@ -140,7 +141,7 @@ export function AiShortcutSettings() {
     <div className="w-full pb-6">
       <div className="mb-3 flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h3 className="text-micro font-bold uppercase tracking-wider text-gm-text-tertiary">选区 AI 快捷操作</h3>
+          <h3 className="text-body font-semibold text-gm-text">选区 AI 快捷操作</h3>
           <p className="mt-1 text-caption text-gm-text-secondary">
             选中文字后右键使用，操作会自动发送给 AI。
           </p>
@@ -161,7 +162,7 @@ export function AiShortcutSettings() {
           <div
             key={action.id}
             data-ai-shortcut-row={action.id}
-            className="flex items-center gap-2 rounded-[var(--gm-radius-surface)] border border-gm-border bg-gm-surface-elevated px-3 py-2"
+            className="flex items-center gap-2 border-b border-gm-border-subtle py-2"
           >
             <div className="flex shrink-0 flex-col" aria-label={`调整“${action.label}”顺序`}>
               <button
@@ -191,8 +192,8 @@ export function AiShortcutSettings() {
               checked={action.enabled}
               onChange={(enabled) => toggleAction(action.id, enabled)}
             />
-            <Button type="default" size="small" onClick={() => openEdit(action)}>编辑</Button>
-            <Button type="default" size="small" danger onClick={() => deleteAction(action)}>删除</Button>
+            <button type="button" className="gm-settings-icon-button" title="编辑" aria-label={`编辑“${action.label}”`} onClick={() => openEdit(action)}><Pencil size={16} /></button>
+            <button type="button" className="gm-settings-icon-button gm-settings-icon-button--danger" title="删除" aria-label={`删除“${action.label}”`} onClick={() => deleteAction(action)}><Trash2 size={16} /></button>
           </div>
         ))}
       </div>

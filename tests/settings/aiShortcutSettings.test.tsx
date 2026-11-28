@@ -36,7 +36,7 @@ describe('快捷操作设置', () => {
       expect(screen.queryByRole('dialog', { name: '新增快捷操作' })).not.toBeInTheDocument()
     })
 
-    fireEvent.click(screen.getAllByRole('button', { name: '编辑' }).at(-1)!)
+    fireEvent.click(screen.getAllByRole('button', { name: /^编辑“/ }).at(-1)!)
     fireEvent.change(await screen.findByDisplayValue('自定义操作'), { target: { value: '已编辑操作' } })
     fireEvent.click(screen.getByRole('button', { name: '保存' }))
     expect(useSettingsStore.getState().aiShortcutActions.at(-1)?.label).toBe('已编辑操作')
@@ -74,11 +74,11 @@ describe('快捷操作设置', () => {
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
     render(<AiShortcutSettings />)
 
-    fireEvent.click(screen.getAllByRole('button', { name: '删除' })[0])
+    fireEvent.click(screen.getAllByRole('button', { name: /^删除“/ })[0])
     expect(useSettingsStore.getState().aiShortcutActions).toHaveLength(5)
 
     confirm.mockReturnValue(true)
-    fireEvent.click(screen.getAllByRole('button', { name: '删除' })[0])
+    fireEvent.click(screen.getAllByRole('button', { name: /^删除“/ })[0])
     expect(useSettingsStore.getState().aiShortcutActions).toHaveLength(4)
 
     fireEvent.click(screen.getByRole('button', { name: '恢复默认' }))
