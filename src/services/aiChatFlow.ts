@@ -234,7 +234,7 @@ export interface StreamAnswerOptions {
   tools?: ChatTool[]
   onUsage?: (usage: NonNullable<ChatResponse['usage']>) => void
   onRequest?: () => void
-  requireStreamCompletion?: boolean
+  requireCompleteAnswer?: boolean
 }
 
 /** Shared text streaming, native tool-call collection and one context-overflow retry. */
@@ -279,7 +279,7 @@ export async function streamChatResponse(options: StreamAnswerOptions): Promise<
       } finally {
         flusher.flush()
       }
-      if (options.requireStreamCompletion && !completed && !options.isCancelled() && !options.signal?.aborted) {
+      if (options.requireCompleteAnswer && !completed && !options.isCancelled() && !options.signal?.aborted) {
         throw new Error('模型回复中断，请重试。')
       }
       if (usage) options.onUsage?.(usage)
@@ -300,6 +300,7 @@ export async function streamChatResponse(options: StreamAnswerOptions): Promise<
     })
     if (response.usage) options.onUsage?.(response.usage)
     if (!options.isCancelled() && !options.signal?.aborted) {
+      if (options.requireCompleteAnswer && response.incomplete) throw new Error('模型回复中断，请重试。')
       if (!options.tools?.length || !response.toolCalls?.length) options.onUpdate(filter ? hideLikelyToolJsonPrefix(response.content) : response.content)
     }
     return response

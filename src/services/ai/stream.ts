@@ -1,5 +1,9 @@
 import type { StreamChunk } from './types'
 
+export function isIncompleteFinishReason(reason: unknown): boolean {
+  return reason === 'length' || reason === 'content_filter' || reason === 'error'
+}
+
 export async function* parseSSEStream(
   response: Response
 ): AsyncIterable<StreamChunk> {
@@ -34,8 +38,10 @@ export async function* parseSSEStream(
               arguments: call.function?.arguments,
             }))
         : undefined
-      const done = Boolean(choice?.finish_reason)
-      return { content, done, toolCallDeltas }
+      const hasError = Boolean(parsed.error || choice?.error)
+      const done = Boolean(choice?.finish_reason) || hasError
+      return { content, done, toolCallDeltas,
+        ...(hasError || isIncompleteFinishReason(choice?.finish_reason) ? { incomplete: true } : {}) }
     } catch (err) {
       console.warn(`[AI Stream] 忽略无法解析的 SSE 事件（${data.length} 字符）`, err)
       return null

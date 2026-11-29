@@ -242,6 +242,7 @@ export interface ChatResponse {
   id: string
   content: string
   role: 'assistant'
+  incomplete?: boolean
   toolCalls?: ChatToolCall[]
   usage?: {
     promptTokens: number

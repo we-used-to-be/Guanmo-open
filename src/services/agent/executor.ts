@@ -322,6 +322,7 @@ export interface ToolExecutionResult {
   result: string
   rawResult: string
   status: 'success' | 'timeout' | 'cancelled' | 'tool_error'
+  hasTextOutsideSelection?: boolean
 }
 
 interface ToolRunResult {
@@ -679,12 +680,16 @@ export async function executeTool(
   const toolSpanId = startAgentTraceSpan(diagnosticRunId, 'tool', { tool: name })
   const diagnosticStartedAt = performance.now()
   let execution: Awaited<ReturnType<typeof runToolWithTimeout>>
+  let hasTextOutsideSelection: boolean | undefined
   try {
     execution = await runToolWithTimeout(
       toolSignal => toolSignal.aborted ? Promise.reject(new DOMException('cancelled', 'AbortError'))
         : tool.execute(args, { signal: toolSignal, onProgress,
           ...(readScope ? { workspacePath: readScope.workspacePath } : {}),
           ...(readScope?.selectionScope ? { agentScope: readScope.selectionScope } : {}),
+          ...(name === 'read_selection_context' ? {
+            onSelectionRead: (hasNewText: boolean) => { hasTextOutsideSelection = hasNewText },
+          } : {}),
         }),
       timeout,
       signal,
@@ -737,6 +742,7 @@ export async function executeTool(
       result: name === 'read_selection_context' ? result : truncateToolResultForModel(name, result, getToolTokenBudget(name)),
       rawResult: result,
       status: 'success',
+      ...(hasTextOutsideSelection !== undefined ? { hasTextOutsideSelection } : {}),
     }
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)

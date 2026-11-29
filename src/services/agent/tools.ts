@@ -639,6 +639,7 @@ export function registerBuiltinTools() {
       }
 
       const parsedWindow = JSON.parse(serializeSelectionContextWindow(contextWindow))
+      context?.onSelectionRead?.(contextWindow.hasTextOutsideSelection)
       return JSON.stringify({
         ...parsedWindow,
         source: {

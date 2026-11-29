@@ -166,7 +166,16 @@ function getFullReadSelectionPath(tags: ContextTag[], query: string, isDocumentR
 
 // The desktop can remount the panel while a request is still streaming.
 let activeRequest: { id: string; sessionId: string; cancel: () => void } | null = null
-let pendingAnswerPersistence: Promise<void> | null = null
+const pendingAnswerPersistence = new Map<string, Promise<void>>()
+
+function trackAnswerPersistence(answerId: string, persistence: Promise<void>) {
+  const pending = persistence.catch(() => {
+    console.warn('[Chat] session or memory queue persistence failed')
+  }).finally(() => {
+    if (pendingAnswerPersistence.get(answerId) === pending) pendingAnswerPersistence.delete(answerId)
+  })
+  pendingAnswerPersistence.set(answerId, pending)
+}
 
 export function canRetrySelectionAnswer(answer: ChatMessage, parent: ChatMessage | undefined): boolean {
   const tags = parent?.tags
@@ -325,7 +334,7 @@ export function useAiChat() {
     const unsubscribeChat = useChatStore.subscribe(() => { if (!committing && !isCurrent()) controller.abort('scope_changed') })
     const unsubscribeWorkspace = useAppStore.subscribe(() => { if (!committing && !isCurrent()) controller.abort('scope_changed') })
     try {
-      if (pendingAnswerPersistence) await pendingAnswerPersistence
+      await pendingAnswerPersistence.get(answerId)
       if (!isCurrent()) return
       const rows = await getDatabase().select<{ content: string; metadata: string | null }>(
         'SELECT content, metadata FROM chat_messages WHERE id = $1 AND session_id = $2', [answerId, sessionId])
@@ -333,15 +342,23 @@ export function useAiChat() {
       if (!rows[0] || rows[0].content !== answer.content) throw new Error('原回复尚未保存或已变化，请重试。')
       addTimelineItem({ type: 'local_search_start', label: '正在读取选区上下文' })
       initAgent()
-      const read = await executeTool('read_selection_context', { level: 1, direction: 'auto' }, 10000,
+      const direction = 'auto'
+      const readLevel = (level: 1 | 2) => executeTool('read_selection_context', { level, direction }, 10000,
         parent.displayContent || parent.content, controller.signal, undefined, undefined,
         { workspacePath: workspacePath || null, selectionScope })
+      const read = await readLevel(1)
       if (!isCurrent()) return
-      let parsed: { chunks?: Array<{ role?: string }> }
-      try { parsed = JSON.parse(read.rawResult) } catch { throw new Error(read.rawResult) }
-      if (read.status !== 'success' || !Array.isArray(parsed.chunks)
-        || !parsed.chunks.some(chunk => chunk.role === 'current')
-        || !parsed.chunks.some(chunk => chunk.role !== 'current')) throw new Error('未读取到有效邻文，请检查文档后重试。')
+      const noNeighbor = '未读取到有效邻文，请检查文档后重试。'
+      if (read.status !== 'success') throw new Error(read.rawResult || noNeighbor)
+      if (read.hasTextOutsideSelection === undefined) throw new Error(noNeighbor)
+      let levelTwoResult: string | undefined
+      if (!read.hasTextOutsideSelection) {
+        const expanded = await readLevel(2)
+        if (!isCurrent()) return
+        if (expanded.status !== 'success') throw new Error(expanded.rawResult || noNeighbor)
+        if (!expanded.hasTextOutsideSelection) throw new Error(noNeighbor)
+        levelTwoResult = expanded.result
+      }
       if (!await ensureClient(isCurrent) || !isCurrent()) throw new Error(useChatStore.getState().error || 'AI 配置未就绪')
       const client = getAiClient()
       const earlier = visible.slice(0, visible.findIndex(message => message.id === parent.id))
@@ -356,17 +373,26 @@ export function useAiChat() {
       let registry = createSourceReferenceRegistry()
       const prepared = prepareAgentToolResultForModel(registry, 'read_selection_context', read.result)
       registry = prepared.registry
+      const contextParts = [`选区上下文 Level 1：\n${prepared.result}`]
+      if (levelTwoResult !== undefined) {
+        const expanded = prepareAgentToolResultForModel(registry, 'read_selection_context', levelTwoResult)
+        registry = expanded.registry
+        contextParts.push(`选区上下文 Level 2：\n${expanded.result}`)
+      }
       const modelMessages = buildMessagesForModel({ history: modelHistory, userMessage: parent,
-        supplementalContext: `选区上下文 Level 1：\n${prepared.result}`,
+        supplementalContext: contextParts.join('\n\n'),
         customPreferencePrompt: ai.customPreferencePrompt })
       modelMessages.splice(modelMessages.length - 1, 0, { role: 'user',
-        content: '用户选择了读取邻文后重答。请结合已提供的 Level 1 结果回答原问题，证据不足时可沿原方向读取 Level 2。' })
+        content: levelTwoResult === undefined
+          ? '用户选择了读取邻文后重答。请结合已提供的 Level 1 结果回答原问题，证据不足时可沿原方向读取 Level 2。'
+          : '用户选择了读取邻文后重答。请结合已提供的两级上下文回答原问题。' })
       let answerText = ''
       addTimelineItem({ type: 'answer_streaming', label: '生成回答' })
       await streamDirectChat({ client, messages: modelMessages, query: parent.displayContent || parent.content,
-        enabled: false, workspacePath: workspacePath || null, selectionScope,
-        selectionLevelOne: { targetId, direction: 'auto' }, rejectEmptyAnswer: true, sourceRegistry: registry,
-        streamEnabled: ai.streamEnabled, temperature: ai.temperature, signal: controller.signal, requireStreamCompletion: true,
+        enabled: false, workspacePath: workspacePath || null,
+        ...(levelTwoResult === undefined ? { selectionScope, selectionLevelOne: { targetId, direction } } : {}),
+        rejectEmptyAnswer: true, sourceRegistry: registry,
+        streamEnabled: ai.streamEnabled, temperature: ai.temperature, signal: controller.signal, requireCompleteAnswer: true,
         isCancelled: () => !isCurrent(), onUpdate: text => { answerText = text },
         onSources: next => { registry = next },
         onStep: step => { if (isCurrent()) addTimelineItem({ type: 'local_search_start', label: getAgentProgressText(step) }) },
@@ -1010,8 +1036,7 @@ export function useAiChat() {
           addTimelineItem({ type: 'done', label: '生成回答完成' })
           // 异步提取候选记忆（Agent 模式）
           if (isCurrentRequest()) {
-            pendingAnswerPersistence = persistAndQueueMemory()
-            pendingAnswerPersistence.catch(() => console.warn('[Chat] session or memory queue persistence failed'))
+            trackAnswerPersistence(assistantMessageId, persistAndQueueMemory())
           }
         } catch (err) {
           diagnosticStatus = 'error'
@@ -1262,8 +1287,7 @@ export function useAiChat() {
         }
         // 异步提取候选记忆（不阻塞用户）
         if (isCurrentRequest()) {
-          pendingAnswerPersistence = persistAndQueueMemory()
-          pendingAnswerPersistence.catch(() => console.warn('[Chat] session or memory queue persistence failed'))
+          trackAnswerPersistence(assistantMessageId, persistAndQueueMemory())
         }
       } catch (err) {
         directDiagnosticStatus = 'error'

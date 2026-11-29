@@ -9,7 +9,7 @@ import type {
 } from '../types'
 import { DEFAULT_AI_CONFIG } from '../types'
 import { AiAuthError, AiNetworkError, AiError } from '../errors'
-import { parseSSEStream } from '../stream'
+import { isIncompleteFinishReason, parseSSEStream } from '../stream'
 import { ExternalHttpError, externalApiFetch, UnsupportedCapabilityError } from '@/services/externalHttp'
 import { chatConnection, embeddingConnection, type ApiConnection } from '@/services/apiConnection'
 import { applyReasoningMode, removeReasoningParams } from '../reasoningAdapter'
@@ -133,6 +133,7 @@ export class OpenAICompatibleProvider implements AiProvider {
               id: data.id,
               content: message.content || '',
               role: 'assistant',
+              ...(isIncompleteFinishReason(data.choices[0].finish_reason) ? { incomplete: true } : {}),
               toolCalls: Array.isArray(message.tool_calls)
                 ? message.tool_calls
                     .filter((call: { function?: { name?: unknown; arguments?: unknown } }) => typeof call.function?.name === 'string')
@@ -165,6 +166,7 @@ export class OpenAICompatibleProvider implements AiProvider {
         id: data.id,
         content: message.content || '',
         role: 'assistant',
+        ...(isIncompleteFinishReason(data.choices[0].finish_reason) ? { incomplete: true } : {}),
         toolCalls: Array.isArray(message.tool_calls)
           ? message.tool_calls
               .filter((call: { function?: { name?: unknown; arguments?: unknown } }) => typeof call.function?.name === 'string')
