@@ -141,7 +141,7 @@
   --animal-table-loading-color: #19c8b9;
 }
 
-:root[data-theme-id='light'] .select-text.bg-gm-surface:has(> .gm-markdown-preview),
+:root[data-theme-id='light'] .select-text.bg-gm-surface:has(> .gm-markdown-preview):not([data-fullscreen-background-ready] .gm-fullscreen-preview-content),
 :root[data-theme-id='light'] .gm-ai-chat-viewport {
   background-color: #ffffff;
 }
