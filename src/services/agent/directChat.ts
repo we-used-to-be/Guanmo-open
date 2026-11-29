@@ -48,9 +48,12 @@ interface DirectChatOptions extends StreamAnswerOptions {
   sourceRegistry?: SourceReferenceRegistry
   includedKnowledgeChunks?: Array<{ id: string; contentHash?: string | null }>
   selectionScope?: Pick<AgentScopeContext, 'contextTags' | 'editTargets'>
+  selectionLevelOne?: { targetId: string; direction: string }
+  rejectEmptyAnswer?: boolean
   onStep?: (step: AgentStep) => void
   onSources?: (registry: SourceReferenceRegistry) => void
   onMetric?: (metric: DirectChatMetric) => void
+  onSelectionAttempt?: () => void
 }
 
 function explicitlyRejectsTools(error: unknown): boolean {
@@ -125,7 +128,9 @@ export async function streamDirectChat(options: DirectChatOptions): Promise<void
       ? ['按本轮选区的标题和字符范围选择对应 targetId：', ...selectionTargets.map(target =>
         `${target.id}：${target.title}，字符范围 ${target.selectionFrom}-${target.selectionTo}`)].join('\n')
       : ''
-    const instruction = [coreNames.length ? CORE_INSTRUCTION : '', selectionName ? SELECTION_CONTEXT_INSTRUCTION : '', targetInstructions]
+    const instruction = [coreNames.length ? CORE_INSTRUCTION : '', selectionName ? options.selectionLevelOne
+      ? '本轮已读取选区上下文 Level 1。证据不足时可沿原方向读取一次 Level 2，不得重复读取 Level 1。'
+      : SELECTION_CONTEXT_INSTRUCTION : '', targetInstructions]
       .filter(Boolean).join('\n\n')
     const messages: ModelMessage[] = tools.length
       ? [...options.messages.slice(0, -1), { role: 'user', content: instruction }, ...options.messages.slice(-1)] : options.messages
@@ -144,11 +149,16 @@ export async function streamDirectChat(options: DirectChatOptions): Promise<void
     if (cancelled() || !tools.length) return
     let conversationMessages = messages
     let coreCallCount = 0
-    let selectionCallCount = 0
+    let selectionCallCount = options.selectionLevelOne ? 1 : 0
     const selectionLevels = new Map<string, 1 | 2>()
     const selectionAttempts = new Set<string>()
     const selectionDirections = new Map<string, string>()
-    let selectionLevelOneAttempted = false
+    let selectionLevelOneAttempted = Boolean(options.selectionLevelOne)
+    if (options.selectionLevelOne) {
+      selectionLevels.set(options.selectionLevelOne.targetId, 1)
+      selectionAttempts.add(`${options.selectionLevelOne.targetId}:1`)
+      selectionDirections.set(options.selectionLevelOne.targetId, options.selectionLevelOne.direction)
+    }
     let offeredNames = names
     const cache = new Map<string, Promise<ToolExecutionResult>>()
     const injectedMemory = options.prefetchedMemory
@@ -196,6 +206,7 @@ export async function streamDirectChat(options: DirectChatOptions): Promise<void
       const batchStarted = performance.now()
       const results = await Promise.all(calls.map(async call => {
         if (cancelled()) return '本轮已取消。'
+        if (call.name === 'read_selection_context') options.onSelectionAttempt?.()
         const args = call.args
         if (!offeredNames.some(name => name === call.name)) return deny('调用被拒绝：该工具未在本轮提供。')
         if (coreNames.includes(call.name as typeof CORE_READ_TOOLS[number])) {
@@ -297,7 +308,10 @@ export async function streamDirectChat(options: DirectChatOptions): Promise<void
       offeredNames = remainingTools
       response = await send(conversationMessages, remainingTools.length ? schemaFor(remainingTools) : undefined)
     }
-    if (!cancelled() && !response.content.trim()) onUpdate('当前资料不足，无法完成回答。请补充信息或明确下一步检索要求。')
+    if (!cancelled() && !response.content.trim()) {
+      if (options.rejectEmptyAnswer) throw new Error('模型返回空回复，请重试。')
+      onUpdate('当前资料不足，无法完成回答。请补充信息或明确下一步检索要求。')
+    }
   } catch (error) {
     metric.status = 'error'
     throw error

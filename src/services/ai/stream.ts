@@ -96,5 +96,5 @@ export async function* parseSSEStream(
     reader.releaseLock()
   }
 
-  yield { content: '', done: true }
+  yield { content: '', done: true, incomplete: true }
 }

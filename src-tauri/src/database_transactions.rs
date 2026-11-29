@@ -7,6 +7,65 @@ use sqlx::{
 use std::{collections::HashMap, path::PathBuf};
 use tauri::{AppHandle, Manager};
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReplaceChatAnswerRequest {
+    session_id: String,
+    message_id: String,
+    parent_id: String,
+    original_content: String,
+    original_metadata: Option<String>,
+    content: String,
+    metadata: Option<String>,
+}
+
+#[tauri::command]
+pub async fn replace_chat_answer_transaction(
+    app: AppHandle,
+    request: ReplaceChatAnswerRequest,
+) -> Result<(), String> {
+    let pool = open_write_pool(database_path(&app)?).await?;
+    run_replace_chat_answer(&pool, request).await
+}
+
+async fn run_replace_chat_answer(
+    pool: &SqlitePool,
+    request: ReplaceChatAnswerRequest,
+) -> Result<(), String> {
+    if request.content.trim().is_empty() {
+        return Err("重答内容为空".into());
+    }
+    let mut transaction = pool.begin().await.map_err(|error| error.to_string())?;
+    let result = sqlx::query(
+        "UPDATE chat_messages SET content = ?, metadata = ? WHERE id = ? AND session_id = ? \
+         AND role = 'assistant' AND parent_id = ? AND content = ? AND metadata IS ? \
+         AND id = (SELECT id FROM chat_messages WHERE session_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1)",
+    )
+    .bind(&request.content)
+    .bind(&request.metadata)
+    .bind(&request.message_id)
+    .bind(&request.session_id)
+    .bind(&request.parent_id)
+    .bind(&request.original_content)
+    .bind(&request.original_metadata)
+    .bind(&request.session_id)
+    .execute(&mut *transaction)
+    .await
+    .map_err(|error| error.to_string())?;
+    if result.rows_affected() != 1 {
+        return Err("会话或原回复已变化，请重新检查后重试".into());
+    }
+    sqlx::query("UPDATE reading_artifacts SET status = 'archived', updated_at = unixepoch() WHERE source_message_id = ? AND status = 'active'")
+        .bind(&request.message_id)
+        .execute(&mut *transaction)
+        .await
+        .map_err(|error| error.to_string())?;
+    transaction
+        .commit()
+        .await
+        .map_err(|error| error.to_string())
+}
+
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PersistDocumentRequest {
@@ -3280,6 +3339,45 @@ mod tests {
             sqlx::query(statement).execute(&pool).await.unwrap();
         }
         pool
+    }
+
+    #[tokio::test]
+    async fn replacement_and_artifact_archive_commit_or_rollback_together() {
+        let pool = test_pool().await;
+        sqlx::query("INSERT INTO chat_sessions VALUES ('s', 'test', 1, 1)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO chat_messages VALUES ('u', 's', NULL, 'user', 'question', NULL, 1), ('a', 's', 'u', 'assistant', 'old', NULL, 2)")
+            .execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO reading_artifacts (id,type,title,content,source_message_id,status,created_at,updated_at) VALUES ('r','note','title','old','a','active',1,1)")
+            .execute(&pool).await.unwrap();
+        let request = || ReplaceChatAnswerRequest {
+            session_id: "s".into(),
+            message_id: "a".into(),
+            parent_id: "u".into(),
+            original_content: "old".into(),
+            original_metadata: None,
+            content: "new".into(),
+            metadata: None,
+        };
+        sqlx::query("CREATE TRIGGER reject_archive BEFORE UPDATE ON reading_artifacts BEGIN SELECT RAISE(ABORT, 'fail'); END")
+            .execute(&pool).await.unwrap();
+        assert!(run_replace_chat_answer(&pool, request()).await.is_err());
+        let old: String = sqlx::query_scalar("SELECT content FROM chat_messages WHERE id = 'a'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(old, "old");
+        sqlx::query("DROP TRIGGER reject_archive")
+            .execute(&pool)
+            .await
+            .unwrap();
+        run_replace_chat_answer(&pool, request()).await.unwrap();
+        let result: (String, String) = sqlx::query_as("SELECT c.content, r.status FROM chat_messages c JOIN reading_artifacts r ON r.source_message_id = c.id WHERE c.id = 'a'")
+            .fetch_one(&pool).await.unwrap();
+        assert_eq!(result, ("new".into(), "archived".into()));
+        assert!(run_replace_chat_answer(&pool, request()).await.is_err());
     }
 
     #[tokio::test]

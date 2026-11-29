@@ -8,10 +8,14 @@ import { getAiClient, getEmbeddingClient, getEmbeddingConfig, initAiClient, init
 import { SYSTEM_TEMPERATURE } from '@/services/ai/types'
 import { initAgent, runAgent } from '@/services/agent'
 import type { AgentRunRequest, AgentStep, AgentTaskContext } from '@/services/agent/types'
-import { annotateMemoryContext, registerSourceReferences, type SourceReferenceRegistry } from '@/services/ai/sourceReferences'
+import { annotateMemoryContext, registerSourceReferences, createSourceReferenceRegistry, type SourceReferenceRegistry } from '@/services/ai/sourceReferences'
+import { invoke } from '@tauri-apps/api/core'
+import { executeTool, prepareAgentToolResultForModel } from '@/services/agent/executor'
+import { useReadingArtifactsStore } from '@/stores/readingArtifactsStore'
 import { createAgentTaskContext, decodeAgentStepEvent, decodeKnowledgeSearchOutcome } from '@/services/agent/session'
 import { createActionProposal } from '@/services/agent/actionProposal'
 import type { ContextTag } from '@/types/contextTag'
+import type { ChatMessage } from '@/services/ai/types'
 import { readRememberedMarkdownFileForOpen } from '@/services/markdownFileOpenPolicy'
 import { isSameFilePath } from '@/services/pathIdentity'
 import { setAgentScopeContext } from '@/services/aiScope'
@@ -162,6 +166,17 @@ function getFullReadSelectionPath(tags: ContextTag[], query: string, isDocumentR
 
 // The desktop can remount the panel while a request is still streaming.
 let activeRequest: { id: string; sessionId: string; cancel: () => void } | null = null
+let pendingAnswerPersistence: Promise<void> | null = null
+
+export function canRetrySelectionAnswer(answer: ChatMessage, parent: ChatMessage | undefined): boolean {
+  const tags = parent?.tags
+  const tag = tags?.[0]
+  return answer.role === 'assistant' && answer.selectionContextAttempted === false
+    && !answer.actionProposal && !answer.editConfirmation && Boolean(answer.content.trim())
+    && tags?.length === 1 && tag?.type === 'selection' && Boolean(tag.filePath && tag.selectionDocumentVersion)
+    && Number.isInteger(tag.selectionFrom) && Number.isInteger(tag.selectionTo)
+    && (tag.selectionFrom as number) >= 0 && (tag.selectionTo as number) > (tag.selectionFrom as number)
+}
 
 export function useAiChat() {
   const messages = useChatStore((s) => s.messages)
@@ -278,6 +293,128 @@ export function useAiChat() {
     addTimelineItem({ type: 'cancelled', label: '已停止生成' })
   }, [addTimelineItem])
 
+  const retrySelectionAnswer = useCallback(async (answerId: string) => {
+    const state = useChatStore.getState()
+    if (state.streaming || isWebRuntime() || !isDatabaseReady()) return
+    const visible = state.messages.filter(message => !message.hidden && (!message.sessionId || message.sessionId === state.currentSessionId))
+    const answer = visible[visible.length - 1]
+    const parent = visible.find(message => message.id === answer?.parentId && message.role === 'user')
+    if (!answer || answer.id !== answerId || !parent || !canRetrySelectionAnswer(answer, parent)) return
+    const tag = parent.tags![0]
+    const selection: ContextTag = { ...tag, id: `retry-${answerId}`, content: tag.content ?? null }
+    const selectionScope = { contextTags: [selection], editTargets: buildEditTargets([selection]) }
+    const targetId = selectionScope.editTargets[0].id
+    const sessionId = state.currentSessionId
+    const workspaceKey = normalizeMemoryScopeKey('project', selectPrimaryWorkspacePath(useAppStore.getState()))
+    const requestId = `selection-retry-${Date.now()}-${Math.random().toString(36).slice(2)}`
+    const controller = new AbortController()
+    let committing = false
+    const isCurrent = () => activeRequest?.id === requestId && !controller.signal.aborted
+      && useChatStore.getState().currentSessionId === sessionId
+      && normalizeMemoryScopeKey('project', selectPrimaryWorkspacePath(useAppStore.getState())) === workspaceKey
+      && useChatStore.getState().messages.filter(message => !message.hidden).slice(-1)[0]?.id === answerId
+    activeRequest = { id: requestId, sessionId, cancel: () => {
+      if (committing || activeRequest?.id !== requestId) return
+      controller.abort('user_cancelled')
+      activeRequest = null
+      useChatStore.setState({ streaming: false, retryingMessageId: null })
+      setWindowSchedulerForegroundBusy(false)
+    } }
+    useChatStore.setState({ streaming: true, retryingMessageId: answerId, error: null, timeline: [] })
+    setWindowSchedulerForegroundBusy(true)
+    const unsubscribeChat = useChatStore.subscribe(() => { if (!committing && !isCurrent()) controller.abort('scope_changed') })
+    const unsubscribeWorkspace = useAppStore.subscribe(() => { if (!committing && !isCurrent()) controller.abort('scope_changed') })
+    try {
+      if (pendingAnswerPersistence) await pendingAnswerPersistence
+      if (!isCurrent()) return
+      const rows = await getDatabase().select<{ content: string; metadata: string | null }>(
+        'SELECT content, metadata FROM chat_messages WHERE id = $1 AND session_id = $2', [answerId, sessionId])
+      if (!isCurrent()) return
+      if (!rows[0] || rows[0].content !== answer.content) throw new Error('原回复尚未保存或已变化，请重试。')
+      addTimelineItem({ type: 'local_search_start', label: '正在读取选区上下文' })
+      initAgent()
+      const read = await executeTool('read_selection_context', { level: 1, direction: 'auto' }, 10000,
+        parent.displayContent || parent.content, controller.signal, undefined, undefined,
+        { workspacePath: workspacePath || null, selectionScope })
+      if (!isCurrent()) return
+      let parsed: { chunks?: Array<{ role?: string }> }
+      try { parsed = JSON.parse(read.rawResult) } catch { throw new Error(read.rawResult) }
+      if (read.status !== 'success' || !Array.isArray(parsed.chunks)
+        || !parsed.chunks.some(chunk => chunk.role === 'current')
+        || !parsed.chunks.some(chunk => chunk.role !== 'current')) throw new Error('未读取到有效邻文，请检查文档后重试。')
+      if (!await ensureClient(isCurrent) || !isCurrent()) throw new Error(useChatStore.getState().error || 'AI 配置未就绪')
+      const client = getAiClient()
+      const earlier = visible.slice(0, visible.findIndex(message => message.id === parent.id))
+      const modelHistory = await prepareCompressedChatHistory({
+        client, messages: earlier, userMessage: parent, sessionId, workspaceKey,
+        loadEarly: async () => (await loadEarlyChatMessages(sessionId)).filter(row => row.id !== parent.id && row.id !== answerId),
+        readOpenDocuments: () => useEditorStore.getState().tabs,
+        getLiveHistoryVersion: () => useChatStore.getState().messages.filter(message => message.id !== parent.id && message.id !== answerId),
+        isCurrent, signal: controller.signal, cache: summaryCache,
+      })
+      if (!isCurrent()) return
+      let registry = createSourceReferenceRegistry()
+      const prepared = prepareAgentToolResultForModel(registry, 'read_selection_context', read.result)
+      registry = prepared.registry
+      const modelMessages = buildMessagesForModel({ history: modelHistory, userMessage: parent,
+        supplementalContext: `选区上下文 Level 1：\n${prepared.result}`,
+        customPreferencePrompt: ai.customPreferencePrompt })
+      modelMessages.splice(modelMessages.length - 1, 0, { role: 'user',
+        content: '用户选择了读取邻文后重答。请结合已提供的 Level 1 结果回答原问题，证据不足时可沿原方向读取 Level 2。' })
+      let answerText = ''
+      addTimelineItem({ type: 'answer_streaming', label: '生成回答' })
+      await streamDirectChat({ client, messages: modelMessages, query: parent.displayContent || parent.content,
+        enabled: false, workspacePath: workspacePath || null, selectionScope,
+        selectionLevelOne: { targetId, direction: 'auto' }, rejectEmptyAnswer: true, sourceRegistry: registry,
+        streamEnabled: ai.streamEnabled, temperature: ai.temperature, signal: controller.signal, requireStreamCompletion: true,
+        isCancelled: () => !isCurrent(), onUpdate: text => { answerText = text },
+        onSources: next => { registry = next },
+        onStep: step => { if (isCurrent()) addTimelineItem({ type: 'local_search_start', label: getAgentProgressText(step) }) },
+      })
+      if (!isCurrent()) return
+      if (!answerText.trim()) throw new Error('模型返回空回复，请重试。')
+      const openDocument = useEditorStore.getState().tabs.find(tab => isSameFilePath(tab.filePath, selection.filePath))
+      const currentContent = openDocument?.content ?? await readRememberedMarkdownFileForOpen(selection.filePath!)
+      if (!isCurrent()) return
+      if (await createExactContentHash(currentContent) !== selection.selectionDocumentVersion) {
+        throw new Error('文档内容已变化，请重新选择目标文本。')
+      }
+      if (!isCurrent()) return
+      const sources = registry.entries.map(entry => entry.source)
+      const references = resolveDirectRagSources(answerText, registry, sources).referencedIds
+      const replacement: ChatMessage = { ...answer, content: answerText, displayContent: undefined,
+        selectionContextAttempted: true, sources, referencedSourceIds: references,
+        contextMeta: createContextMeta({ tagCount: 1, ragSourceCount: sources.length, webSearchUsed: false }),
+        artifactReferences: undefined }
+      addTimelineItem({ type: 'local_search_start', label: '保存重答' })
+      committing = true
+      await invoke('replace_chat_answer_transaction', { request: { sessionId, messageId: answerId,
+        parentId: parent.id, originalContent: rows[0].content, originalMetadata: rows[0].metadata,
+        content: replacement.content, metadata: encodeChatMessageMetadata(replacement) ?? null } })
+      if (useChatStore.getState().currentSessionId === sessionId) {
+        useChatStore.setState(current => ({ messages: current.messages.map(message => message.id === answerId ? replacement : message),
+          retryingMessageId: null, streaming: false }))
+      }
+      void useReadingArtifactsStore.getState().loadArtifacts()
+      void useReadingArtifactsStore.getState().loadAllArtifacts()
+      if (isCurrent()) addTimelineItem({ type: 'done', label: '重答完成' })
+    } catch (error) {
+      if (isCurrent()) {
+        const message = error instanceof Error ? error.message : String(error)
+        setError(`重答失败：${message}`)
+        addTimelineItem({ type: 'error', label: '重答失败', detail: message })
+      }
+    } finally {
+      unsubscribeChat()
+      unsubscribeWorkspace()
+      if (activeRequest?.id === requestId) {
+        activeRequest = null
+        useChatStore.setState({ streaming: false, retryingMessageId: null })
+        setWindowSchedulerForegroundBusy(false)
+      }
+    }
+  }, [addTimelineItem, ai, ensureClient, setError, workspacePath])
+
   const sendMessage = useCallback(
     async (content: string, forceAgent?: boolean, contextTags?: ContextTag[], manualCapabilities?: ManualCapability[], reasoningMode?: 'off' | 'on') => {
       const hasText = content.trim().length > 0
@@ -339,6 +476,8 @@ export function useAiChat() {
         timestamp: Date.now(),
       })
       contextTags = await versionedTags
+      initialUserMessage.tags = buildChatMessageTags(contextTags)
+      if (isCurrentRequest()) updateMessageContent(initialUserMessage.id!, initialUserMessage.content, initialUserMessage.tags)
       const persistAcceptedGlobalMessage = async () => {
         if (isWebRuntime()) return
         const message = initialUserMessage
@@ -871,7 +1010,8 @@ export function useAiChat() {
           addTimelineItem({ type: 'done', label: '生成回答完成' })
           // 异步提取候选记忆（Agent 模式）
           if (isCurrentRequest()) {
-            persistAndQueueMemory().catch(() => console.warn('[Chat] session or memory queue persistence failed'))
+            pendingAnswerPersistence = persistAndQueueMemory()
+            pendingAnswerPersistence.catch(() => console.warn('[Chat] session or memory queue persistence failed'))
           }
         } catch (err) {
           diagnosticStatus = 'error'
@@ -1037,6 +1177,7 @@ export function useAiChat() {
       const unsubscribeChatScope = useChatStore.subscribe(abortStaleScope)
       const unsubscribeWorkspaceScope = useAppStore.subscribe(abortStaleScope)
       const directToolSteps = new Map<string, AgentStep>()
+      let selectionContextAttempted = false
       try {
         updateRequestMessage('正在生成回答...')
         addTimelineItem({ type: 'answer_streaming', label: '生成回答' })
@@ -1052,8 +1193,10 @@ export function useAiChat() {
           sourceRegistry: directRagRegistry,
           includedKnowledgeChunks: directKnowledgeChunks,
           selectionScope: selectionContextScope,
+          onSelectionAttempt: () => { selectionContextAttempted = true },
           onStep: step => {
             if (!isCurrentRequest()) return
+            if (step.toolName === 'read_selection_context' && step.type === 'action') selectionContextAttempted = true
             addAgentStep(step)
             const key = JSON.stringify([step.toolName, step.toolArgs])
             if (step.type === 'action' || step.type === 'progress') directToolSteps.set(key, step)
@@ -1102,6 +1245,9 @@ export function useAiChat() {
         finishAgentTraceSpan(directDiagnosticRunId, directAnswerSpanId, isCurrentRequest() ? 'skipped' : 'cancelled')
         if (!isCurrentRequest()) return
         if (isCurrentRequest()) {
+          if (!(selectionRequestKind === 'fast' && /翻译/.test(content))) {
+            useChatStore.getState().updateMessage(assistantMessageId, { selectionContextAttempted })
+          }
           addTimelineItem({ type: 'done', label: '生成回答完成' })
           // 解析正文中的稳定引用，只更新已确认的来源展示；未引用时保留候选来源。
           const assistantMsg = useChatStore.getState().messages.find((m) => m.id === assistantMessageId)
@@ -1116,7 +1262,8 @@ export function useAiChat() {
         }
         // 异步提取候选记忆（不阻塞用户）
         if (isCurrentRequest()) {
-          persistAndQueueMemory().catch(() => console.warn('[Chat] session or memory queue persistence failed'))
+          pendingAnswerPersistence = persistAndQueueMemory()
+          pendingAnswerPersistence.catch(() => console.warn('[Chat] session or memory queue persistence failed'))
         }
       } catch (err) {
         directDiagnosticStatus = 'error'
@@ -1157,6 +1304,7 @@ export function useAiChat() {
     ragSources,
     timeline,
     sendMessage,
+    retrySelectionAnswer,
     cancelStream,
     setAgentMode,
   }

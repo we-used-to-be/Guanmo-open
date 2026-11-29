@@ -74,6 +74,24 @@ const selectionResult = (level: 1 | 2) => {
 }
 
 describe('bounded Direct core tools', () => {
+  it('continues from a pre-read Level 1 and only executes Level 2', async () => {
+    mocks.eligibility.hasSelection = true
+    mocks.execute.mockResolvedValueOnce(selectionResult(2))
+    const s = setup([{ toolCalls: [selectionCall(2)] }, { content: '完成' }])
+    await streamDirectChat({ ...s.options, enabled: false, selectionScope,
+      selectionLevelOne: { targetId: 'edit-target-1', direction: 'auto' } })
+    expect(mocks.execute).toHaveBeenCalledTimes(1)
+    expect(mocks.execute.mock.calls[0][1]).toMatchObject({ level: 2 })
+    expect(s.updates[s.updates.length - 1]).toBe('完成')
+  })
+
+  it('rejects a repeated Level 1 after a pre-read', async () => {
+    mocks.eligibility.hasSelection = true
+    const s = setup([{ toolCalls: [selectionCall(1)] }, { content: '完成' }])
+    await streamDirectChat({ ...s.options, enabled: false, selectionScope,
+      selectionLevelOne: { targetId: 'edit-target-1', direction: 'auto' } })
+    expect(mocks.execute).not.toHaveBeenCalled()
+  })
   it('delivers disjoint Level 1 and Level 2 chunks within the cumulative budget', async () => {
     mocks.eligibility.hasSelection = true
     const paragraphs = Array.from({ length: 16 }, (_, i) => `苹果上下文${i}：${'苹果关系'.repeat(38)}`)

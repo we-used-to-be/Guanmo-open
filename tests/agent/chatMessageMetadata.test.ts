@@ -8,6 +8,20 @@ vi.mock('@/services/agent/conversationCommands', async importOriginal => ({
 }))
 
 describe('chat message source metadata compatibility', () => {
+  it('restores the original selection version and tool attempt state', async () => {
+    const tags = [{ type: 'selection' as const, title: '匿名', filePath: 'C:/Temp/test.md', preview: '片段',
+      selectionFrom: 1, selectionTo: 3, selectionDocumentVersion: 'original-version' }]
+    history.mockResolvedValue([
+      { id: 'q', session_id: 's', role: 'user', content: '问题', created_at: 1,
+        metadata: encodeChatMessageMetadata({ role: 'user', content: '问题', tags }) },
+      { id: 'a', parent_id: 'q', session_id: 's', role: 'assistant', content: '回答', created_at: 2,
+        metadata: encodeChatMessageMetadata({ role: 'assistant', content: '回答', selectionContextAttempted: false }) },
+    ])
+    useChatStore.setState({ messages: [], hasMoreHistory: true, historyOffset: 0 })
+    await useChatStore.getState().loadMoreHistory()
+    expect(useChatStore.getState().messages.find(message => message.id === 'q')?.tags?.[0].selectionDocumentVersion).toBe('original-version')
+    expect(useChatStore.getState().messages.find(message => message.id === 'a')?.selectionContextAttempted).toBe(false)
+  })
   it('restores memory snapshots through the persisted history decoder', async () => {
     const memory = { kind: 'memory' as const, memoryId: 'anonymous-memory', content: '偏好中文回答' }
     history.mockResolvedValue([

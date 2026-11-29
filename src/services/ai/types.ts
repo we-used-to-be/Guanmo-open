@@ -52,6 +52,7 @@ export interface ChatMessageTag {
   endLine?: number
   selectionFrom?: number
   selectionTo?: number
+  selectionDocumentVersion?: string
   documentVersion?: string
   documentWorkspace?: string | null
 }
@@ -177,6 +178,7 @@ export interface ActionProposal {
 export interface ChatMessage {
   id?: string
   parentId?: string
+  selectionContextAttempted?: boolean
   role: 'system' | 'user' | 'assistant'
   content: string
   timestamp?: number
@@ -251,6 +253,7 @@ export interface ChatResponse {
 export interface StreamChunk {
   content: string
   done: boolean
+  incomplete?: boolean
   usage?: ChatResponse['usage']
   toolCallDeltas?: Array<{
     index: number

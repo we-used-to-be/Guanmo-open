@@ -234,6 +234,7 @@ export interface StreamAnswerOptions {
   tools?: ChatTool[]
   onUsage?: (usage: NonNullable<ChatResponse['usage']>) => void
   onRequest?: () => void
+  requireStreamCompletion?: boolean
 }
 
 /** Shared text streaming, native tool-call collection and one context-overflow retry. */
@@ -254,6 +255,7 @@ export async function streamChatResponse(options: StreamAnswerOptions): Promise<
       let accumulated = ''
       const calls = new Map<number, { id?: string; name: string; arguments: string }>()
       let usage: ChatResponse['usage']
+      let completed = false
       const transform = (content: string) => filter ? hideLikelyToolJsonPrefix(content) : content
       const flusher = createStreamContentFlusher((content) => {
         hasPublishedContent = hasPublishedContent || Boolean(content)
@@ -272,10 +274,13 @@ export async function streamChatResponse(options: StreamAnswerOptions): Promise<
           accumulated += chunk.content
           // A tool action is provisional; do not keep its text as the final answer.
           if (!options.tools?.length || !calls.size) flusher.schedule(accumulated)
-          if (chunk.done) break
+          if (chunk.done) { completed = !chunk.incomplete; break }
         }
       } finally {
         flusher.flush()
+      }
+      if (options.requireStreamCompletion && !completed && !options.isCancelled() && !options.signal?.aborted) {
+        throw new Error('模型回复中断，请重试。')
       }
       if (usage) options.onUsage?.(usage)
       return { id: '', role: 'assistant', content: accumulated, usage,

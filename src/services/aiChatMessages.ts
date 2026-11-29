@@ -28,6 +28,7 @@ export function buildChatMessageTags(contextTags: ContextTag[] = []): ChatMessag
     endLine: tag.endLine,
     selectionFrom: tag.selectionFrom,
     selectionTo: tag.selectionTo,
+    selectionDocumentVersion: tag.selectionDocumentVersion,
   }))
 }
 

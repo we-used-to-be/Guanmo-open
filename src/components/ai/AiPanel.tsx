@@ -7,7 +7,7 @@ import { useAppStore } from '@/stores/appStore'
 import { useChatStore } from '@/stores/chatStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import type { RagSource, TimelineItem, PendingEdit } from '@/stores/chatStore'
-import { useAiChat } from '@/hooks/useAiChat'
+import { canRetrySelectionAnswer, useAiChat } from '@/hooks/useAiChat'
 import { useDebugBridgeCommands } from '@/hooks/useDebugBridgeCommands'
 import { Button } from 'animal-island-ui'
 import ReactMarkdown, { type Components } from 'react-markdown'
@@ -241,7 +241,8 @@ function waitForDebugAiOutcome(
 export function AiPanel({ fullscreenDragHandleProps, productTourActive = false }: AiPanelProps = {}) {
   const toggleAiPanel = useAppStore((s) => s.toggleAiPanel)
   const aiPanelOpen = useAppStore((s) => s.aiPanelOpen)
-  const { messages, streaming, error, timeline, sendMessage, cancelStream } = useAiChat()
+  const { messages, streaming, error, timeline, sendMessage, retrySelectionAnswer, cancelStream } = useAiChat()
+  const retryingMessageId = useChatStore((state) => state.retryingMessageId)
   const databaseEnabled = getRuntimeCapabilities().database
   const assistantVisualId = useSettingsStore((s) => s.appearance.assistantVisualId)
   const assistantFontSize = useSettingsStore((s) => s.appearance.aiAssistantFontSize)
@@ -1595,6 +1596,7 @@ export function AiPanel({ fullscreenDragHandleProps, productTourActive = false }
                 && sendAnimation?.phase === 'arrived'
               const parentQuestion = msg.parentId ? userQuestionsById.get(msg.parentId) : undefined
               const originalSelections = msg.parentId ? userSelectionsById.get(msg.parentId) : undefined
+              const parentMessage = msg.parentId ? messages.find(message => message.id === msg.parentId) : undefined
               return (
               <div
                 key={messageKey}
@@ -1609,6 +1611,9 @@ export function AiPanel({ fullscreenDragHandleProps, productTourActive = false }
                   isLast={i === visibleMessages.length - 1}
                   animateAvatar={i === visibleMessages.length - 1 && aiPanelOpen && panelView === 'chat'}
                   streaming={streaming}
+                  retrying={retryingMessageId === msg.id}
+                  onRetry={databaseEnabled && !streaming && i === visibleMessages.length - 1 && msg.id
+                    && canRetrySelectionAnswer(msg, parentMessage) ? () => void retrySelectionAnswer(msg.id!) : undefined}
                   streamingAnimationEnabled={sendMessageAnimationEnabled}
                   visualId={assistantVisualId}
                   sources={msg.sources}
@@ -2384,6 +2389,8 @@ export const ChatBubble = memo(function ChatBubble({
   onOpenSource,
   onSaveAsMarkdown,
   onSaveAsArtifact,
+  onRetry,
+  retrying = false,
   suppressEntranceAnimation,
   hideForSendAnimation,
   sendRevealAnimation,
@@ -2404,6 +2411,8 @@ export const ChatBubble = memo(function ChatBubble({
   onOpenSource?: (source: LocalChatMessageSource) => void
   onSaveAsMarkdown?: () => void
   onSaveAsArtifact?: (type: ReadingArtifactType) => void
+  onRetry?: () => void
+  retrying?: boolean
   suppressEntranceAnimation?: boolean
   hideForSendAnimation?: boolean
   sendRevealAnimation?: boolean
@@ -2467,13 +2476,14 @@ export const ChatBubble = memo(function ChatBubble({
           className={`select-text max-w-full min-w-0 text-body focus:outline-none ${
             isUser
               ? 'rounded-xl px-4 py-2.5'
-              : 'gm-ai-reply-body px-0 py-0 text-gm-text'
+              : 'gm-ai-reply-body relative px-0 py-0 text-gm-text'
           }`}
           style={{
             fontSize: 'var(--gm-ai-chat-font-size)',
             ...(isUser ? { backgroundColor: 'var(--gm-user-bubble-bg)', color: 'var(--gm-user-bubble-text)' } : {}),
           }}
         >
+          <div className={`transition-[filter,opacity] duration-200 ease-out motion-reduce:transition-none ${retrying ? 'blur-[2px] opacity-50' : 'blur-0 opacity-100'}`}>
           <StreamingBubbleContent active={isAssistantStreaming}>
           {isEmpty ? (
             <div className="gm-typing-loader" aria-label="正在生成">
@@ -2481,7 +2491,7 @@ export const ChatBubble = memo(function ChatBubble({
               <span style={{ animationDelay: '140ms' }} />
               <span style={{ animationDelay: '280ms' }} />
             </div>
-          ) : isUser || (isLast && streaming) ? (
+          ) : isUser || (isLast && streaming && !retrying) ? (
             <div className="whitespace-pre-wrap overflow-wrap-anywhere" style={{ wordBreak: 'normal' }}>
               {isAssistantStreaming && streamingAnimationEnabled ? <SmoothStreamingText content={content} /> : <span>{content}</span>}
               {isAssistantStreaming && <span className="gm-streaming-caret" aria-hidden="true" />}
@@ -2493,9 +2503,23 @@ export const ChatBubble = memo(function ChatBubble({
             <ReadingArtifactMessageCards references={artifactReferences} onOpen={onOpenArtifact} />
           )}
           </StreamingBubbleContent>
+          </div>
+          <div className={`pointer-events-none absolute inset-0 flex items-center justify-center transition-opacity duration-200 ease-out motion-reduce:transition-none ${retrying ? 'opacity-100' : 'opacity-0'}`}
+            aria-hidden={!retrying}>
+            {retrying && <div role="status" className="flex items-center gap-2 rounded-md border border-gm-border bg-gm-surface-elevated px-3 py-2 text-caption text-gm-text-secondary shadow-sm">
+              <span aria-hidden="true" className="h-3 w-3 shrink-0 animate-spin rounded-full border-[1.5px] border-gm-border border-t-gm-primary motion-reduce:animate-none" style={{ animationDuration: '1.4s' }} />
+              <span>读取上下文重新回答中</span>
+            </div>}
+          </div>
         </div>
-        {!isUser && (messageSources.length > 0 || canSave) && (
-          <MessageSources sources={messageSources} onOpenSource={onOpenSource} action={canSave ? (
+        {!isUser && (messageSources.length > 0 || canSave || onRetry) && (
+          <MessageSources sources={messageSources} onOpenSource={onOpenSource} action={(canSave || onRetry) ? (
+          <div className="flex items-center">
+          {onRetry && <button type="button" onClick={onRetry} title="读取邻文后重答" aria-label="读取邻文后重答"
+            className="flex h-7 w-7 items-center justify-center rounded-md text-gm-text-secondary opacity-0 pointer-events-none transition-opacity group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto hover:bg-gm-surface-hover focus-visible:opacity-100 focus-visible:pointer-events-auto focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-gm-primary">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M20 11a8 8 0 1 1-2.3-5.7L20 8" /><path d="M20 3v5h-5" /></svg>
+          </button>}
+          {canSave && (
           <div
             ref={saveMenuRef}
             className={`relative transition-opacity group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto ${saveMenuOpen ? 'opacity-100' : 'pointer-events-none opacity-0'}`}
@@ -2536,6 +2560,8 @@ export const ChatBubble = memo(function ChatBubble({
                 )}
               </ContextMenu>
             )}
+          </div>
+          )}
           </div>
           ) : null} />
         )}

@@ -12,6 +12,9 @@
 
 ## 选区语义上下文
 
+- 单个有效选区的普通聊天回复若在原轮未尝试 `read_selection_context`，可由用户对最新回复主动发起重答。重答使用原发送时文档版本与范围，先执行 Level 1，必要时沿相同方向继续 Level 2，仍遵守累计预算与只读边界。旧消息缺少可核验版本或调用状态时不提供入口。
+- 重答复用原问题与此前历史，不把旧回复加入新请求；生成或保存失败保留旧回复。成功后原位更新助手消息，并在同一 SQLite 事务归档由旧消息直接保存的活动阅读成果。
+
 - RAG 索引与 `read_selection_context` 共用 `src/services/rag/semanticChunker.ts` 的 AST 语义原子。
 - `read_selection_context` 只接受本轮 selection 授权，只返回包含 `role`、`headingPath`、`content` 的 `chunks` 数组。
 - 选区工具使用请求发送时授权文档的全文版本和源码范围；执行时必须核对当前正文版本，正文变化或版本不可验证时拒绝读取。切换标签页本身不改变授权文档。
