@@ -6,6 +6,8 @@ type BrowserFileHandle = {
   name: string
   getFile: () => Promise<File>
   createWritable?: () => Promise<{ write: (value: string | Blob | ArrayBuffer | ArrayBufferView) => Promise<void>; close: () => Promise<void> }>
+  queryPermission?: (descriptor: { mode: 'readwrite' }) => Promise<PermissionState>
+  requestPermission?: (descriptor: { mode: 'readwrite' }) => Promise<PermissionState>
   move?: (name: string) => Promise<void>
   isSameEntry?: (other: BrowserFileHandle) => Promise<boolean>
 }
@@ -96,6 +98,12 @@ export function clearBrowserFileSession(): void {
   roots.clear()
   handles.clear()
   files.clear()
+}
+
+export function requestBrowserFileWritePermission(path: string): Promise<PermissionState> | null {
+  const handle = handles.get(pathKey(path))
+  if (handle?.kind !== 'file' || !handle.requestPermission) return null
+  return handle.requestPermission({ mode: 'readwrite' })
 }
 
 export function getBrowserRootPath(rootId: string): string {
@@ -239,22 +247,28 @@ export async function readBrowserFile(path: string): Promise<string> {
   return fileValue.text()
 }
 
-export async function writeBrowserFile(path: string, content: string): Promise<void> {
-  await writeBrowserFileValue(path, content)
+export function writeBrowserFile(path: string, content: string, autoSaveGuard?: () => boolean): Promise<boolean> {
+  return writeBrowserFileValue(path, content, autoSaveGuard)
 }
 
 export async function writeBrowserBinaryFile(path: string, content: Uint8Array): Promise<void> {
   await writeBrowserFileValue(path, content)
 }
 
-async function writeBrowserFileValue(path: string, content: string | Blob | ArrayBuffer | ArrayBufferView): Promise<void> {
-  const handle = await resolveHandle(path)
-  if (handle.kind !== 'file' || !handle.createWritable) {
+async function writeBrowserFileValue(path: string, content: string | Blob | ArrayBuffer | ArrayBufferView, autoSaveGuard?: () => boolean): Promise<boolean> {
+  const handle = autoSaveGuard ? handles.get(pathKey(path)) : await resolveHandle(path)
+  if (autoSaveGuard) {
+    if (handle?.kind !== 'file' || !handle.createWritable || !handle.queryPermission) return false
+    const permission = await handle.queryPermission({ mode: 'readwrite' }).catch(() => 'denied')
+    if (permission !== 'granted' || handles.get(pathKey(path)) !== handle || !autoSaveGuard()) return false
+  }
+  if (handle?.kind !== 'file' || !handle.createWritable) {
     throw new Error('当前浏览器不支持原位保存，请使用下载保存')
   }
   const writable = await handle.createWritable()
   await writable.write(content)
   await writable.close()
+  return true
 }
 
 export async function listBrowserDirectory(path: string): Promise<BrowserDirectoryEntry[]> {

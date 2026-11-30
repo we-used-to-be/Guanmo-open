@@ -1,11 +1,12 @@
 import { useSettingsScrollFade } from '@/features/settings/useSettingsScrollFade'
-import { useEffect, useMemo, useState, useSyncExternalStore, type ChangeEvent, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ChangeEvent, type ReactNode } from 'react'
 import { Button, Collapse, Divider, Footer, Input, Select, Switch, Tabs } from 'animal-island-ui'
 import { SegmentedTabs } from '@/components/common/SegmentedTabs'
 import { SettingSlider } from '@/components/common/SettingSlider'
-import { ThemePicker } from '@/features/settings/ThemePicker'
+import { ThemeManager } from '@/features/settings/ThemeManager'
+import { PreviewScrollSettings } from '@/features/settings/PreviewScrollSettings'
 import { AiShortcutSettings } from '@/features/settings/AiShortcutSettings'
-import { useSettingsStore } from '@/stores/settingsStore'
+import { AI_ASSISTANT_FONT_SIZES, useSettingsStore } from '@/stores/settingsStore'
 import { useChatStore } from '@/stores/chatStore'
 import { SHORTCUTS, findShortcutConflicts } from '@/services/shortcuts'
 import { testWebAiConnection } from '@/web/webAiClient'
@@ -16,6 +17,7 @@ import type { WebSearchConfig, WebSearchTestResult } from '@/services/webSearch'
 import { DEFAULT_REQUEST_TIMEOUT_MS } from '@/services/requestTimeout'
 import { toast } from '@/services/toast'
 import { requestProductTour } from '@/features/productTour/productTourEvents'
+import { MAX_QUOTE_FILE_BYTES, parseQuotes } from '@/services/statusQuotes'
 import {
   clearWebApiKeys,
   getWebSecretRuntimeState,
@@ -359,10 +361,13 @@ function WebEditorSettings() {
       <SettingField label="Tab 大小"><Select options={[{ key: '2', label: '2 空格' }, { key: '4', label: '4 空格' }]} value={String(editor.tabSize)} onChange={(value) => updateEditorSettings({ tabSize: Number(value) })} /></SettingField>
       <Sep />
       <SectionTitle>行为</SectionTitle>
+      <SettingField label="目录样式"><SegmentedTabs ariaLabel="目录样式" className="w-[168px]" items={[{ value: 'list', label: '列表' }, { value: 'overview', label: '浮动目录' }]} value={editor.tocStyle} onChange={(tocStyle) => updateEditorSettings({ tocStyle })} /></SettingField>
       <SettingField label="默认打开模式" description="打开 Markdown 时默认使用编辑或预览模式"><SegmentedTabs ariaLabel="默认打开模式" items={[{ value: 'edit', label: '编辑' }, { value: 'preview', label: '预览' }]} value={editor.defaultOpenMode} onChange={(value) => updateEditorSettings({ defaultOpenMode: value })} /></SettingField>
+      <SettingField label="编辑后自动保存" description="自动保存到已获得写入权限的 Markdown 文件"><Switch checked={editor.autoSave} onChange={(value) => updateEditorSettings({ autoSave: value })} /></SettingField>
       <SettingField label="自动换行显示"><Switch checked={editor.wordWrap} onChange={(value) => updateEditorSettings({ wordWrap: value })} /></SettingField>
       <SettingField label="行号"><Switch checked={editor.lineNumbers} onChange={(value) => updateEditorSettings({ lineNumbers: value })} /></SettingField>
       <SettingField label="同步滚动" description="编辑与预览模式下同步滚动"><Switch checked={editor.syncScroll} onChange={(value) => updateEditorSettings({ syncScroll: value })} /></SettingField>
+      <PreviewScrollSettings value={editor.previewScrollDamping} onChange={(previewScrollDamping) => updateEditorSettings({ previewScrollDamping })} />
       <SettingField label="预览模式编辑原文" description="按住 Alt 点击内容即可编辑。"><Switch checked={editor.inlinePreviewEdit} onChange={(value) => updateEditorSettings({ inlinePreviewEdit: value })} /></SettingField>
     </div>
   )
@@ -377,19 +382,62 @@ function WebShortcutSettings() {
 function WebGeneralSettings() {
   const appearance = useSettingsStore((state) => state.appearance)
   const updateAppearanceSettings = useSettingsStore((state) => state.updateAppearanceSettings)
+  const statusDisplay = useSettingsStore((state) => state.statusDisplay)
+  const updateStatusDisplay = useSettingsStore((state) => state.updateStatusDisplay)
+  const quoteFileRef = useRef<HTMLInputElement>(null)
+  const [quoteMessage, setQuoteMessage] = useState('')
+  const [quoteError, setQuoteError] = useState(false)
   const reset = useSettingsStore((state) => state.resetAiShortcutActions)
   const clearChat = useChatStore((state) => state.clearMessages)
+  const importQuotes = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0]
+    event.target.value = ''
+    if (!file) return
+    try {
+      if (file.size > MAX_QUOTE_FILE_BYTES) throw new Error('文件不能超过 64 KB。')
+      const quotes = parseQuotes(await file.text())
+      updateStatusDisplay({ customQuotes: quotes })
+      setQuoteError(false)
+      setQuoteMessage(`已导入 ${quotes.length} 条，替换原有自定义内容。`)
+    } catch (error) {
+      const detail = error instanceof Error && error.message.startsWith('请提供') ? error.message : '请检查文件是否为 UTF-8 文本且不超过 64 KB。'
+      setQuoteError(true)
+      setQuoteMessage(`导入失败：${detail}`)
+      toast.error(`导入失败：${detail}`)
+    }
+  }
   return (
     <div className="w-full pb-6">
+      <SectionTitle>状态栏</SectionTitle>
+      <SettingField label="左下角显示" description="选择状态栏显示的内容"><SegmentedTabs ariaLabel="左下角显示" items={[{ value: 'file', label: '文件名' }, { value: 'quotes', label: '名言' }]} value={statusDisplay.mode} onChange={(mode) => updateStatusDisplay({ mode })} /></SettingField>
+      {statusDisplay.mode === 'quotes' && <div className="ml-2 border-l border-gm-border-subtle pl-4">
+        <SettingField label="名言来源" description="每 15 秒切换；混合包含系统提供的两种风格"><SegmentedTabs ariaLabel="名言来源" items={[{ value: 'mixed', label: '混合' }, { value: 'inspiring', label: '励志' }, { value: 'leisurely', label: '休闲' }, { value: 'custom', label: '自定义' }]} value={statusDisplay.style} onChange={(style) => updateStatusDisplay({ style })} /></SettingField>
+        {statusDisplay.style === 'custom' && <>
+          <SettingField label="导入自定义名言" description="UTF-8 TXT，每行一条，最多 200 条，每条不超过 39 字；重新导入将替换原有内容">
+            <div className="flex items-center gap-2">
+              <input ref={quoteFileRef} type="file" accept=".txt,text/plain" aria-label="选择名言 TXT 文件" className="hidden" onChange={(event) => void importQuotes(event)} />
+              <Button type="default" size="small" onClick={() => quoteFileRef.current?.click()}>导入 TXT</Button>
+              {statusDisplay.customQuotes.length > 0 && <Button type="default" size="small" onClick={() => { updateStatusDisplay({ customQuotes: [] }); setQuoteError(false); setQuoteMessage('已清除自定义名言。') }}>清除</Button>}
+            </div>
+          </SettingField>
+          <p className={`text-caption ${quoteError ? 'text-gm-error' : 'text-gm-text-tertiary'}`} role={quoteError ? 'alert' : 'status'}>{quoteMessage || `已保存 ${statusDisplay.customQuotes.length} 条自定义名言`}</p>
+        </>}
+      </div>}
+      <Sep />
       <div data-product-tour="settings-appearance">
         <SectionTitle>外观</SectionTitle>
-        <div data-product-tour="theme-picker" className="py-1.5">
-          <span className="text-body text-gm-text">主题</span>
-          <p className="mt-0.5 text-caption text-gm-text-tertiary">选择后立即应用到编辑器、预览和应用界面</p>
-          <ThemePicker value={appearance.themeId} onChange={(value) => updateAppearanceSettings({ themeId: value })} />
-        </div>
+        <ThemeManager />
         <SettingField label="定制光标" description="使用手作风光标">
           <Switch checked={appearance.customCursorEnabled} onChange={(value) => updateAppearanceSettings({ customCursorEnabled: value })} />
+        </SettingField>
+        <SettingField label="AI 助手昵称" description="显示在回复头像旁；留空时使用 Momo。">
+          <Input aria-label="AI 助手昵称" value={appearance.aiAssistantName} onChange={(event) => updateAppearanceSettings({ aiAssistantName: event.target.value })} placeholder="Momo" style={{ width: 220 }} />
+        </SettingField>
+        <SettingField label="AI 助手内容字号" description="对话内容的文字大小。">
+          <SegmentedTabs ariaLabel="AI 助手内容字号" className="w-[220px]" items={[{ value: '12', label: '小' }, { value: '14', label: '默认' }, { value: '16', label: '大' }, { value: '18', label: '特大' }]} value={String(appearance.aiAssistantFontSize)} onChange={(value) => {
+            const size = Number(value)
+            if (AI_ASSISTANT_FONT_SIZES.includes(size as typeof AI_ASSISTANT_FONT_SIZES[number])) updateAppearanceSettings({ aiAssistantFontSize: size as typeof AI_ASSISTANT_FONT_SIZES[number] })
+          }} />
         </SettingField>
         <SectionTitle>动效</SectionTitle>
         <SettingField label="全屏选项展开动画" description="边距、主题和背景面板从对应按钮展开；系统启用减少动态效果时会自动跳过">

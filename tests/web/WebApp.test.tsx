@@ -171,6 +171,29 @@ describe('WebApp', () => {
     testSpy.mockRestore()
   })
 
+  it('网页设置可以切换目录样式并使用预览滚动设置和主题管理', async () => {
+    const user = userEvent.setup()
+    render(<WebSettingsPage />)
+    await user.click(screen.getByText('编辑器'))
+    await user.click(screen.getByRole('tab', { name: '浮动目录' }))
+    expect(useSettingsStore.getState().editor.tocStyle).toBe('overview')
+    expect(screen.getByRole('button', { name: /预览模式滚动手感/ })).toBeInTheDocument()
+
+    await user.click(screen.getByText('通用'))
+    expect(screen.getByRole('tablist', { name: '左下角显示' })).toBeInTheDocument()
+    expect(screen.queryByText('全屏过渡动画', { exact: true })).not.toBeInTheDocument()
+    expect(screen.getByText('全屏选项展开动画')).toBeInTheDocument()
+    expect(screen.getByRole('textbox', { name: 'AI 助手昵称' })).toBeInTheDocument()
+    await user.click(screen.getByRole('tab', { name: '大' }))
+    expect(useSettingsStore.getState().appearance.aiAssistantFontSize).toBe(16)
+    await user.click(screen.getByRole('tab', { name: '默认' }))
+    await user.click(screen.getByRole('tab', { name: '名言' }))
+    expect(screen.getByRole('tablist', { name: '名言来源' })).toBeInTheDocument()
+    await user.click(screen.getByRole('tab', { name: '文件名' }))
+    expect(screen.getByText('主题管理')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '添加主题' })).toBeInTheDocument()
+  })
+
   it('直接渲染共享桌面壳并保留浏览器可用入口', async () => {
     render(<WebApp />)
     expect(screen.getByText('观墨')).toBeInTheDocument()

@@ -3,14 +3,15 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { useEditorStore } from '@/stores/editorStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useFileOperations } from '@/hooks/useFileOperations'
-import { saveDocument, saveDocumentAs, persistDocumentContent } from '@/services/documentSave'
+import { saveActiveDocument, saveDocument, saveDocumentAs, persistDocumentContent } from '@/services/documentSave'
 import { scheduleMarkdownDocumentIndex } from '@/services/rag/indexer'
 import { toast } from '@/services/toast'
 import { saveExistingFileAs, saveTabAsFile } from '@/services/fileEntryActions'
 
 const writer = vi.hoisted(() => vi.fn())
 const picker = vi.hoisted(() => vi.fn())
-vi.mock('@/services/fileSystem', () => ({ openFile: vi.fn(), saveFile: writer, saveFileAs: vi.fn(), selectSaveTarget: picker }))
+const requestWritePermission = vi.hoisted(() => vi.fn())
+vi.mock('@/services/fileSystem', () => ({ openFile: vi.fn(), saveFile: writer, saveFileAs: vi.fn(), selectSaveTarget: picker, requestFileWritePermission: requestWritePermission }))
 vi.mock('@/services/rag/indexer', () => ({ scheduleMarkdownDocumentIndex: vi.fn() }))
 vi.mock('@/hooks/useTauri', () => ({ isTauri: () => true }))
 vi.mock('@/services/toast', () => ({ toast: { success: vi.fn(), warning: vi.fn(), error: vi.fn() } }))
@@ -25,6 +26,7 @@ function deferred() {
 beforeEach(() => {
   writer.mockReset().mockResolvedValue('written')
   picker.mockReset()
+  requestWritePermission.mockReset().mockReturnValue(null)
   useEditorStore.setState({ tabs: [] })
   useSettingsStore.setState({ editor: { ...useSettingsStore.getState().editor, autoSave: false } })
   useEditorStore.setState({ tabs: [{ id: 'save-a', title: 'a.md', filePath: 'X:/anon/a.md', content: 'A', savedContent: '', originalContent: '', modified: true }], activeTabId: 'save-a' })
@@ -36,6 +38,24 @@ function autoSave(enabled = true) {
   useSettingsStore.setState({ editor: { ...useSettingsStore.getState().editor, autoSave: enabled, autoSaveDelay: 100 } })
 }
 async function flush() { for (let i = 0; i < 8; i++) await Promise.resolve() }
+
+it('手动保存会在写入前请求当前文件的权限', async () => {
+  const order: string[] = []
+  requestWritePermission.mockImplementation((path: string) => {
+    order.push(`permission:${path}`)
+    return Promise.resolve('granted')
+  })
+  writer.mockImplementation(async (path: string) => {
+    order.push(`write:${path}`)
+    return 'written'
+  })
+
+  await act(async () => { await saveActiveDocument() })
+
+  expect(requestWritePermission).toHaveBeenCalledWith('X:/anon/a.md')
+  expect(order).toEqual(['permission:X:/anon/a.md', 'write:X:/anon/a.md'])
+  expect(useEditorStore.getState().tabs[0]).toMatchObject({ savedContent: 'A', modified: false })
+})
 
 it('生产手动入口：阻塞 A 时 B/C 合并，完成 A 不覆盖正文 C', async () => {
   const first = deferred()

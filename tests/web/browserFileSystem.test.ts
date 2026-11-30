@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { saveDocument } from '@/services/documentSave'
+import { useEditorStore } from '@/stores/editorStore'
 import {
   browserFileExists,
   clearBrowserFileSession,
@@ -8,6 +10,9 @@ import {
   openBrowserFile,
   readBrowserFile,
   registerBrowserDirectoryHandle,
+  registerBrowserFile,
+  registerBrowserFileHandle,
+  requestBrowserFileWritePermission,
   removeBrowserEntry,
   renameBrowserFile,
   supportsBrowserFileRename,
@@ -22,6 +27,8 @@ type FakeFileHandle = {
   text: string
   getFile: () => Promise<File>
   createWritable: () => Promise<{ write: (value: string) => Promise<void>; close: () => Promise<void> }>
+  queryPermission?: (descriptor: { mode: 'readwrite' }) => Promise<PermissionState>
+  requestPermission?: (descriptor: { mode: 'readwrite' }) => Promise<PermissionState>
   move?: (nextName: string) => Promise<void>
 }
 
@@ -96,6 +103,63 @@ describe('browser file system session adapter', () => {
     expect(createWritable).not.toHaveBeenCalled()
     await writeBrowserFile(first!.path, 'new')
     expect(file.text).toBe('new')
+  })
+
+  it('对文件选择器打开的文件请求原位写入权限', async () => {
+    const file = makeFile('source.md', '# old')
+    const requestPermission = vi.fn().mockResolvedValue('granted')
+    file.requestPermission = requestPermission
+    vi.stubGlobal('showOpenFilePicker', vi.fn().mockResolvedValue([file]))
+
+    const opened = await openBrowserFile()
+    const permission = requestBrowserFileWritePermission(opened!.path)
+
+    expect(requestPermission).toHaveBeenCalledWith({ mode: 'readwrite' })
+    await expect(permission).resolves.toBe('granted')
+    await writeBrowserFile(opened!.path, '# changed')
+    expect(file.text).toBe('# changed')
+  })
+
+  it.each(['prompt', 'denied', 'no-handle', 'granted', 'write-failed'] as const)('自动保存只写入已有权限的文件 (%s)', async (scenario) => {
+    const file = makeFile('autosave.md', '# old')
+    const createWritable = vi.spyOn(file, 'createWritable')
+    const queryPermission = vi.fn().mockResolvedValue(scenario === 'write-failed' ? 'granted' : scenario)
+    if (scenario === 'write-failed') createWritable.mockRejectedValue(new DOMException('Permission revoked', 'NotAllowedError'))
+    const requestPermission = vi.fn()
+    file.queryPermission = queryPermission
+    file.requestPermission = requestPermission
+    const download = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    vi.stubGlobal('showOpenFilePicker', vi.fn())
+    vi.stubGlobal('URL', class extends URL {
+      static createObjectURL() { return 'blob:anonymous' }
+      static revokeObjectURL() {}
+    })
+    const opened = scenario === 'no-handle'
+      ? await registerBrowserFile(await file.getFile())
+      : await registerBrowserFileHandle(file)
+    const editor = useEditorStore.getState()
+    editor.addTab(opened.path, opened.name, opened.content)
+    const id = useEditorStore.getState().activeTabId!
+    editor.updateTabContent(id, '# changed')
+
+    try {
+      const result = saveDocument(id, 'auto')
+      const written = scenario === 'granted'
+      if (scenario === 'write-failed') await expect(result).rejects.toMatchObject({ name: 'NotAllowedError' })
+      else await expect(result).resolves.toMatchObject({ status: written ? 'written' : 'cancelled', currentSaved: written })
+      if (scenario !== 'no-handle') expect(queryPermission).toHaveBeenCalledWith({ mode: 'readwrite' })
+      expect(createWritable).toHaveBeenCalledTimes(written || scenario === 'write-failed' ? 1 : 0)
+      expect(requestPermission).not.toHaveBeenCalled()
+      expect(download).not.toHaveBeenCalled()
+      expect(useEditorStore.getState().tabs.find((tab) => tab.id === id)).toMatchObject({ content: '# changed', modified: !written })
+      if (scenario === 'no-handle') {
+        await expect(saveDocument(id)).resolves.toMatchObject({ status: 'downloaded', currentSaved: false })
+        expect(download).toHaveBeenCalledOnce()
+      }
+    } finally {
+      editor.closeTab(id)
+      download.mockRestore()
+    }
   })
 
   it('同一磁盘文件的不同句柄通过 isSameEntry 共享身份', async () => {

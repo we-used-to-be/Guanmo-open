@@ -1,6 +1,6 @@
 import { useEditorStore, type Tab } from '@/stores/editorStore'
 import { useSettingsStore } from '@/stores/settingsStore'
-import { saveFile, selectSaveTarget } from '@/services/fileSystem'
+import { requestFileWritePermission, saveFile, selectSaveTarget } from '@/services/fileSystem'
 import { isTauri } from '@/hooks/useTauri'
 import { getRuntimeCapabilities } from '@/services/runtimeCapabilities'
 import { normalizeFilePath } from '@/services/pathIdentity'
@@ -120,12 +120,14 @@ async function drain(pathKey: string, queue: Queue): Promise<void> {
   if (tab && autoEnabled()) request.content = tab.content
   queue.running = request
   let succeeded = false
-  let downloaded = false
+  let skippedWrite = false
   try {
-    const result = await saveFile(request.path, request.content)
-    const status = result === 'downloaded' ? 'downloaded' : 'written'
+    const result = request.source === 'auto' && !isTauri()
+      ? await saveFile(request.path, request.content, () => autoEnabled() && !!current(request.owner))
+      : await saveFile(request.path, request.content)
+    const status = result ?? 'written'
     succeeded = status === 'written'
-    downloaded = status === 'downloaded'
+    skippedWrite = !succeeded
     if (succeeded) {
       failures.delete(pathKey)
       if (current(request.owner)) {
@@ -150,13 +152,13 @@ async function drain(pathKey: string, queue: Queue): Promise<void> {
     queue.running = undefined
   }
   const latest = current(request.owner)
-  if (!downloaded && latest && autoEnabled() && latest.content !== (succeeded ? request.content : latest.savedContent) && (failures.get(pathKey) ?? 0) < 3) {
+  if (!skippedWrite && latest && autoEnabled() && latest.content !== (succeeded ? request.content : latest.savedContent) && (failures.get(pathKey) ?? 0) < 3) {
     const pending = queue.pending as Request | undefined
     if (!pending || pending.owner?.identity === request.owner?.identity) {
       queue.pending = { ...request, bind: false, content: latest.content, source: pending?.source ?? 'auto', waiters: pending?.waiters ?? [] }
     }
   }
-  if (downloaded && queue.pending?.source === 'auto') {
+  if (skippedWrite && queue.pending?.source === 'auto') {
     cancel(queue.pending)
     queue.pending = undefined
   }
@@ -225,6 +227,11 @@ export async function saveActiveDocument(): Promise<void> {
   const id = useEditorStore.getState().activeTabId
   if (!id) return
   try {
+    const activeTab = useEditorStore.getState().tabs.find((tab) => tab.id === id)
+    const permissionRequest = activeTab?.filePath ? requestFileWritePermission(activeTab.filePath) : null
+    if (permissionRequest) {
+      try { await permissionRequest } catch { /* Keep the existing download fallback when access is denied. */ }
+    }
     const result = await saveDocument(id)
     if (result?.status === 'downloaded') toast.success('已触发下载')
     else if (result?.currentSaved) toast.success('已保存')

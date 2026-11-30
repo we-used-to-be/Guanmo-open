@@ -14,7 +14,7 @@ export default defineConfig(({ mode, command }) => ({
       transform(code, id) {
         if (mode !== 'web' || !id.replaceAll('\\', '/').endsWith('/src/styles/global.css')) return
         const root = postcss.parse(code)
-        const desktopOnly = /\.(?:gm-mode-prewarm(?:[\w-]*)?|gm-usage-(?:heatmap|dialog)[\w-]*|gm-animal-table)(?![\w-])/
+        const desktopOnly = /\.(?:gm-mode-prewarm(?:[\w-]*)?|gm-usage-[\w-]+|gm-reading-mark-[\w-]+|gm-memory-[\w-]+|gm-animal-table|gm-legacy-[\w-]+|gm-kb-[\w-]+)(?![\w-])/
         root.walkRules((rule) => {
           if (rule.selectors.every((selector) => desktopOnly.test(selector))) rule.remove()
         })
@@ -30,6 +30,22 @@ export default defineConfig(({ mode, command }) => ({
               ...Object.keys(config.resolve?.alias ?? {}).filter((alias) => alias.startsWith('@/'))
                 .map((alias) => `!./src/${alias.slice(2)}.{ts,tsx}`),
               '!./src/features/settings/SettingsPage.tsx',
+              '!./src/features/settings/UsageActivity.tsx',
+              '!./src/features/settings/UsageReceiptDialog.tsx',
+              '!./src/features/settings/usageReceipt.ts',
+              '!./src/features/settings/StatusDisplaySettings.tsx',
+              '!./src/features/settings/MemoryExtractionStatus.tsx',
+              '!./src/features/settings/MemoryExtractionSimulator.tsx',
+              '!./src/features/settings/KnowledgeBaseManager.tsx',
+              '!./src/features/settings/DiagnosticsSettings.tsx',
+              '!./src/features/settings/DesktopApiKeyControl.tsx',
+              '!./src/features/settings/AdvancedTimeoutSettings.tsx',
+              '!./src/components/reading-artifacts/**',
+              '!./src/components/update/**',
+              '!./src/components/legacy/**',
+              '!./src/components/layout/TitleBar.tsx',
+              '!./src/App.tsx',
+              '!./src/main.tsx',
             ]
           : [])
       },

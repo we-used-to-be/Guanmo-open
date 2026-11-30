@@ -1,6 +1,8 @@
 import { fireEvent, render, screen } from '@testing-library/react'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { TabContextMenu } from '@/components/editor/TabContextMenu'
+
+afterEach(() => vi.unstubAllGlobals())
 
 describe('标签右键菜单', () => {
   it('在二级菜单中保留文件和 AI 操作', () => {
@@ -21,6 +23,7 @@ describe('标签右键菜单', () => {
   })
 
   it('支持方向键进入及返回子菜单', () => {
+    vi.stubGlobal('__TAURI_INTERNALS__', {})
     render(<TabContextMenu position={{ x: 10, y: 10 }} onClose={vi.fn()} onAction={vi.fn()} hasPath favorite={false} pinned={false} kbStatus="idle" />)
     const trigger = screen.getByRole('menuitem', { name: /更多文件操作/ })
     trigger.focus()
@@ -29,5 +32,13 @@ describe('标签右键菜单', () => {
     fireEvent.keyDown(screen.getByRole('menuitem', { name: '另存为' }), { key: 'ArrowLeft' })
     expect(trigger).toHaveFocus()
     expect(screen.queryByRole('menu', { name: '更多文件操作' })).not.toBeInTheDocument()
+  })
+
+  it('Web 端保留另存为和文件路径操作', () => {
+    render(<TabContextMenu position={{ x: 10, y: 10 }} onClose={vi.fn()} onAction={vi.fn()} hasPath favorite={false} pinned={false} kbStatus="idle" />)
+    fireEvent.pointerEnter(screen.getByRole('menuitem', { name: /更多文件操作/ }))
+    expect(screen.getByRole('menuitem', { name: '另存为' })).toBeInTheDocument()
+    expect(screen.getByRole('menuitem', { name: '复制路径' })).toBeInTheDocument()
+    expect(screen.getByRole('menuitem', { name: '打开文件位置' })).toBeInTheDocument()
   })
 })

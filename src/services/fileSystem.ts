@@ -30,6 +30,7 @@ import {
   pickBrowserDirectory,
   removeBrowserEntry,
   renameBrowserFile,
+  requestBrowserFileWritePermission,
   selectBrowserSaveTarget,
   supportsBrowserFileSystem,
   supportsBrowserFileWrite,
@@ -69,10 +70,14 @@ export async function openFile(): Promise<FileHandle | null> {
   return result
 }
 
-export async function saveFile(path: string, content: string): Promise<'written' | 'downloaded'> {
+export async function saveFile(path: string, content: string, autoSaveGuard?: () => boolean): Promise<'written' | 'downloaded' | 'cancelled'> {
   if (isTauri()) {
     await writeFile(path, content)
     return 'written'
+  }
+
+  if (autoSaveGuard) {
+    return await writeBrowserFile(path, content, autoSaveGuard) ? 'written' : 'cancelled'
   }
 
   if (supportsBrowserFileWrite()) {
@@ -94,6 +99,11 @@ export async function saveFile(path: string, content: string): Promise<'written'
   a.click()
   URL.revokeObjectURL(url)
   return 'downloaded'
+}
+
+export function requestFileWritePermission(path: string): Promise<PermissionState> | null {
+  if (isTauri()) return null
+  return requestBrowserFileWritePermission(path)
 }
 
 export async function selectSaveTarget(): Promise<Omit<FileHandle, 'content'> | null> {
