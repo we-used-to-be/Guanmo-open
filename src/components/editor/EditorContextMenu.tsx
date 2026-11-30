@@ -6,6 +6,7 @@ import { ContextMenu, ContextMenuGroupTitle, ContextMenuItem, ContextMenuSeparat
 import { toast } from '@/services/toast'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { AiShortcutMenuItems } from './AiShortcutMenuItems'
+import { isAiShortcutAvailable } from '@/services/aiShortcutActions'
 
 interface MenuState {
   x: number
@@ -20,7 +21,7 @@ interface EditorContextMenuProps {
 export function EditorContextMenu({ viewRef }: EditorContextMenuProps) {
   const [menu, setMenu] = useState<MenuState | null>(null)
   const activeTab = useEditorStore((s) => s.tabs.find((t) => t.id === s.activeTabId))
-  const hasEnabledAiShortcut = useSettingsStore((s) => s.aiShortcutActions.some((action) => action.enabled))
+  const hasEnabledAiShortcut = useSettingsStore((s) => s.aiShortcutActions.some((action) => action.enabled && isAiShortcutAvailable(action)))
   const wrapperRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {

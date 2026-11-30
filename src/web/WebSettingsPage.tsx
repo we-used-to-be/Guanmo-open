@@ -12,9 +12,6 @@ import { SHORTCUTS, findShortcutConflicts } from '@/services/shortcuts'
 import { resolveWebChatCompletionsUrl, resolveWebChatTarget, testWebAiConnection } from '@/web/webAiClient'
 import { AI_CHAT_PRESETS } from '@/services/ai/types'
 import type { ChatProtocol, ValidateResult } from '@/services/ai/types'
-import { testWebSearchConnection, updateSearchConfig } from '@/services/webSearch'
-import type { WebSearchConfig, WebSearchTestResult } from '@/services/webSearch'
-import { DEFAULT_REQUEST_TIMEOUT_MS } from '@/services/requestTimeout'
 import { toast } from '@/services/toast'
 import { requestProductTour } from '@/features/productTour/productTourEvents'
 import { MAX_QUOTE_FILE_BYTES, parseQuotes } from '@/services/statusQuotes'
@@ -155,7 +152,7 @@ function WebApiKeySettings() {
   return (
     <div className="mb-4 rounded-[var(--gm-radius-surface)] border border-gm-border bg-gm-surface-elevated p-3">
       <div className="mb-2 text-body font-semibold text-gm-text">Web API Key</div>
-      <p className="mb-2 text-caption text-gm-text-tertiary">API Key 仍在下方对话 API / 搜索 API 配置中填写；此处只选择保存方式。文档正文默认不会发送。</p>
+      <p className="mb-2 text-caption text-gm-text-tertiary">API Key 在下方对话 API 配置中填写；此处只选择保存方式。文档正文默认不会发送。</p>
       <p className="mb-3 text-caption text-gm-text-secondary">浏览器运行期间，恶意脚本可能读取或使用 API Key；密码加密保存不能消除这一风险。建议使用专用、低额度、可随时撤销的 Key，并在供应商后台设置消费上限。</p>
       {runtime.needsChatBinding && !showLegacyBinding && <div className="mb-3 flex items-center justify-between gap-3 rounded-md bg-gm-warning/10 px-3 py-2 text-caption text-gm-text-secondary">
         <span>旧版对话 Key 尚未绑定服务地址，发送和连接测试会被阻止。</span>
@@ -213,23 +210,15 @@ function WebApiKeySettings() {
 
 function WebAiSettings() {
   const ai = useSettingsStore((state) => state.ai)
-  const webSearch = useSettingsStore((state) => state.webSearch)
   const customChatPresets = useSettingsStore((state) => state.customChatPresets)
   const updateAiConfig = useSettingsStore((state) => state.updateAiConfig)
-  const updateWebSearchConfig = useSettingsStore((state) => state.updateWebSearchConfig)
   const addCustomChatPreset = useSettingsStore((state) => state.addCustomChatPreset)
   const removeCustomChatPreset = useSettingsStore((state) => state.removeCustomChatPreset)
   const runtime = useSyncExternalStore(subscribeWebSecretRuntime, getWebSecretRuntimeState, getWebSecretRuntimeState)
   const [chatTestResult, setChatTestResult] = useState<ValidateResult | null>(null)
   const [chatTesting, setChatTesting] = useState(false)
-  const [searchTestResult, setSearchTestResult] = useState<WebSearchTestResult | null>(null)
-  const [searchTesting, setSearchTesting] = useState(false)
   const [showChatSavePreset, setShowChatSavePreset] = useState(false)
   const [chatPresetName, setChatPresetName] = useState('')
-
-  useEffect(() => {
-    updateSearchConfig(webSearch)
-  }, [webSearch])
 
   useEffect(() => {
     setChatTestResult(null)
@@ -310,22 +299,10 @@ function WebAiSettings() {
     }
   }
 
-  const testSearch = async () => {
-    setSearchTesting(true)
-    setSearchTestResult(null)
-    try {
-      setSearchTestResult(await testWebSearchConnection(webSearch))
-    } catch (error) {
-      setSearchTestResult({ ok: false, message: (error as Error).message || String(error) })
-    } finally {
-      setSearchTesting(false)
-    }
-  }
-
   return (
     <div data-product-tour="ai-settings-content" className="w-full pb-6">
       <div className="mb-4 rounded-[var(--gm-radius-surface)] border border-gm-border bg-gm-surface-elevated p-3">
-        <p className="text-caption text-gm-text-tertiary">浏览器模式下仅支持当前会话对话和联网搜索；RAG、长期记忆、持久聊天历史和 Embedding 不可用。</p>
+        <p className="text-caption text-gm-text-tertiary">浏览器模式下支持当前会话对话；联网搜索、RAG、长期记忆、持久聊天历史和 Embedding 不可用。</p>
       </div>
       <WebApiKeySettings />
       <SectionTitle>对话 API 配置</SectionTitle>
@@ -375,7 +352,6 @@ function WebAiSettings() {
         <SettingSlider label="Temperature" value={ai.temperature} min={0} max={1} step={0.1} onChange={(value) => updateAiConfig({ temperature: value })} />
       </SettingField>
       <SettingField label="流式输出" description="实时显示 AI 回复"><Switch checked={ai.streamEnabled} onChange={(value) => updateAiConfig({ streamEnabled: value })} /></SettingField>
-      <SettingField label="联网搜索"><Switch checked={ai.webSearchEnabled} onChange={(value) => updateAiConfig({ webSearchEnabled: value })} /></SettingField>
       <SettingField label="用户偏好提示词">
         <textarea aria-label="用户偏好提示词" value={ai.customPreferencePrompt} onChange={(event) => updateAiConfig({ customPreferencePrompt: event.target.value })} placeholder="例如：回答更简洁；优先用中文。" rows={3} className="w-full resize-y rounded-[var(--gm-radius-control)] border border-gm-border-subtle bg-gm-surface px-3 py-2 text-body text-gm-text placeholder:text-gm-text-tertiary focus:border-gm-primary focus:outline-none" />
       </SettingField>
@@ -383,20 +359,8 @@ function WebAiSettings() {
       <SectionTitle>Embedding</SectionTitle>
       <div className="rounded-[var(--gm-radius-surface)] border border-gm-border bg-gm-surface-elevated p-3"><p className="text-caption text-gm-text-tertiary">Embedding 在 Web 端固定禁用。</p></div>
       <Sep />
-      <SectionTitle>Web 搜索</SectionTitle>
-      <SettingField label="搜索引擎">
-        <Select options={[{ key: 'tavily', label: 'Tavily' }, { key: 'serper', label: 'Serper（Google）' }, { key: 'brave', label: 'Brave Search' }, { key: 'custom', label: '自定义' }]} value={webSearch.provider} onChange={(value) => updateWebSearchConfig({ provider: value as WebSearchConfig['provider'] })} />
-      </SettingField>
-      {webSearch.provider === 'custom' && <SettingField label="API Base URL"><Input value={webSearch.customUrl || ''} onChange={(event) => updateWebSearchConfig({ customUrl: event.target.value })} placeholder="https://api.example.com/search" /></SettingField>}
-      <SettingField label="搜索 API Key"><ApiKeyInput ariaLabel="联网搜索 API Key" value={webSearch.apiKey} onChange={(event) => updateWebSearchConfig({ apiKey: event.target.value })} placeholder={webSearch.provider === 'tavily' ? 'tvly-...' : '...'} disabled={!runtime.unlocked} /></SettingField>
-      <div className="flex items-center gap-2 py-1">
-        <Button type="default" size="small" loading={searchTesting} onClick={() => void testSearch()}>测试连接</Button>
-        {searchTestResult && <span className={searchTestResult.ok ? 'text-caption text-gm-success' : 'text-caption text-gm-error'}>{searchTestResult.ok ? '连接成功' : searchTestResult.message || '连接失败'}</span>}
-      </div>
-      <SectionTitle>搜索超时</SectionTitle>
-      <SettingField label="请求超时" description="联网搜索请求最大等待时间">
-        <Select options={[{ key: '15000', label: '15 秒' }, { key: '30000', label: '30 秒' }, { key: '60000', label: '60 秒' }]} value={String(webSearch.timeout || DEFAULT_REQUEST_TIMEOUT_MS)} onChange={(value) => updateWebSearchConfig({ timeout: Number(value) })} />
-      </SettingField>
+      <SectionTitle>联网搜索</SectionTitle>
+      <div className="rounded-[var(--gm-radius-surface)] border border-gm-border bg-gm-surface-elevated p-3"><p className="text-caption text-gm-text-tertiary">联网搜索在 Web 端不可用，可在桌面端配置和使用。</p></div>
     </div>
   )
 }

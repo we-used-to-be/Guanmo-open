@@ -5,6 +5,7 @@ import { Button, Input, Switch } from 'animal-island-ui'
 import {
   AI_SHORTCUT_LABEL_MAX_LENGTH,
   AI_SHORTCUT_PROMPT_MAX_LENGTH,
+  isAiShortcutAvailable,
   type AiShortcutAction,
 } from '@/services/aiShortcutActions'
 import { useSettingsStore } from '@/stores/settingsStore'
@@ -24,6 +25,7 @@ function createActionId() {
 
 export function AiShortcutSettings() {
   const actions = useSettingsStore((state) => state.aiShortcutActions)
+  const visibleActions = actions.filter(isAiShortcutAvailable)
   const setActions = useSettingsStore((state) => state.setAiShortcutActions)
   const resetActions = useSettingsStore((state) => state.resetAiShortcutActions)
   const [draft, setDraft] = useState<ActionDraft | null>(null)
@@ -118,10 +120,12 @@ export function AiShortcutSettings() {
   }
 
   const moveAction = (fromIndex: number, toIndex: number) => {
-    if (fromIndex === toIndex || fromIndex < 0 || toIndex < 0 || toIndex >= actions.length) return
+    if (fromIndex === toIndex || fromIndex < 0 || toIndex < 0 || toIndex >= visibleActions.length) return
     const next = [...actions]
-    const [moved] = next.splice(fromIndex, 1)
-    next.splice(toIndex, 0, moved)
+    const from = next.findIndex((action) => action.id === visibleActions[fromIndex].id)
+    const to = next.findIndex((action) => action.id === visibleActions[toIndex].id)
+    const [moved] = next.splice(from, 1)
+    next.splice(to, 0, moved)
     setActions(next)
   }
 
@@ -153,12 +157,12 @@ export function AiShortcutSettings() {
       </div>
 
       <div className="space-y-2">
-        {actions.length === 0 && (
+        {visibleActions.length === 0 && (
           <div className="rounded-[var(--gm-radius-surface)] border border-dashed border-gm-border bg-gm-surface-elevated px-4 py-6 text-center text-caption text-gm-text-secondary">
             当前没有快捷操作，可新增操作或恢复默认列表。
           </div>
         )}
-        {actions.map((action, index) => (
+        {visibleActions.map((action, index) => (
           <div
             key={action.id}
             data-ai-shortcut-row={action.id}
@@ -177,7 +181,7 @@ export function AiShortcutSettings() {
               <button
                 type="button"
                 aria-label={`下移“${action.label}”`}
-                disabled={index === actions.length - 1}
+                disabled={index === visibleActions.length - 1}
                 className="flex h-5 w-6 items-center justify-center rounded-[var(--gm-radius-compact)] text-caption leading-none text-gm-text-tertiary transition-colors hover:bg-gm-surface-hover hover:text-gm-text disabled:cursor-not-allowed disabled:opacity-30"
                 onClick={() => moveAction(index, index + 1)}
               >

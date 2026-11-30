@@ -1145,6 +1145,8 @@ async function runAgentInternal({
     return {
       answer: needsInput.length
         ? '本轮缺少已授权的文件或选区，无法完成所需读取。请添加目标文件或选区后重试。'
+        : !eligibilityContext.desktop && hasBlockedTools
+          ? '网页版暂不支持本轮所需的文档读取或检索工具。请将需要的正文添加到对话中，或使用桌面版后重试。'
         : needsSpecificFile
           ? '本轮文件读取尚未确定唯一的具体 Markdown 文件。文件夹标签只限定读取边界，不会自动列出或选择文件；请明确指出要读取的文件后重试。'
           : '本轮未能完成所需的检索或读取，无法根据资料回答。请检查工具配置或授权后重试。',

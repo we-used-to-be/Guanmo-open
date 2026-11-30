@@ -8,6 +8,11 @@ export interface AiShortcutAction {
 export const AI_SHORTCUT_LABEL_MAX_LENGTH = 12
 export const AI_SHORTCUT_PROMPT_MAX_LENGTH = 1000
 
+export function isAiShortcutAvailable(action: AiShortcutAction): boolean {
+  return import.meta.env.MODE !== 'web'
+    || !['explain-with-context', 'web-search', 'knowledge-search', 'rewrite', 'format'].includes(action.id)
+}
+
 const DEFAULT_AI_SHORTCUT_ACTIONS: readonly AiShortcutAction[] = [
   { id: 'explain', label: '解释', prompt: '请解释这段内容', enabled: true },
   {
