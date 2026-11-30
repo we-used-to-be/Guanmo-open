@@ -417,7 +417,7 @@ for (const action of [
 ]) {
   let unsupported = false
   try { await action() } catch (error) { unsupported = (error as Error).name === 'UnsupportedCapabilityError' }
-  assert(unsupported, 'Web 版 AI、搜索和连接测试必须拒绝外部请求')
+  assert(unsupported, '桌面桥接不可用时不得回退到浏览器直连')
 }
 
 console.info('AI HTTP transport checks passed')

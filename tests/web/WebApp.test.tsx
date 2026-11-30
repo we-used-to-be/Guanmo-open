@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { webcrypto } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -6,9 +6,14 @@ import WebApp from '@/WebApp'
 import WebSettingsPage from '@/web/WebSettingsPage'
 import * as webAiClient from '@/web/webAiClient'
 import { useEditorStore } from '@/stores/editorStore'
+import { useChatStore } from '@/stores/chatStore'
+import { useAppStore } from '@/stores/appStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useToastStore } from '@/stores/toastStore'
-import { requestWebAiChat, resolveWebChatCompletionsUrl, testWebAiConnection } from '@/web/webAiClient'
+import { requestWebAiChat, resolveWebChatCompletionsUrl, resolveWebChatTarget, testWebAiConnection } from '@/web/webAiClient'
+import { OpenAICompatibleProvider } from '@/services/ai/providers/openaiCompatible'
+import { parseSSEStream } from '@/services/ai/stream'
+import { bindUnboundWebChatKey, cancelWebChatBinding, getWebSecretRuntimeState, persistWebApiKeys, setWebChatApiKeyForTarget, setWebSessionApiKeys, unlockWebApiKeys } from '@/web/webSecretRuntime'
 import {
   saveEncryptedWebApiKeys,
   unlockEncryptedWebApiKeys,
@@ -17,22 +22,139 @@ import {
 } from '@/web/webSecretStorage'
 
 beforeEach(() => {
-  localStorage.clear()
+  vi.stubEnv('MODE', 'web')
+  setWebSessionApiKeys({ chatApiKey: '', webSearchApiKey: '' })
   useToastStore.setState({ toasts: [], timers: new Map() })
   useSettingsStore.setState((state) => ({
     editor: { ...state.editor, autoSendAiShortcut: true, defaultOpenMode: 'preview' },
   }))
 })
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.unstubAllEnvs()
+})
+
+function configureWebChat(baseUrl: string, apiKey: string) {
+  const protocol = 'openai-chat'
+  useSettingsStore.setState((state) => ({ ai: { ...state.ai, protocol, baseUrl, apiKey } }))
+  setWebChatApiKeyForTarget(apiKey, resolveWebChatTarget(protocol, baseUrl))
+}
 
 describe('Web AI transport', () => {
+  it('错误响应体读取被取消时保留取消语义且不泄露异常内容', async () => {
+    configureWebChat('https://example.com/v1', 'anonymous-key-canary')
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(new ReadableStream({
+      pull(controller) { controller.error(new DOMException('anonymous-key-canary', 'AbortError')) },
+    }), { status: 403 })))
+    const error = await webAiClient.requestWebChatResponse('https://example.com/v1', { body: '{}' }).catch((value: unknown) => value)
+    expect(error).toMatchObject({ name: 'AbortError' })
+    expect(String(error)).not.toContain('anonymous-key-canary')
+  })
+  it('桌面 SSE 跳过异常结构并继续读取后续事件', async () => {
+    const chunks = []
+    for await (const chunk of parseSSEStream(new Response('data: null\n\ndata: {"choices":[{"delta":{"tool_calls":[null]}}]}\n\ndata: [DONE]\n\n'))) chunks.push(chunk)
+    expect(chunks[chunks.length - 1]).toMatchObject({ done: true })
+  })
+  it('共享 SSE 解析器默认保留桌面端对畸形事件的容错', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const chunks = []
+      for await (const chunk of parseSSEStream(new Response(
+        'data: invalid anonymous-key-canary {\n\ndata: [DONE]\n\n',
+        { status: 200 },
+      ))) chunks.push(chunk)
+      expect(chunks[chunks.length - 1]).toMatchObject({ done: true })
+      expect(JSON.stringify(warn.mock.calls)).not.toContain('anonymous-key-canary')
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
+  it('网页聊天限制响应大小并拒绝非安全 API 地址', async () => {
+    const previous = useSettingsStore.getState().ai
+    const config = { ...previous, baseUrl: 'https://example.com/v1', apiKey: 'session-key' }
+    useSettingsStore.setState({ ai: config })
+    setWebChatApiKeyForTarget(config.apiKey, resolveWebChatTarget(config.protocol, config.baseUrl))
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('oversize', { headers: { 'content-length': String(2 * 1024 * 1024 + 1) } })))
+    try {
+      await expect(webAiClient.requestWebChatResponse(config.baseUrl, {})).rejects.toThrow('API 响应过大')
+      useSettingsStore.setState({ ai: { ...config, baseUrl: 'http://example.com/v1' } })
+      await expect(webAiClient.requestWebChatResponse('http://example.com/v1', {})).rejects.toThrow('Web 端仅允许 HTTPS')
+    } finally {
+      useSettingsStore.setState({ ai: previous })
+    }
+  })
+
+  it.each([false, true])('普通聊天使用浏览器配置和密钥发送，流式=%s', async (streaming) => {
+    const previous = useSettingsStore.getState().ai
+    const config = { ...previous, baseUrl: 'https://example.com/v1', apiKey: 'session-key', chatModel: 'test-model' }
+    useSettingsStore.setState({ ai: config })
+    setWebChatApiKeyForTarget(config.apiKey, resolveWebChatTarget(config.protocol, config.baseUrl))
+    const payload = streaming
+      ? 'data: {"choices":[{"delta":{"content":"回答内容"}}]}\n\ndata: [DONE]\n\n'
+      : JSON.stringify({ id: 'anonymous', choices: [{ message: { content: '回答内容' } }] })
+    const fetchMock = vi.fn().mockImplementation(() => Promise.resolve(new Response(payload, { status: 200 })))
+    vi.stubGlobal('fetch', fetchMock)
+    try {
+      const provider = new OpenAICompatibleProvider(config)
+      const request = { messages: [{ role: 'user' as const, content: '你好' }] }
+      if (streaming) {
+        const chunks = []
+        for await (const chunk of provider.streamChat(request)) chunks.push(chunk.content)
+        expect(chunks.join('')).toBe('回答内容')
+      } else {
+        expect((await provider.chat(request)).content).toBe('回答内容')
+      }
+      const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit]
+      expect(url).toBe('https://example.com/v1/chat/completions')
+      expect(new Headers(init.headers).get('Authorization')).toBe('Bearer session-key')
+      expect(JSON.parse(String(init.body)).messages).toEqual(request.messages)
+      expect(init.redirect).toBe('error')
+      useSettingsStore.setState({ ai: { ...config, chatModel: 'second-model' } })
+      const secondProvider = new OpenAICompatibleProvider({ ...config, chatModel: 'second-model' })
+      if (streaming) {
+        for await (const _chunk of secondProvider.streamChat(request)) { /* consume */ }
+      } else {
+        await secondProvider.chat(request)
+      }
+      const [, secondInit] = fetchMock.mock.calls[1] as [string, RequestInit]
+      expect(JSON.parse(String(secondInit.body)).model).toBe('second-model')
+      useSettingsStore.setState({ ai: { ...config, baseUrl: 'https://other.example/v1' } })
+      await expect(provider.chat(request)).rejects.toThrow('AI 配置已变更')
+      expect(fetchMock).toHaveBeenCalledTimes(2)
+    } finally {
+      useSettingsStore.setState({ ai: previous })
+    }
+  })
+
   it('只允许 HTTPS 或本机回环 HTTP 地址', () => {
     expect(resolveWebChatCompletionsUrl('https://api.openai.com/v1')).toBe('https://api.openai.com/v1/chat/completions')
     expect(resolveWebChatCompletionsUrl('http://localhost:11434/v1')).toBe('http://localhost:11434/v1/chat/completions')
     expect(() => resolveWebChatCompletionsUrl('http://example.com/v1')).toThrow('仅允许 HTTPS')
   })
 
+  it('本机模型无 API Key 时仍允许聊天', async () => {
+    const previous = useSettingsStore.getState().ai
+    const config = { ...previous, protocol: 'openai-chat' as const, baseUrl: 'http://localhost:11434/v1', apiKey: '', chatModel: 'local-model' }
+    useSettingsStore.setState({ ai: config })
+    setWebChatApiKeyForTarget('', resolveWebChatTarget(config.protocol, config.baseUrl))
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      id: 'anonymous', choices: [{ message: { content: '本机回复' } }],
+    }), { status: 200 }))
+    vi.stubGlobal('fetch', fetchMock)
+    try {
+      const provider = new OpenAICompatibleProvider(config)
+      await expect(provider.chat({ messages: [{ role: 'user', content: '你好' }] })).resolves.toMatchObject({ content: '本机回复' })
+      const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit]
+      expect(url).toBe('http://localhost:11434/v1/chat/completions')
+      expect(new Headers(init.headers).has('Authorization')).toBe(false)
+    } finally {
+      useSettingsStore.setState({ ai: previous })
+    }
+  })
+
   it('通过 OpenAI-compatible Chat Completions 发送请求', async () => {
+    configureWebChat('https://example.com/v1', 'secret-key')
     const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
       choices: [{ message: { content: '回答内容' } }],
     }), { status: 200, headers: { 'content-type': 'application/json' } }))
@@ -57,7 +179,10 @@ describe('Web AI transport', () => {
   })
 
   it('Web 连通性测试直接使用浏览器 fetch 并返回成功', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(new Response('{}', { status: 200 }))
+    configureWebChat('https://example.com/v1', 'secret-key')
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      id: 'anonymous', choices: [{ message: { content: '回复' } }],
+    }), { status: 200 }))
     vi.stubGlobal('fetch', fetchMock)
 
     await expect(testWebAiConnection({
@@ -87,6 +212,7 @@ describe('Web AI transport', () => {
     [400, 'bad_request', '请求参数被拒绝，可能是模型名称不支持'],
     [422, 'bad_request', '请求参数被拒绝，可能是模型名称不支持'],
   ])('连通性测试映射 HTTP %s', async (status, error, message) => {
+    configureWebChat('https://example.com/v1', 'secret-key')
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('', { status })))
 
     await expect(testWebAiConnection({
@@ -98,6 +224,7 @@ describe('Web AI transport', () => {
   })
 
   it('连通性测试区分超时和浏览器网络/CORS 失败', async () => {
+    configureWebChat('https://example.com/v1', 'secret-key')
     vi.useFakeTimers()
     const fetchMock = vi.fn((_input: string, init: RequestInit) => new Promise<Response>((_resolve, reject) => {
       init.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')), { once: true })
@@ -125,9 +252,104 @@ describe('Web AI transport', () => {
       message: '网络连接失败：API 请求失败，请确认地址可访问且服务允许浏览器跨域请求',
     })
   })
+
+  it('地址切换时阻止旧 Key 外发，切回绑定地址后恢复可用', async () => {
+    configureWebChat('https://first.example/v1', 'anonymous-key-canary')
+    const previous = useSettingsStore.getState().ai
+    const providerConfig = { ...previous, baseUrl: 'https://second.example/v1' }
+    useSettingsStore.setState({ ai: providerConfig })
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      id: 'anonymous', choices: [{ message: { content: '回复' } }],
+    }), { status: 200 }))
+    vi.stubGlobal('fetch', fetchMock)
+    const provider = new OpenAICompatibleProvider(providerConfig)
+    await expect(provider.chat({ messages: [{ role: 'user', content: 'anonymous' }] })).rejects.toThrow('尚未绑定当前服务地址')
+    await expect(testWebAiConnection({
+      baseUrl: providerConfig.baseUrl,
+      apiKey: providerConfig.apiKey,
+      model: providerConfig.chatModel,
+      timeoutMs: 5_000,
+    })).resolves.toMatchObject({ ok: false, error: 'bad_request' })
+    expect(fetchMock).not.toHaveBeenCalled()
+
+    useSettingsStore.setState({ ai: previous })
+    await expect(new OpenAICompatibleProvider(previous).chat({ messages: [{ role: 'user', content: 'anonymous' }] })).resolves.toMatchObject({ content: '回复' })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('恢复出的不同 Key 即使服务地址相同也不会外发', async () => {
+    configureWebChat('https://example.com/v1', 'bound-key')
+    useSettingsStore.setState((state) => ({ ai: { ...state.ai, apiKey: 'restored-key' } }))
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      id: 'anonymous', choices: [{ message: { content: '不应请求' } }],
+    }), { status: 200 }))
+    vi.stubGlobal('fetch', fetchMock)
+    const provider = new OpenAICompatibleProvider(useSettingsStore.getState().ai)
+    await expect(provider.chat({ messages: [{ role: 'user', content: 'anonymous' }] })).rejects.toThrow('尚未绑定当前服务地址')
+    await expect(testWebAiConnection({
+      baseUrl: 'https://example.com/v1',
+      apiKey: 'restored-key',
+      model: 'test-model',
+      timeoutMs: 5_000,
+    })).resolves.toMatchObject({ ok: false, error: 'bad_request' })
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it.each([false, true])('HTTP 错误回显 Key 时不会进入聊天错误，流式=%s', async (streaming) => {
+    configureWebChat('https://example.com/v1', 'anonymous-key-canary')
+    const config = useSettingsStore.getState().ai
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      error: { message: 'Invalid key anonymous-key-canary' },
+    }), { status: 403 })))
+    const provider = new OpenAICompatibleProvider(config)
+    const request = { messages: [{ role: 'user' as const, content: 'anonymous' }] }
+    const result = streaming
+      ? (async () => { for await (const _chunk of provider.streamChat(request)) { /* consume */ } })()
+      : provider.chat(request)
+    await expect(result).rejects.toThrow(/API 请求失败/)
+    await expect(result).rejects.not.toThrow('anonymous-key-canary')
+  })
+
+  it('无效 JSON 的解析错误不包含响应正文', async () => {
+    configureWebChat('https://example.com/v1', 'anonymous-key-canary')
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('invalid anonymous-key-canary {', { status: 200 })))
+    const provider = new OpenAICompatibleProvider(useSettingsStore.getState().ai)
+    const error = await provider.chat({ messages: [{ role: 'user', content: 'anonymous' }] }).catch((value: unknown) => value)
+    expect(error).toHaveProperty('message', expect.stringContaining('API 返回了无效 JSON'))
+    expect(String(error)).not.toContain('anonymous-key-canary')
+  })
+
+  it('异常 SSE 返回固定提示且不把响应正文写入日志', async () => {
+    configureWebChat('https://example.com/v1', 'anonymous-key-canary')
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(
+      'data: invalid anonymous-key-canary {\n\ndata: [DONE]\n\n',
+      { status: 200 },
+    )))
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const provider = new OpenAICompatibleProvider(useSettingsStore.getState().ai)
+    try {
+      const result = (async () => { for await (const _chunk of provider.streamChat({ messages: [{ role: 'user', content: 'anonymous' }] })) { /* consume */ } })()
+      await expect(result).rejects.toThrow('API 返回了无效 SSE 响应')
+      await expect(result).rejects.not.toThrow('anonymous-key-canary')
+      expect(JSON.stringify(warn.mock.calls)).not.toContain('anonymous-key-canary')
+    } finally {
+      warn.mockRestore()
+    }
+  })
 })
 
 describe('Web API Key 加密存储', () => {
+  it('取消进行中的旧版加密绑定保留原记录', async () => {
+    vi.stubGlobal('crypto', webcrypto)
+    await saveEncryptedWebApiKeys({ chatApiKey: 'legacy-key', webSearchApiKey: '' }, 'password')
+    await unlockWebApiKeys('password')
+    const original = localStorage.getItem(WEB_API_KEY_STORAGE_KEY)
+    const binding = bindUnboundWebChatKey(resolveWebChatTarget('openai-chat', 'https://example.com/v1'), 'password')
+    cancelWebChatBinding()
+    await expect(binding).rejects.toThrow('绑定已取消或 Key 已变更')
+    expect(localStorage.getItem(WEB_API_KEY_STORAGE_KEY)).toBe(original)
+    expect(getWebSecretRuntimeState().needsChatBinding).toBe(true)
+  })
   it('用一个密码加密两把 Key，正确密码同时解锁且错误密码失败', async () => {
     vi.stubGlobal('crypto', webcrypto)
     await saveEncryptedWebApiKeys({ chatApiKey: 'sk-chat-secret', webSearchApiKey: 'sk-search-secret' }, 'local-password')
@@ -158,9 +380,126 @@ describe('Web API Key 加密存储', () => {
       webSearchApiKey: '',
     })
   })
+
+  it('旧版加密 Key 绑定前不可用，确认时校验原密码并迁移目标', async () => {
+    vi.stubGlobal('crypto', webcrypto)
+    localStorage.setItem(WEB_API_KEY_STORAGE_KEY, JSON.stringify({
+      version: 1,
+      iterations: 600_000,
+      salt: 'BwcHBwcHBwcHBwcHBwcHBw==',
+      iv: 'CQkJCQkJCQkJCQkJ',
+      ciphertext: 'MvSm5QiMgBEPOld1zdHohHo8ulBrTnUmUK2CSlTw/tC9qRo=',
+    }))
+    const original = localStorage.getItem(WEB_API_KEY_STORAGE_KEY)
+    await expect(unlockWebApiKeys('wrong-password')).rejects.toThrow('密码不正确')
+    await unlockWebApiKeys('legacy-password')
+    expect(getWebSecretRuntimeState().needsChatBinding).toBe(true)
+    await expect(bindUnboundWebChatKey('openai-chat:https://example.com/v1/chat/completions', 'wrong-password'))
+      .rejects.toThrow('密码不正确或 API Key 已变更')
+    expect(localStorage.getItem(WEB_API_KEY_STORAGE_KEY)).toBe(original)
+
+    const target = resolveWebChatTarget('openai-chat', 'https://example.com/v1')
+    await bindUnboundWebChatKey(target, 'legacy-password')
+    expect(getWebSecretRuntimeState().needsChatBinding).toBe(false)
+    await expect(unlockEncryptedWebApiKeys('legacy-password')).resolves.toEqual({
+      chatApiKey: 'sk-legacy-anonymous',
+      webSearchApiKey: '',
+      chatApiTarget: target,
+    })
+  })
+
+  it('明文旧 Key 绑定写入失败时保留旧记录，成功后写入目标', async () => {
+    await persistWebApiKeys({ chatApiKey: 'legacy-key', webSearchApiKey: 'search-key' }, 'plaintext')
+    expect(getWebSecretRuntimeState().needsChatBinding).toBe(true)
+    const original = localStorage.getItem(WEB_PLAINTEXT_API_KEYS_STORAGE_KEY)
+    const originalSetItem = Storage.prototype.setItem
+    const setItemSpy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (key: string, value: string) {
+      if (key === WEB_PLAINTEXT_API_KEYS_STORAGE_KEY) throw new Error('write denied')
+      return originalSetItem.call(this, key, value)
+    })
+    const target = resolveWebChatTarget('openai-chat', 'https://example.com/v1')
+    try {
+      await expect(bindUnboundWebChatKey(target)).rejects.toThrow('浏览器不允许保存 API Key')
+      expect(localStorage.getItem(WEB_PLAINTEXT_API_KEYS_STORAGE_KEY)).toBe(original)
+      expect(getWebSecretRuntimeState().needsChatBinding).toBe(true)
+    } finally {
+      setItemSpy.mockRestore()
+    }
+    await bindUnboundWebChatKey(target)
+    expect(getWebSecretRuntimeState().needsChatBinding).toBe(false)
+    expect(JSON.parse(localStorage.getItem(WEB_PLAINTEXT_API_KEYS_STORAGE_KEY) || '{}')).toMatchObject({ chatApiTarget: target })
+  })
 })
 
 describe('WebApp', () => {
+  it('网页对话发送消息并显示回复，默认不发送打开的文档正文', async () => {
+    const user = userEvent.setup()
+    const previousScrollTo = HTMLElement.prototype.scrollTo
+    HTMLElement.prototype.scrollTo = vi.fn()
+    const originalAi = useSettingsStore.getState().ai
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      id: 'response', choices: [{ message: { content: '匿名回复' } }],
+    }), { status: 200 }))
+    vi.stubGlobal('fetch', fetchMock)
+    useAppStore.getState().closeAiPanel()
+    const { unmount } = render(<WebApp />)
+    try {
+      act(() => {
+        useSettingsStore.getState().updateAiConfig({ baseUrl: 'https://example.com/v1', apiKey: 'session-key', chatModel: 'test-model', streamEnabled: false })
+        setWebChatApiKeyForTarget('session-key', resolveWebChatTarget('openai-chat', 'https://example.com/v1'))
+        useEditorStore.getState().addTab('webfs://anon/private.md', 'private.md', '不应发送的匿名正文')
+      })
+      await user.click(screen.getByRole('button', { name: /打开 AI 助手/ }))
+      const input = await screen.findByPlaceholderText('输入消息... (Enter 发送)', {}, { timeout: 30000 })
+      await user.type(input, '你好')
+      await user.click(screen.getByRole('button', { name: '发送' }))
+      expect(await screen.findByText('匿名回复', {}, { timeout: 30000 })).toBeInTheDocument()
+      expect(fetchMock).toHaveBeenCalled()
+      const sent = fetchMock.mock.calls.map(([, init]) => String((init as RequestInit).body)).join('\n')
+      expect(sent).toContain('你好')
+      expect(sent).not.toContain('不应发送的匿名正文')
+      await waitFor(() => expect(useChatStore.getState().streaming).toBe(false), { timeout: 30000 })
+      fetchMock.mockClear()
+      act(() => useChatStore.getState().addContextTag({ type: 'selection', title: '选区', filePath: 'webfs://anon/private.md', content: '匿名', preview: '匿名' }))
+      await user.type(input, '翻译')
+      await user.click(screen.getByRole('button', { name: '发送' }))
+      await waitFor(() => expect(fetchMock).toHaveBeenCalled(), { timeout: 15000 })
+      const selectionRequest = fetchMock.mock.calls.map(([, init]) => String((init as RequestInit).body)).join('\n')
+      expect(selectionRequest).toContain('匿名')
+      expect(selectionRequest).not.toContain('不应发送的匿名正文')
+      await waitFor(() => expect(useChatStore.getState().streaming).toBe(false), { timeout: 15000 })
+
+      fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({
+        error: { message: 'Invalid key anonymous-key-canary' },
+      }), { status: 403 }))
+      await user.type(input, '再次测试')
+      await user.click(screen.getByRole('button', { name: '发送' }))
+      expect(await screen.findByText(/API 请求失败/)).toBeInTheDocument()
+      expect(document.body.textContent).not.toContain('anonymous-key-canary')
+      expect(JSON.stringify(useChatStore.getState().timeline)).not.toContain('anonymous-key-canary')
+
+      act(() => useSettingsStore.getState().updateAiConfig({ streamEnabled: true }))
+      fetchMock.mockResolvedValueOnce(new Response(
+        'data: invalid anonymous-key-canary {\n\ndata: [DONE]\n\n',
+        { status: 200 },
+      ))
+      await user.type(input, '测试异常流')
+      await user.click(screen.getByRole('button', { name: '发送' }))
+      expect(await screen.findByText(/API 返回了无效 SSE 响应/)).toBeInTheDocument()
+      expect(document.body.textContent).not.toContain('anonymous-key-canary')
+      expect(JSON.stringify(useChatStore.getState().timeline)).not.toContain('anonymous-key-canary')
+      expect(JSON.stringify(warn.mock.calls)).not.toContain('anonymous-key-canary')
+    } finally {
+      warn.mockRestore()
+      unmount()
+      useAppStore.getState().closeAiPanel()
+      await new Promise((resolve) => setTimeout(resolve, 50))
+      HTMLElement.prototype.scrollTo = previousScrollTo
+      useSettingsStore.setState({ ai: originalAi })
+    }
+  }, 90000)
+
   it('设置页的 AI 测试连接调用 Web 专用测试函数', async () => {
     const user = userEvent.setup()
     const testSpy = vi.spyOn(webAiClient, 'testWebAiConnection').mockResolvedValue({ ok: true })
@@ -266,6 +605,30 @@ describe('WebApp', () => {
 
     expect(screen.getByLabelText('对话 API 地址')).toHaveValue('https://api.openai.com/v1')
     expect(screen.getByLabelText('对话模型')).toHaveValue('gpt-6-luna')
+  })
+
+  it('取消旧版 Key 绑定后继续阻止对话请求', async () => {
+    const user = userEvent.setup()
+    useSettingsStore.setState((state) => ({ ai: { ...state.ai, baseUrl: 'https://example.com/v1', apiKey: 'legacy-key' } }))
+    await persistWebApiKeys({ chatApiKey: 'legacy-key', webSearchApiKey: '' }, 'plaintext')
+    const fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+    render(<WebSettingsPage />)
+
+    expect(screen.getByRole('dialog', { name: '确认旧版对话 Key 的服务地址' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '稍后' }))
+    expect(screen.queryByRole('dialog', { name: '确认旧版对话 Key 的服务地址' })).not.toBeInTheDocument()
+    expect(screen.getByText('旧版对话 Key 尚未绑定服务地址，发送和连接测试会被阻止。')).toBeInTheDocument()
+    expect(getWebSecretRuntimeState().needsChatBinding).toBe(true)
+    await expect(testWebAiConnection({
+      baseUrl: 'https://example.com/v1',
+      apiKey: 'legacy-key',
+      model: 'test-model',
+      timeoutMs: 5_000,
+    })).resolves.toMatchObject({ ok: false, error: 'bad_request' })
+    expect(fetchMock).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('button', { name: '确认服务地址' }))
+    expect(screen.getByRole('dialog', { name: '确认旧版对话 Key 的服务地址' })).toBeInTheDocument()
   })
 
   it('明文 LocalStorage 必须经过风险确认后才保存双 Key', async () => {

@@ -78,6 +78,9 @@ export class OpenAICompatibleProvider implements AiProvider {
   }
 
   private fetch(operation: 'chat' | 'models' | 'embedding', init: { body?: string; signal?: AbortSignal; timeoutMs?: number }): Promise<Response> {
+    if (import.meta.env?.MODE === 'web' && this.kind === 'chat' && operation === 'chat') {
+      return import('@/web/webAiClient').then(({ requestWebChatResponse }) => requestWebChatResponse(this.config.baseUrl, init))
+    }
     const connection: ApiConnection = this.kind === 'embedding' || operation === 'embedding'
       ? embeddingConnection(this.kind === 'embedding' ? { ...this.config.embedding, baseUrl: this.config.baseUrl } : this.config.embedding)
       : chatConnection(this.config)
@@ -219,6 +222,7 @@ export class OpenAICompatibleProvider implements AiProvider {
     }
 
     const abort = this.createAbortContext(request.signal)
+    const strictSseErrors = import.meta.env?.MODE === 'web' && this.kind === 'chat'
 
     try {
       const res = await this.fetch('chat', {
@@ -240,7 +244,7 @@ export class OpenAICompatibleProvider implements AiProvider {
           })
           if (retryRes.ok) {
             abort.refreshTimeout()
-            for await (const chunk of parseSSEStream(retryRes)) {
+            for await (const chunk of parseSSEStream(retryRes, { strictErrors: strictSseErrors })) {
               abort.refreshTimeout()
               yield chunk
             }
@@ -251,7 +255,7 @@ export class OpenAICompatibleProvider implements AiProvider {
       }
 
       abort.refreshTimeout()
-      for await (const chunk of parseSSEStream(res)) {
+      for await (const chunk of parseSSEStream(res, { strictErrors: strictSseErrors })) {
         abort.refreshTimeout()
         yield chunk
       }

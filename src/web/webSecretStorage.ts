@@ -8,6 +8,7 @@ const additionalData = encoder.encode('guanmo:web-api-key:v1')
 export interface WebApiSecrets {
   chatApiKey: string
   webSearchApiKey: string
+  chatApiTarget?: string
 }
 
 interface EncryptedSecret {
@@ -65,7 +66,11 @@ function parsePlaintextSecrets(raw: string): WebApiSecrets | null {
   try {
     const value = JSON.parse(raw) as Partial<PlaintextSecretsV1> | null
     if (!value || value.version !== 1 || typeof value.chatApiKey !== 'string' || typeof value.webSearchApiKey !== 'string') return null
-    return { chatApiKey: value.chatApiKey, webSearchApiKey: value.webSearchApiKey }
+    return {
+      chatApiKey: value.chatApiKey,
+      webSearchApiKey: value.webSearchApiKey,
+      ...(typeof value.chatApiTarget === 'string' ? { chatApiTarget: value.chatApiTarget } : {}),
+    }
   } catch {
     return null
   }
@@ -97,7 +102,7 @@ export function savePlaintextWebApiKeys(secrets: WebApiSecrets): void {
   }
 }
 
-export async function saveEncryptedWebApiKeys(secrets: WebApiSecrets, password: string): Promise<void> {
+export async function saveEncryptedWebApiKeys(secrets: WebApiSecrets, password: string, shouldSave?: () => boolean): Promise<void> {
   const salt = crypto.getRandomValues(new Uint8Array(16))
   const iv = crypto.getRandomValues(new Uint8Array(12))
   const key = await deriveKey(password, salt, ITERATIONS)
@@ -113,6 +118,7 @@ export async function saveEncryptedWebApiKeys(secrets: WebApiSecrets, password: 
     iv: toBase64(iv),
     ciphertext: toBase64(new Uint8Array(ciphertext)),
   }
+  if (shouldSave && !shouldSave()) throw new Error('绑定已取消或 Key 已变更')
   try {
     localStorage.setItem(WEB_API_KEY_STORAGE_KEY, JSON.stringify(payload))
   } catch {
@@ -141,7 +147,11 @@ export async function unlockEncryptedWebApiKeys(password: string): Promise<WebAp
     if (payload.version === 1) return { chatApiKey: plaintext, webSearchApiKey: '' }
     const secrets = JSON.parse(plaintext) as Partial<WebApiSecrets> | null
     if (!secrets || typeof secrets.chatApiKey !== 'string' || typeof secrets.webSearchApiKey !== 'string') throw new Error()
-    return { chatApiKey: secrets.chatApiKey, webSearchApiKey: secrets.webSearchApiKey }
+    return {
+      chatApiKey: secrets.chatApiKey,
+      webSearchApiKey: secrets.webSearchApiKey,
+      ...(typeof secrets.chatApiTarget === 'string' ? { chatApiTarget: secrets.chatApiTarget } : {}),
+    }
   } catch {
     throw new Error('本地密码不正确或加密数据已损坏')
   }

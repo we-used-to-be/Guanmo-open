@@ -9,7 +9,7 @@ import { AiShortcutSettings } from '@/features/settings/AiShortcutSettings'
 import { AI_ASSISTANT_FONT_SIZES, useSettingsStore } from '@/stores/settingsStore'
 import { useChatStore } from '@/stores/chatStore'
 import { SHORTCUTS, findShortcutConflicts } from '@/services/shortcuts'
-import { testWebAiConnection } from '@/web/webAiClient'
+import { resolveWebChatCompletionsUrl, resolveWebChatTarget, testWebAiConnection } from '@/web/webAiClient'
 import { AI_CHAT_PRESETS } from '@/services/ai/types'
 import type { ChatProtocol, ValidateResult } from '@/services/ai/types'
 import { testWebSearchConnection, updateSearchConfig } from '@/services/webSearch'
@@ -20,9 +20,12 @@ import { requestProductTour } from '@/features/productTour/productTourEvents'
 import { MAX_QUOTE_FILE_BYTES, parseQuotes } from '@/services/statusQuotes'
 import {
   clearWebApiKeys,
+  bindUnboundWebChatKey,
+  cancelWebChatBinding,
   getWebSecretRuntimeState,
   persistWebApiKeys,
   setWebSessionApiKeys,
+  setWebChatApiKeyForTarget,
   subscribeWebSecretRuntime,
   unlockWebApiKeys,
 } from '@/web/webSecretRuntime'
@@ -77,17 +80,26 @@ function WebApiKeySettings() {
   const [password, setPassword] = useState('')
   const [message, setMessage] = useState('')
   const [showWarning, setShowWarning] = useState(false)
+  const [showLegacyBinding, setShowLegacyBinding] = useState(runtime.needsChatBinding)
+  const ai = useSettingsStore((state) => state.ai)
+  let legacyTarget: string | null = null
+  try {
+    legacyTarget = resolveWebChatTarget(ai.protocol, ai.baseUrl)
+  } catch {
+    legacyTarget = null
+  }
 
   useEffect(() => {
     if (runtime.unlocked) {
       useSettingsStore.getState().applyWebRuntimeApiKeys({ chatApiKey: runtime.chatApiKey, webSearchApiKey: runtime.webSearchApiKey })
     }
     setMode(runtime.mode)
-  }, [runtime.chatApiKey, runtime.webSearchApiKey, runtime.mode, runtime.unlocked])
+    if (runtime.needsChatBinding) setShowLegacyBinding(true)
+  }, [runtime.chatApiKey, runtime.webSearchApiKey, runtime.mode, runtime.unlocked, runtime.needsChatBinding])
 
   const save = async () => {
     setMessage('')
-    const secrets: WebApiSecrets = { chatApiKey, webSearchApiKey }
+    const secrets: WebApiSecrets = { chatApiKey, webSearchApiKey, chatApiTarget: runtime.chatApiTarget }
     try {
       if (mode === 'session') setWebSessionApiKeys(secrets)
       else if (mode === 'plaintext') {
@@ -106,7 +118,7 @@ function WebApiKeySettings() {
   const confirmPlaintextSave = async () => {
     setShowWarning(false)
     try {
-      await persistWebApiKeys({ chatApiKey, webSearchApiKey }, 'plaintext')
+      await persistWebApiKeys({ chatApiKey, webSearchApiKey, chatApiTarget: runtime.chatApiTarget }, 'plaintext')
       setMessage('已保存')
     } catch (error) {
       setMessage((error as Error).message || '保存失败')
@@ -116,10 +128,27 @@ function WebApiKeySettings() {
   const unlock = async () => {
     try {
       await unlockWebApiKeys(password)
-      setPassword('')
-      setMessage('已解锁')
+      if (getWebSecretRuntimeState().needsChatBinding) {
+        setShowLegacyBinding(true)
+        setMessage('旧版对话 Key 需要确认服务地址')
+      } else {
+        setPassword('')
+        setMessage('已解锁')
+      }
     } catch (error) {
       setMessage((error as Error).message || '解锁失败')
+    }
+  }
+
+  const confirmLegacyBinding = async () => {
+    if (!legacyTarget) return
+    try {
+      await bindUnboundWebChatKey(legacyTarget, runtime.mode === 'encrypted' ? password : undefined)
+      setPassword('')
+      setShowLegacyBinding(false)
+      setMessage('旧版对话 Key 已绑定当前服务地址')
+    } catch (error) {
+      setMessage((error as Error).message || '绑定失败')
     }
   }
 
@@ -128,6 +157,10 @@ function WebApiKeySettings() {
       <div className="mb-2 text-body font-semibold text-gm-text">Web API Key</div>
       <p className="mb-2 text-caption text-gm-text-tertiary">API Key 仍在下方对话 API / 搜索 API 配置中填写；此处只选择保存方式。文档正文默认不会发送。</p>
       <p className="mb-3 text-caption text-gm-text-secondary">浏览器运行期间，恶意脚本可能读取或使用 API Key；密码加密保存不能消除这一风险。建议使用专用、低额度、可随时撤销的 Key，并在供应商后台设置消费上限。</p>
+      {runtime.needsChatBinding && !showLegacyBinding && <div className="mb-3 flex items-center justify-between gap-3 rounded-md bg-gm-warning/10 px-3 py-2 text-caption text-gm-text-secondary">
+        <span>旧版对话 Key 尚未绑定服务地址，发送和连接测试会被阻止。</span>
+        <Button type="default" size="small" onClick={() => setShowLegacyBinding(true)}>确认服务地址</Button>
+      </div>}
       {!runtime.unlocked && (
         <div className="mb-2 flex gap-2">
           <Input aria-label="本地密码" type="password" value={password} onChange={(event) => setPassword(event.target.value)} placeholder="输入密码解锁已保存的 Key" />
@@ -157,6 +190,19 @@ function WebApiKeySettings() {
             <div className="mt-4 flex justify-end gap-2">
               <Button type="text" size="small" onClick={() => setShowWarning(false)}>取消</Button>
               <Button type="primary" size="small" onClick={() => void confirmPlaintextSave()}>仍然保存</Button>
+            </div>
+          </div>
+        </div>
+      )}
+      {showLegacyBinding && runtime.needsChatBinding && (
+        <div className="gm-settings-mask fixed inset-0 z-[1200] flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="web-key-binding-title">
+          <div className="gm-settings-modal w-full max-w-md rounded-[var(--gm-radius-floating)] border border-gm-border bg-gm-surface p-5 shadow-lg">
+            <h3 id="web-key-binding-title" className="text-body font-semibold text-gm-text">确认旧版对话 Key 的服务地址</h3>
+            <p className="mt-2 break-all text-caption text-gm-text-secondary">{legacyTarget ? resolveWebChatCompletionsUrl(ai.baseUrl) : '请先填写有效的 HTTPS 或本机回环 API 地址。'}</p>
+            {runtime.mode === 'encrypted' && <Input aria-label="本地密码" type="password" value={password} onChange={(event) => setPassword(event.target.value)} placeholder="输入刚才用于解锁的本地密码" />}
+            <div className="mt-4 flex justify-end gap-2">
+              <Button type="text" size="small" onClick={() => { cancelWebChatBinding(); setShowLegacyBinding(false); setPassword('') }}>稍后</Button>
+              <Button type="primary" size="small" onClick={() => void confirmLegacyBinding()} disabled={!legacyTarget || (runtime.mode === 'encrypted' && !password)}>确认绑定</Button>
             </div>
           </div>
         </div>
@@ -293,7 +339,12 @@ function WebAiSettings() {
         <Input aria-label="对话 API 地址" value={ai.baseUrl} onChange={(event) => updateAiConfig({ baseUrl: event.target.value })} placeholder="https://api.openai.com/v1" />
       </SettingField>
       <SettingField label="API Key" description="填写后在顶部选择保存方式">
-        <ApiKeyInput ariaLabel="对话 API Key" value={ai.apiKey} onChange={(event) => updateAiConfig({ apiKey: event.target.value })} placeholder="sk-..." disabled={!runtime.unlocked} />
+        <ApiKeyInput ariaLabel="对话 API Key" value={ai.apiKey} onChange={(event) => {
+          let target: string | undefined
+          try { target = resolveWebChatTarget(ai.protocol, ai.baseUrl) } catch { target = undefined }
+          setWebChatApiKeyForTarget(event.target.value, target)
+          updateAiConfig({ apiKey: event.target.value })
+        }} placeholder="sk-..." disabled={!runtime.unlocked} />
       </SettingField>
       <SettingField label="对话模型">
         <Input aria-label="对话模型" value={ai.chatModel} onChange={(event) => updateAiConfig({ chatModel: event.target.value })} placeholder="gpt-4o-mini" />
