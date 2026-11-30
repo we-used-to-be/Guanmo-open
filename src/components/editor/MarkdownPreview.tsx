@@ -787,10 +787,11 @@ export const MarkdownPreview = memo(forwardRef(function MarkdownPreview({
           patch.replacementStart, patch.replacementEnd, patch.replacementLength)
         : undefined
       const mappedSourceBlock = typeof mappedSourceOffset === 'number' ? findBlockIndexByOffset(model, mappedSourceOffset) : -1
+      const orderedMapping = [...mapping.entries()].sort(([a], [b]) => a - b)
       const anchorNewIndex = anchor
         ? (!inlinePatch && mappedSourceBlock >= 0 ? mappedSourceBlock : mapping.get(anchor.blockIndex))
-          ?? [...mapping.entries()].find(([oldIndex]) => oldIndex > anchor.blockIndex)?.[1]
-          ?? [...mapping.entries()].reverse().find(([oldIndex]) => oldIndex < anchor.blockIndex)?.[1]
+          ?? orderedMapping.find(([oldIndex]) => oldIndex > anchor.blockIndex)?.[1]
+          ?? orderedMapping.reverse().find(([oldIndex]) => oldIndex < anchor.blockIndex)?.[1]
         : undefined
       const anchorBlock = typeof anchorNewIndex === 'number' ? model.blocks[anchorNewIndex] : undefined
       const anchorContainer = scrollContainerRef.current
