@@ -20,12 +20,29 @@ describe('MarkdownPreview 代码块复制', () => {
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
     const content = `${language}\n\n\`\`\`\nconst target = 1\n\`\`\``
     const { container } = render(<MarkdownPreview content={content} />)
+    expect(container.querySelector('p')).toBeNull()
     fireEvent.click(screen.getByTitle(`复制 ${language} 代码`))
     expect(writeText).toHaveBeenCalledWith('const target = 1')
     expect(container.querySelector('code .hljs-keyword')).toHaveTextContent('const')
     const spans = Array.from(container.querySelectorAll('code [data-gm-src-from]'))
     expect(spans.map((span) => span.textContent).join('')).toBe('const target = 1')
-    expect(createMarkdownPreviewModel(content).rawContent).toBe(content)
+    const model = createMarkdownPreviewModel(content)
+    expect(model.rawContent).toBe(content)
+    expect(model.blocks).toHaveLength(1)
+    expect(model.blocks[0].rawSource).toBe(content)
+    expect(model.blocks[0].textSegments.map((segment) => segment.text).join('')).toBe('const target = 1')
+  })
+  it('整篇 HTML 兼容渲染时隐藏前置语言标记', () => {
+    const content = '<div>\n\njs\n\n```\nconst target = 1\n```\n\n</div>'
+    const { container } = render(<MarkdownPreview content={content} />)
+    expect(container.querySelector('[data-md-render-mode]')).toHaveAttribute('data-md-render-mode', 'whole')
+    expect(screen.getByTitle('复制 js 代码')).toBeInTheDocument()
+    expect(container.querySelector('p')).toBeNull()
+  })
+  it('被代码块分开的有序列表保留起始序号', () => {
+    const content = '1. 第一项\n\njs\n\n```\nconst a = 1\n```\n\n2. 第二项\n\njs\n\n```\nconst b = 2\n```'
+    const { container } = render(<MarkdownPreview content={content} />)
+    expect(Array.from(container.querySelectorAll('ol')).map((list) => list.start)).toEqual([1, 2])
   })
   it('不将普通正文或已有语言标记覆盖为代码语言', () => {
     const content = '普通正文\n\n```\ntext\n```\n\njs\n\n```css\na {}\n```'

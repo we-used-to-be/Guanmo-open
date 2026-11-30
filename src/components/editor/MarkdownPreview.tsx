@@ -364,6 +364,11 @@ const StableMarkdownContent = memo(function StableMarkdownContent({
   const remarkPlugins = useMemo<Options['remarkPlugins']>(() => [
     ...MARKDOWN_REMARK_PLUGINS,
     () => (tree: Root) => {
+      tree.children = tree.children.filter((node, index, children) => {
+        if (node.type !== 'paragraph') return true
+        const next = children[index + 1]
+        return !(next?.type === 'code' && next.position && codeLanguages?.has(baseLine + next.position.start.line))
+      })
       for (const node of tree.children) {
         if (node.type !== 'code' || node.lang || !node.position) continue
         const language = codeLanguages?.get(baseLine + node.position.start.line)
@@ -498,15 +503,11 @@ export const MarkdownPreview = memo(forwardRef(function MarkdownPreview({
   const normalizedContent = model.normalizedContent
   const codeLanguages = useMemo(() => {
     const languages = new Map<number, string>()
-    const supported = /^(?:js|javascript|jsx|ts|typescript|tsx|html|xml|css|scss|json|bash|shell|sh|python|py|java|c|cpp|csharp|cs|go|rust|sql|yaml|yml|markdown|md|php|ruby|swift|kotlin|dockerfile)$/i
-    for (let i = 1; i < model.blocks.length; i += 1) {
-      const block = model.blocks[i]
-      const previous = model.blocks[i - 1]
-      const language = previous.rawSource.trim()
-      if (block.type !== 'code' || block.codeMeta?.lang || previous.type !== 'paragraph' || !supported.test(language)) continue
-      if (!/^(?: {0,3})(?:`{3,}|~{3,})[ \t]*(?:\r?\n|$)/.test(block.rawSource)) continue
-      if (!/^(?:\r?\n){2}$/.test(model.rawContent.slice(previous.endOffset, block.startOffset))) continue
-      languages.set(block.startLine, language.toLowerCase())
+    for (const block of model.blocks) {
+      if (block.type !== 'code' || !block.codeMeta?.lang) continue
+      if (/^[^\r\n]+\r?\n\r?\n(?: {0,3})(?:`{3,}|~{3,})[ \t]*(?:\r?\n|$)/.test(block.rawSource)) {
+        languages.set(block.startLine + 2, block.codeMeta.lang)
+      }
     }
     return languages
   }, [model])
@@ -2991,8 +2992,8 @@ export const MarkdownPreview = memo(forwardRef(function MarkdownPreview({
           ul: ({ children }) => (
             <ul className="my-3 pl-6 space-y-1 list-disc">{children}</ul>
           ),
-          ol: ({ children }) => (
-            <ol className="my-3 pl-6 space-y-1 list-decimal">{children}</ol>
+          ol: ({ children, start }) => (
+            <ol start={start} className="my-3 pl-6 space-y-1 list-decimal">{children}</ol>
           ),
           li: ({ children, node, ...liProps }) => {
             // eslint-disable-next-line react-hooks/rules-of-hooks
