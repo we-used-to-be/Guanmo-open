@@ -15,6 +15,25 @@ afterEach(() => {
 })
 
 describe('MarkdownPreview 代码块复制', () => {
+  it.each(['js', 'jsx'])('识别代码块前独立的 %s 语言标记并保持源码映射', (language) => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+    const content = `${language}\n\n\`\`\`\nconst target = 1\n\`\`\``
+    const { container } = render(<MarkdownPreview content={content} />)
+    fireEvent.click(screen.getByTitle(`复制 ${language} 代码`))
+    expect(writeText).toHaveBeenCalledWith('const target = 1')
+    expect(container.querySelector('code .hljs-keyword')).toHaveTextContent('const')
+    const spans = Array.from(container.querySelectorAll('code [data-gm-src-from]'))
+    expect(spans.map((span) => span.textContent).join('')).toBe('const target = 1')
+    expect(createMarkdownPreviewModel(content).rawContent).toBe(content)
+  })
+  it('不将普通正文或已有语言标记覆盖为代码语言', () => {
+    const content = '普通正文\n\n```\ntext\n```\n\njs\n\n```css\na {}\n```'
+    render(<MarkdownPreview content={content} />)
+    expect(screen.getByTitle('复制代码')).toBeInTheDocument()
+    expect(screen.getByTitle('复制 css 代码')).toBeInTheDocument()
+    expect(screen.getByText('普通正文')).toBeInTheDocument()
+  })
   it.each(['', 'jsx'])('代码块语言 %s 保留源码高亮映射', (language) => {
     const content = `\`\`\`${language}\n// ❌ 每次渲染都会执行 computeExpensiveValue，即使值被忽略\nconst [data, setData] = useState(computeExpensiveValue());\n\n// ✅ 只在首次渲染时执行\nconst [data, setData] = useState(() => computeExpensiveValue());\n\`\`\``
     const { container } = render(<MarkdownPreview content={content} />)

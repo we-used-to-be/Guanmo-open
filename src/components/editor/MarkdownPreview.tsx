@@ -1,4 +1,5 @@
 import ReactMarkdown, { type Components, type Options } from 'react-markdown'
+import type { Root } from 'mdast'
 import 'katex/dist/katex.min.css'
 import remarkGfm from 'remark-gfm'
 import remarkMath from 'remark-math'
@@ -347,6 +348,7 @@ interface StableMarkdownContentProps {
   renderFootnoteSection?: boolean
   footnoteRenderContext?: FootnoteRenderContext
   readingMarkRanges?: Array<{ id: string; from: number; to: number }>
+  codeLanguages?: ReadonlyMap<number, string>
 }
 
 const StableMarkdownContent = memo(function StableMarkdownContent({
@@ -357,14 +359,25 @@ const StableMarkdownContent = memo(function StableMarkdownContent({
   baseLine,
   renderFootnoteSection = true,
   footnoteRenderContext,
+  codeLanguages,
 }: StableMarkdownContentProps) {
+  const remarkPlugins = useMemo<Options['remarkPlugins']>(() => [
+    ...MARKDOWN_REMARK_PLUGINS,
+    () => (tree: Root) => {
+      for (const node of tree.children) {
+        if (node.type !== 'code' || node.lang || !node.position) continue
+        const language = codeLanguages?.get(baseLine + node.position.start.line)
+        if (language) node.lang = language
+      }
+    },
+  ], [baseLine, codeLanguages])
   return (
     <BlockLineBaseContext.Provider value={baseLine}>
       <FootnoteSectionContext.Provider value={renderFootnoteSection}>
         <FootnoteRenderContextProvider.Provider value={footnoteRenderContext ?? null}>
           <ReactMarkdown
             skipHtml={skipHtml}
-            remarkPlugins={MARKDOWN_REMARK_PLUGINS}
+            remarkPlugins={remarkPlugins}
             rehypePlugins={rehypePlugins}
             components={components}
           >
@@ -483,6 +496,20 @@ export const MarkdownPreview = memo(forwardRef(function MarkdownPreview({
   }
   const initialScrollTarget = initialScrollTargetRef.current.top
   const normalizedContent = model.normalizedContent
+  const codeLanguages = useMemo(() => {
+    const languages = new Map<number, string>()
+    const supported = /^(?:js|javascript|jsx|ts|typescript|tsx|html|xml|css|scss|json|bash|shell|sh|python|py|java|c|cpp|csharp|cs|go|rust|sql|yaml|yml|markdown|md|php|ruby|swift|kotlin|dockerfile)$/i
+    for (let i = 1; i < model.blocks.length; i += 1) {
+      const block = model.blocks[i]
+      const previous = model.blocks[i - 1]
+      const language = previous.rawSource.trim()
+      if (block.type !== 'code' || block.codeMeta?.lang || previous.type !== 'paragraph' || !supported.test(language)) continue
+      if (!/^(?: {0,3})(?:`{3,}|~{3,})[ \t]*(?:\r?\n|$)/.test(block.rawSource)) continue
+      if (!/^(?:\r?\n){2}$/.test(model.rawContent.slice(previous.endOffset, block.startOffset))) continue
+      languages.set(block.startLine, language.toLowerCase())
+    }
+    return languages
+  }, [model])
   const referenceDefinitionSource = useMemo(
     () => model.definitions.map((definition) => definition.rawSource).join('\n'),
     [model.definitions],
@@ -3085,6 +3112,7 @@ export const MarkdownPreview = memo(forwardRef(function MarkdownPreview({
           <StableMarkdownContent
             baseLine={0}
             markdown={normalizedContent}
+            codeLanguages={codeLanguages}
             footnoteRenderContext={wholeDocumentFootnoteRenderContext}
             readingMarkRanges={readingMarkHitRanges}
           skipHtml={skipHtml || (hasEmbeddedHtml && !htmlRehypePlugins)}
@@ -3120,6 +3148,7 @@ export const MarkdownPreview = memo(forwardRef(function MarkdownPreview({
                 renderFootnoteSection={false}
                 footnoteRenderContext={blockReferences.length ? { idPrefix: footnoteIdPrefix, referencesByOffset, sectionReferences: false } : undefined}
                 markdown={markdown}
+                codeLanguages={codeLanguages}
                 skipHtml={skipHtml || (hasEmbeddedHtml && !htmlRehypePlugins)}
                 rehypePlugins={rehypePlugins}
                 components={components}
