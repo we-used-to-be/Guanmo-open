@@ -2519,6 +2519,7 @@ html[data-gm-runtime='web'] .gm-settings-tabs--web > div:nth-child(2) {
 }
 :is(.gm-settings-tabs, .gm-settings-controls) .gm-library-input input,
 :is(.gm-settings-tabs, .gm-settings-controls) .gm-library-select-trigger [class*="value"] { font-weight: 400; }
+:is(.gm-settings-tabs, .gm-settings-controls) .gm-library-input input:focus-visible { outline: none; }
 
 .gm-setting-field > div:first-child > p { font-weight: 400; color: var(--gm-text-secondary); }
 .gm-memory-table td p:not(.font-semibold), .gm-memory-table td span { font-weight: 400; }

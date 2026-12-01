@@ -294,7 +294,11 @@ describe('read routing and bounded Agent fallback', () => {
       { role: 'before', content: '匿名上文' }, { role: 'current', content: '匿名选区' }, { role: 'after', content: '匿名下文' },
     ] }))
     registerTool({ name: 'read_selection_context', description: 'anonymous',
-      parameters: [{ name: 'targetId', type: 'string', required: false, description: 'target' }], execute: readSelection })
+      parameters: [
+        { name: 'targetId', type: 'string', required: false, description: 'target' },
+        { name: 'level', type: 'number', required: false, description: 'level' },
+        { name: 'direction', type: 'string', required: false, description: 'direction' },
+      ], execute: readSelection })
     setAgentScopeContext({ contextTags: [{ id: 'selection', type: 'selection', title: 'anonymous', filePath: 'C:/Temp/anonymous.md',
       content: '匿名选区', preview: '匿名', selectionFrom: 0, selectionTo: 4 }],
     editTargets: [{ id: 'target', type: 'selection', title: 'anonymous', filePath: 'C:/Temp/anonymous.md', selectionFrom: 0, selectionTo: 4 }] })

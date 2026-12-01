@@ -586,10 +586,8 @@ describe('WebApp', () => {
     render(<WebApp />)
     await user.click(screen.getByRole('button', { name: '设置' }))
     expect(await screen.findByLabelText('对话 API Key')).toBeInTheDocument()
-    await user.click(screen.getByText('Tavily'))
-    const tavilyOptions = await screen.findAllByText('Tavily')
-    await user.click(tavilyOptions[tavilyOptions.length - 1])
-    expect(screen.getByLabelText('联网搜索 API Key')).toBeInTheDocument()
+    expect(screen.queryByLabelText('联网搜索 API Key')).not.toBeInTheDocument()
+    expect(screen.getByText('联网搜索在 Web 端不可用，可在桌面端配置和使用。')).toBeInTheDocument()
     expect(screen.getByText('Embedding 在 Web 端固定禁用。')).toBeInTheDocument()
   })
 
@@ -633,13 +631,10 @@ describe('WebApp', () => {
 
   it('明文 LocalStorage 必须经过风险确认后才保存双 Key', async () => {
     const user = userEvent.setup()
+    setWebSessionApiKeys({ chatApiKey: '', webSearchApiKey: 'sk-search' })
     render(<WebApp />)
     await user.click(screen.getByRole('button', { name: '设置' }))
     await user.type(await screen.findByLabelText('对话 API Key'), 'sk-chat')
-    await user.click(screen.getByText('Tavily'))
-    const tavilyOptions = await screen.findAllByText('Tavily')
-    await user.click(tavilyOptions[tavilyOptions.length - 1])
-    await user.type(screen.getByLabelText('联网搜索 API Key'), 'sk-search')
     await user.click(screen.getByText('仅当前页面内存'))
     await user.click(await screen.findByText('明文 LocalStorage（低安全性）'))
     await user.click(screen.getByRole('button', { name: '保存 Key' }))

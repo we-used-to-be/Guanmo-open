@@ -43,7 +43,11 @@ it('补读必需选区上下文前不流出模型的临时答复', async () => {
   })
   registerTool({
     name: 'read_selection_context', description: '匿名选区读取',
-    parameters: [{ name: 'targetId', type: 'string', required: false, description: '选区 ID' }],
+    parameters: [
+      { name: 'targetId', type: 'string', required: false, description: '选区 ID' },
+      { name: 'level', type: 'number', required: false, description: '读取层级' },
+      { name: 'direction', type: 'string', required: false, description: '读取方向' },
+    ],
     execute: async () => JSON.stringify({ chunks: [
       { role: 'before', content: '上文' },
       { role: 'current', content: '选区' },

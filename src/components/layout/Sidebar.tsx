@@ -332,7 +332,8 @@ function FavoriteFiles({ files, onRefreshWorkspace }: {
 }) {
   const activeTabId = useEditorStore((s) => s.activeTabId)
   const tabs = useEditorStore((s) => s.tabs)
-  const databaseEnabled = getRuntimeCapabilities().database
+  const capabilities = getRuntimeCapabilities()
+  const databaseEnabled = capabilities.database
   const activeFilePath = tabs.find((t) => t.id === activeTabId)?.filePath
   const [showAll, setShowAll] = useState(false)
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; file: { name: string; path: string } } | null>(null)

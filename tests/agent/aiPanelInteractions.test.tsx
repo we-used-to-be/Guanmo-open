@@ -82,6 +82,7 @@ function RetainedAiPanel() {
 }
 
 vi.mock('@/hooks/useAiChat', () => ({
+  canRetrySelectionAnswer: () => false,
   useAiChat: () => aiChat,
 }))
 
@@ -535,20 +536,11 @@ describe('AI 面板视图返回', () => {
     expect(screen.getByRole('img', { name: '异常' })).toBeInTheDocument()
   })
 
-  it('全屏小窗展示已取消状态，Escape 关闭浮层并恢复焦点', () => {
+  it('全屏小窗隐藏 Agent 状态链路入口', () => {
     aiChat.timeline = [{ id: 'cancelled', type: 'cancelled', label: '已停止生成', timestamp: 1 }]
-    const onPointerDown = vi.fn()
-    render(<AiPanel fullscreenDragHandleProps={{ onPointerDown }} />)
-
-    const trigger = screen.getByRole('button', { name: 'Agent 状态链路' })
-    expect(trigger).toHaveTextContent('已取消')
-    fireEvent.pointerDown(trigger)
-    expect(onPointerDown).not.toHaveBeenCalled()
-    fireEvent.click(trigger)
-    expect(screen.getByRole('dialog', { name: 'Agent 状态链路' })).toHaveTextContent('已停止生成')
-    fireEvent.keyDown(document, { key: 'Escape' })
+    render(<AiPanel fullscreenDragHandleProps={{ onPointerDown: vi.fn() }} />)
+    expect(screen.queryByRole('button', { name: 'Agent 状态链路' })).not.toBeInTheDocument()
     expect(screen.queryByRole('dialog', { name: 'Agent 状态链路' })).not.toBeInTheDocument()
-    expect(trigger).toHaveFocus()
   })
 
   it('阅读成果首次访问后切换聊天和提醒仍保留页面与滚动位置', () => {

@@ -220,7 +220,7 @@ describe('MarkdownPreview 预览内源码编辑', () => {
     expect(onTaskToggle).toHaveBeenCalledWith(5, true)
 
     fireEvent.click(screen.getByRole('button', { name: /图片/ }))
-    expect(screen.getByRole('button', { name: '关闭' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '关闭图片' })).toBeInTheDocument()
   })
 
   it('分块渲染保留跨块 reference link 与 footnote 定义', () => {

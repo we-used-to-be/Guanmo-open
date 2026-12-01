@@ -1,5 +1,6 @@
 import {
   deleteChatSession,
+  loadChatMessages,
   loadRecentChatTurns,
   persistChatMessage,
   persistChatSession,
@@ -40,6 +41,10 @@ export async function persistConversationSession(
 
 export function loadRecentConversationTurns(offset: number, limit: number) {
   return loadRecentChatTurns(offset, limit)
+}
+
+export function loadConversationMessages(sessionId: string) {
+  return loadChatMessages(sessionId)
 }
 
 export function deleteConversationSession(sessionId: string): Promise<void> {

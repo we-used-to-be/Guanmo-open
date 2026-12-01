@@ -20,9 +20,8 @@ describe('AI 回复保存入口', () => {
 
     const saveButton = screen.getByRole('button', { name: '保存回复' })
     expect(saveButton).toBeInTheDocument()
-    expect(saveButton).toHaveClass('!h-6', '!w-6', '!rounded-full')
-    expect(saveButton.parentElement).toHaveClass('bottom-0', 'left-full')
-    expect(saveButton.parentElement?.previousElementSibling).toContainElement(screen.getByText('匿名回复正文'))
+    expect(saveButton).toHaveClass('h-7', 'w-7', 'rounded-md')
+    expect(saveButton.closest('.group')).toContainElement(screen.getByText('匿名回复正文'))
     expect(screen.queryByText('选区')).not.toBeInTheDocument()
     expect(screen.queryByText('Markdown')).not.toBeInTheDocument()
 

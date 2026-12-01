@@ -62,9 +62,12 @@ import {
   getReadingArtifactReferences,
   buildReadingArtifactReferences,
   resolveAnnotationPosition,
+  getEffectiveReadingArtifactSource,
+  getReadingArtifactRelinkProjection,
   loadReadingArtifactItemByKeyCommand,
   loadReadingArtifactItemsPageCommand,
 } from '@/services/agent/artifactCommands'
+import { loadConversationMessages } from '@/services/agent/conversationCommands'
 import {
   cancelReadingReminder,
   deleteReadingReminder,
@@ -79,10 +82,8 @@ import {
 } from '@/services/readingReminderFeature'
 import { getRuntimeCapabilities } from '@/services/runtimeCapabilities'
 import { createMorphingSurfaceMotion } from '@/components/common/useMorphingMotion'
-import { getEffectiveReadingArtifactSource, getReadingArtifactRelinkProjection } from '@/services/database/readingArtifacts'
 import { createMarkdownPreviewModel } from '@/services/markdownPreviewModel'
 import { buildDocumentRangeInfo, getTextForSourceRange } from '@/services/previewHighlight'
-import { loadChatMessages } from '@/services/database/persistence'
 import { navigateToReadingMark } from '@/services/readingMarkNavigation'
 import { getReadingMarkById } from '@/services/readingMarks'
 
@@ -1259,7 +1260,7 @@ export function AiPanel({ fullscreenDragHandleProps, productTourActive = false }
       let persistenceError: string | undefined
       try {
         await useChatStore.getState().saveCurrentSession()
-        const rows = await loadChatMessages(sessionId)
+        const rows = await loadConversationMessages(sessionId)
         persisted = rows.some((row) => row.id === outcome.user.id && row.role === 'user')
           && rows.some((row) => row.id === outcome.assistant.id && row.role === 'assistant' && row.parent_id === outcome.user.id)
       } catch (error) {

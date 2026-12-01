@@ -7,7 +7,7 @@ import { AiPanel } from '@/components/ai/AiPanel'
 import { StatusBar } from '@/components/layout/StatusBar'
 
 const mocks = vi.hoisted(() => ({ load: vi.fn(), database: true }))
-vi.mock('@/hooks/useAiChat', () => ({ useAiChat: () => ({
+vi.mock('@/hooks/useAiChat', () => ({ canRetrySelectionAnswer: () => false, useAiChat: () => ({
   messages: useChatStore((state) => state.messages), timeline: [], streaming: false,
   error: null, sendMessage: vi.fn(), cancelStream: vi.fn(),
 }) }))

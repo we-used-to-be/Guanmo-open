@@ -38,6 +38,8 @@ export type {
 
 export {
   buildReadingArtifactReferences,
+  getEffectiveReadingArtifactSource,
+  getReadingArtifactRelinkProjection,
   getAnnotationStructuredContent,
   getReadingArtifactQuestion,
   getReadingArtifactReferences,

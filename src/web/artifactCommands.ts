@@ -2,6 +2,7 @@ import { UnsupportedCapabilityError } from './externalHttp'
 export { buildReadingArtifactReferences } from '@/services/ai/sourceReferences'
 import type {
   LoadReadingArtifactsPageOptions,
+  ReadingArtifactRelinkProjection,
   ReadingArtifactsPage,
 } from '@/services/database/readingArtifacts'
 
@@ -77,6 +78,8 @@ export const loadReadingArtifactItemByKeyCommand = unsupported
 export function getAnnotationStructuredContent(_artifact: ReadingArtifact): AnnotationStructuredContent | null { return unsupported() }
 export function getReadingArtifactQuestion(_artifact: ReadingArtifact): string | null { return unsupported() }
 export function getReadingArtifactReferences(_artifact: ReadingArtifact, _citedOnly = false): ReadingArtifactReference[] { return unsupported() }
+export function getEffectiveReadingArtifactSource(_artifact: ReadingArtifact): ReadingArtifactSourceAnchor | null { return unsupported() }
+export function getReadingArtifactRelinkProjection(_artifact: ReadingArtifact): ReadingArtifactRelinkProjection | null { return unsupported() }
 export function resolveAnnotationPosition(
   _content: string,
   _annotation: AnnotationStructuredContent,

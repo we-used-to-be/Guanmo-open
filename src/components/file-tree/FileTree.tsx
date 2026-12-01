@@ -183,7 +183,8 @@ function FileTreeNode({
   const activeTab = useEditorStore((s) => s.tabs.find((t) => t.id === s.activeTabId))
   const isActive = isSameFilePath(activeTab?.filePath, node.path)
   const isFile = node.type !== 'directory'
-  const databaseEnabled = getRuntimeCapabilities().database
+  const capabilities = getRuntimeCapabilities()
+  const databaseEnabled = capabilities.database
   const [kbStatus, setKbStatus] = useState<'idle' | 'checking' | 'not-indexed' | 'indexed' | 'adding'>('idle')
 
   const handleClick = useCallback(() => {

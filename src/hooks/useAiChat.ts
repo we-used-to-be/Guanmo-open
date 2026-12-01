@@ -326,10 +326,10 @@ export function useAiChat() {
       if (committing || activeRequest?.id !== requestId) return
       controller.abort('user_cancelled')
       activeRequest = null
-      useChatStore.setState({ streaming: false, retryingMessageId: null })
+      useChatStore.getState().finishSelectionRetry()
       setWindowSchedulerForegroundBusy(false)
     } }
-    useChatStore.setState({ streaming: true, retryingMessageId: answerId, error: null, timeline: [] })
+    useChatStore.getState().startSelectionRetry(answerId)
     setWindowSchedulerForegroundBusy(true)
     const unsubscribeChat = useChatStore.subscribe(() => { if (!committing && !isCurrent()) controller.abort('scope_changed') })
     const unsubscribeWorkspace = useAppStore.subscribe(() => { if (!committing && !isCurrent()) controller.abort('scope_changed') })
@@ -418,8 +418,7 @@ export function useAiChat() {
         parentId: parent.id, originalContent: rows[0].content, originalMetadata: rows[0].metadata,
         content: replacement.content, metadata: encodeChatMessageMetadata(replacement) ?? null } })
       if (useChatStore.getState().currentSessionId === sessionId) {
-        useChatStore.setState(current => ({ messages: current.messages.map(message => message.id === answerId ? replacement : message),
-          retryingMessageId: null, streaming: false }))
+        useChatStore.getState().finishSelectionRetry(replacement)
       }
       void useReadingArtifactsStore.getState().loadArtifacts()
       void useReadingArtifactsStore.getState().loadAllArtifacts()
@@ -435,7 +434,7 @@ export function useAiChat() {
       unsubscribeWorkspace()
       if (activeRequest?.id === requestId) {
         activeRequest = null
-        useChatStore.setState({ streaming: false, retryingMessageId: null })
+        useChatStore.getState().finishSelectionRetry()
         setWindowSchedulerForegroundBusy(false)
       }
     }

@@ -83,7 +83,8 @@ function findDuplicateReadMessages(messages: ModelMessage[], start: number): Set
     const result = messages[i]
     const call = messages[i - 1]
     if (!compactableReadGroups.has(call) || 'tool_calls' in call || result.role !== 'user') continue
-    const key = JSON.stringify([call.content, result.content])
+    const normalizedCall = call.content.replace(/^(?:调用工具|复用本轮工具结果):\s*/, '')
+    const key = JSON.stringify([normalizedCall, result.content])
     if (seen.has(key)) {
       removed.add(i - 1)
       removed.add(i)

@@ -85,6 +85,8 @@ interface ChatState {
   removeLastMessage: () => void
   removeMessageById: (id: string) => void
   setStreaming: (v: boolean) => void
+  startSelectionRetry: (id: string) => void
+  finishSelectionRetry: (replacement?: ChatMessage) => void
   setError: (err: string | null) => void
   clearMessages: () => void
   removeSessionMessages: (sessionId: string) => void
@@ -213,6 +215,11 @@ export const useChatStore = create<ChatState>((set, get) => ({
   })),
 
   setStreaming: (v) => set({ streaming: v }),
+  startSelectionRetry: (id) => set({ streaming: true, retryingMessageId: id, error: null, timeline: [] }),
+  finishSelectionRetry: (replacement) => set((state) => ({
+    ...(replacement ? { messages: state.messages.map(message => message.id === replacement.id ? replacement : message) } : {}),
+    retryingMessageId: null, streaming: false,
+  })),
   setError: (err) => set({ error: err }),
 
   clearMessages: () => set({
