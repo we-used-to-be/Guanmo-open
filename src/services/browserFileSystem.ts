@@ -232,6 +232,10 @@ async function resolveHandle(path: string): Promise<BrowserHandle> {
   return current
 }
 
+export function canRefreshBrowserFile(path: string): boolean {
+  return handles.get(pathKey(path))?.kind === 'file'
+}
+
 export async function readBrowserFile(path: string): Promise<string> {
   const file = files.get(pathKey(path))
   if (file) {

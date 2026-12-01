@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useMemo } from 'react'
-import { EditorState, type Text, EditorSelection } from '@codemirror/state'
+import { Annotation, EditorState, type Text, EditorSelection } from '@codemirror/state'
 import { EditorView, keymap, lineNumbers, highlightActiveLine, highlightActiveLineGutter } from '@codemirror/view'
 import { defaultKeymap, history, historyKeymap, indentWithTab, undoDepth, redoDepth } from '@codemirror/commands'
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
@@ -21,6 +21,8 @@ import { DeferredContentEmitter } from '@/services/editorInputBuffer'
 import { editorCodeLanguages } from '@/services/editorCodeLanguages'
 import { markdownCompletionSource } from '@/services/markdownCompletion'
 import { eventMarker } from '@/services/eventMarker'
+
+const syncFromContentProp = Annotation.define<boolean>()
 
 interface CodeMirrorEditorProps {
   content: string
@@ -243,7 +245,12 @@ export function CodeMirrorEditor({ content, onChange, onSave, onImageFiles, view
       onSaveRef.current?.()
     }
     window.addEventListener('cm-save', handleSave)
-    return () => window.removeEventListener('cm-save', handleSave)
+    const flush = () => inputBufferRef.current?.flush()
+    window.addEventListener('cm-flush', flush)
+    return () => {
+      window.removeEventListener('cm-save', handleSave)
+      window.removeEventListener('cm-flush', flush)
+    }
   }, [])
 
   // Recreate editor when settings change
@@ -279,7 +286,7 @@ export function CodeMirrorEditor({ content, onChange, onSave, onImageFiles, view
     }
 
     const updateListener = EditorView.updateListener.of((update) => {
-      if (update.docChanged) {
+      if (update.docChanged && update.transactions.some((transaction) => transaction.docChanged && !transaction.annotation(syncFromContentProp))) {
         inputBuffer.push(update.state.doc, update.state.doc.length)
       }
       // 更新 undo/redo 状态
@@ -450,6 +457,7 @@ export function CodeMirrorEditor({ content, onChange, onSave, onImageFiles, view
     if (content !== currentContent) {
       view.dispatch({
         changes: { from: 0, to: currentContent.length, insert: content },
+        annotations: syncFromContentProp.of(true),
       })
       lastEmittedContentRef.current = content
     }

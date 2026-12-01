@@ -29,6 +29,7 @@ interface Request {
 interface Queue { running?: Request; pending?: Request; timer?: ReturnType<typeof setTimeout> }
 
 const queues = new Map<string, Queue>()
+const refreshingPaths = new Set<string>()
 const failures = new Map<string, number>()
 const identities = new Map<string, { path: string | null; identity: object }>()
 const selectors = new Map<object, Promise<SaveReceipt | null>>()
@@ -58,6 +59,24 @@ function cancel(request: Request) {
 }
 function delay(): number { return useSettingsStore.getState().editor.autoSaveDelay || 1000 }
 
+export function beginDocumentRefresh(path: string): ((refreshed?: boolean) => void) | undefined {
+  const pathKey = key(path)
+  const queue = queues.get(pathKey)
+  if (refreshingPaths.has(pathKey) || queue?.running || queue?.pending?.source === 'manual') return
+  refreshingPaths.add(pathKey)
+
+  return (refreshed = false) => {
+    refreshingPaths.delete(pathKey)
+    const held = queues.get(pathKey)
+    if (!held?.pending) return
+    if (refreshed) {
+      if (held.timer) clearTimeout(held.timer)
+      cancel(held.pending)
+      queues.delete(pathKey)
+    } else if (!held.timer) void drain(pathKey, held)
+  }
+}
+
 // Tab lifetime/path changes invalidate receipts, but never release an in-flight path lock.
 useEditorStore.subscribe((state) => {
   for (const [id, entry] of identities) {
@@ -81,6 +100,10 @@ function cancelPending() {
 
 function enqueue(request: Omit<Request, 'waiters'>): Promise<SaveReceipt> {
   const pathKey = key(request.path)
+  if (refreshingPaths.has(pathKey) && request.source === 'manual') {
+    toast.warning('文档正在刷新，请稍后保存')
+    return Promise.resolve(receipt({ ...request, waiters: [] }, 'cancelled'))
+  }
   let queue = queues.get(pathKey)
   if (!queue) { queue = {}; queues.set(pathKey, queue) }
   if (request.source === 'manual') failures.delete(pathKey)
@@ -108,6 +131,7 @@ function enqueue(request: Omit<Request, 'waiters'>): Promise<SaveReceipt> {
 }
 
 async function drain(pathKey: string, queue: Queue): Promise<void> {
+  if (refreshingPaths.has(pathKey)) return
   const request = queue.pending
   queue.pending = undefined
   if (!request) { queues.delete(pathKey); return }
