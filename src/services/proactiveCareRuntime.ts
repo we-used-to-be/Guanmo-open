@@ -450,7 +450,8 @@ async function initialize(token: number): Promise<void> {
     await saveState()
     if (token !== activeGeneration) return
     stopHolidayDateMonitor = startHolidayDateMonitor(token)
-    if (import.meta.env.DEV && import.meta.env.VITE_GUANMO_DEBUG_BRIDGE === '1') {
+    if ((typeof __GUANMO_DEBUG_BRIDGE_RELEASE_TEST__ === 'boolean' && __GUANMO_DEBUG_BRIDGE_RELEASE_TEST__)
+      || (import.meta.env.DEV && import.meta.env.VITE_GUANMO_DEBUG_BRIDGE === '1')) {
       const { registerDebugCommands } = await import('@/services/debugBridge')
       if (token !== activeGeneration) return
       const runDebug = <T>(task: () => Promise<T>): Promise<T> => {

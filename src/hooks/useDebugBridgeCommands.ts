@@ -7,7 +7,8 @@ export function useDebugBridgeCommands(handlers?: Record<string, DebugCommand>):
   handlersRef.current = handlers
 
   useEffect(() => {
-    if (!import.meta.env.DEV || import.meta.env.VITE_GUANMO_DEBUG_BRIDGE !== '1') return
+    if (!(typeof __GUANMO_DEBUG_BRIDGE_RELEASE_TEST__ === 'boolean' && __GUANMO_DEBUG_BRIDGE_RELEASE_TEST__)
+      && !(import.meta.env.DEV && import.meta.env.VITE_GUANMO_DEBUG_BRIDGE === '1')) return
     let cancelled = false
     let unregister: (() => void) | undefined
 

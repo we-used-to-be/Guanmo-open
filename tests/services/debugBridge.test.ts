@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { installDebugBridge, registerDebugCommands } from '@/services/debugBridge'
 
-describe('development Debug Bridge', () => {
+describe('Debug Bridge', () => {
   let uninstall: (() => void) | null
 
   beforeEach(() => {

@@ -1131,7 +1131,8 @@ export function AiPanel({ fullscreenDragHandleProps, productTourActive = false }
     }
   }, [databaseEnabled, saveArtifactFromMessage])
 
-  useDebugBridgeCommands(import.meta.env.DEV && import.meta.env.VITE_GUANMO_DEBUG_BRIDGE === '1' ? {
+  useDebugBridgeCommands(((typeof __GUANMO_DEBUG_BRIDGE_RELEASE_TEST__ === 'boolean' && __GUANMO_DEBUG_BRIDGE_RELEASE_TEST__)
+    || (import.meta.env.DEV && import.meta.env.VITE_GUANMO_DEBUG_BRIDGE === '1')) ? {
     'ai.context.selection': (args) => {
       if (!isRecord(args) || typeof args.tabId !== 'string'
         || typeof args.from !== 'number' || !Number.isInteger(args.from)

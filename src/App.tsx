@@ -402,7 +402,9 @@ function App() {
   useUsageTracking(appReady)
 
   useEffect(() => {
-    if (!import.meta.env.DEV || import.meta.env.VITE_GUANMO_DEBUG_BRIDGE !== '1' || !isTauri()) return
+    if (!(typeof __GUANMO_DEBUG_BRIDGE_RELEASE_TEST__ === 'boolean' && __GUANMO_DEBUG_BRIDGE_RELEASE_TEST__)
+      && !(import.meta.env.DEV && import.meta.env.VITE_GUANMO_DEBUG_BRIDGE === '1')) return
+    if (!isTauri()) return
     let cancelled = false
     let uninstall: (() => void) | null = null
     let unregister: (() => void) | null = null

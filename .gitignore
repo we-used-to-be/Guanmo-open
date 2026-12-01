@@ -3,6 +3,7 @@ node_modules/
 
 # Build output
 dist/
+dist-debug-bridge/
 dist-portable/
 build/
 coverage/
@@ -10,6 +11,9 @@ coverage/
 src-tauri/target/
 src-tauri/target-*/
 src-tauri/gen/
+/design/guanmo-liquid-glass/png/
+/design/guanmo-liquid-glass/previews/
+/src-tauri/icons/liquid-glass-concept*.png
 
 # Release artifacts
 *.exe
@@ -76,6 +80,7 @@ agentmd.json
 AGENTS.md
 CLAUDE.md
 AI_IMPLEMENTATION_PLAN.md
+/AI_IMPLEMENTATION_PLAN.*.md
 docs/GUANMO_DEVELOPMENT_GUIDE.md
 
 # Playwright

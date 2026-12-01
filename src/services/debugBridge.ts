@@ -1,3 +1,5 @@
+import { isDebugBridgeEnabled } from './debugBridgeAvailability'
+
 type DebugCommand = (args: unknown) => unknown | Promise<unknown>
 
 type DebugResponse = {
@@ -54,7 +56,7 @@ const createdArtifactIds = new Set<string>()
 const createdMarkIds = new Set<string>()
 
 export function installDebugBridge(): (() => void) | null {
-  if (!import.meta.env.DEV || import.meta.env.VITE_GUANMO_DEBUG_BRIDGE !== '1') return null
+  if (!isDebugBridgeEnabled()) return null
   if (window.__GUANMO_DEBUG_BRIDGE__) throw new Error('debug_bridge_already_installed')
 
   const requestIds = new Set<string>()

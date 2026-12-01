@@ -6,6 +6,14 @@ import { addWebCsp } from './scripts/webCsp'
 
 export default defineConfig(({ mode, command }) => ({
   base: './',
+  define: {
+    __GUANMO_DEBUG_BRIDGE_RELEASE_TEST__: JSON.stringify(
+      command === 'build'
+      && mode === 'desktop-debug-bridge'
+      && process.env.VITE_GUANMO_DEBUG_BRIDGE === '1'
+      && Boolean(process.env.VITE_GUANMO_DEBUG_BRIDGE_SESSION_ID),
+    ),
+  },
   plugins: [
     react(),
     {
@@ -119,6 +127,7 @@ export default defineConfig(({ mode, command }) => ({
     },
   },
   build: {
+    outDir: mode === 'desktop-debug-bridge' ? 'dist-debug-bridge' : 'dist',
     assetsInlineLimit: mode === 'web' ? (filePath) => /\.(?:woff2?|ttf)$/i.test(filePath) ? false : undefined : 4096,
     rollupOptions: {
       output: {

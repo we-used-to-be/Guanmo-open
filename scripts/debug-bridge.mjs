@@ -1,6 +1,7 @@
 /* eslint no-undef: off -- Windows desktop runner uses Node and child process globals. */
-import { spawn } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { execFileSync, spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { createReadStream, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -14,10 +15,14 @@ const connectionTimeoutMs = 180_000
 async function main() {
   if (process.platform !== 'win32') throw new Error('Debug Bridge currently requires Windows WebView2')
   if (!existsSync(tauriCli)) throw new Error('Tauri CLI is missing')
+  const releaseTestMode = process.argv.includes('--release-test')
 
   const runRoot = mkdtempSync(join(tmpdir(), 'guanmo-debug-bridge-'))
   const sessionId = crypto.randomUUID()
   const applicationIdentifier = `com.guanmo.app.debug-bridge-${sessionId.replaceAll('-', '')}`
+  const packageVersion = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8')).version
+  const sourceCommit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repoRoot, encoding: 'utf8' }).trim()
+  const sourceTreeDirty = Boolean(execFileSync('git', ['status', '--porcelain'], { cwd: repoRoot, encoding: 'utf8' }).trim())
   const fixturePath = join(runRoot, 'anonymous.md')
   const appDataPath = join(runRoot, 'appdata')
   const webviewPath = join(runRoot, 'webview2')
@@ -39,22 +44,54 @@ async function main() {
     environment.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS,
     '--remote-debugging-address=127.0.0.1',
   ].filter(Boolean).join(' ')
-  const child = spawn(process.execPath, [
-    tauriCli,
-    'dev',
-    '--config',
-    JSON.stringify({
+  let child
+  let releaseTestPackagePath
+  let releaseTestPackageSha256
+  if (releaseTestMode) {
+    const cargoTargetDir = join(repoRoot, 'src-tauri', 'target', 'debug-bridge-release')
+    releaseTestPackagePath = join(cargoTargetDir, 'release', 'guanmo.exe')
+    environment.CARGO_TARGET_DIR = cargoTargetDir
+    const releaseTestConfig = {
       identifier: applicationIdentifier,
       build: {
-        devUrl: `http://localhost:${devPort}`,
-        beforeDevCommand: `npm run dev:desktop -- --port ${devPort}`,
+        beforeBuildCommand: 'npm run build:desktop:debug-bridge',
+        frontendDist: '../dist-debug-bridge',
       },
-      app: { security: { devCsp: tauriConfig.app.security.devCsp.replaceAll(':1420', `:${devPort}`) } },
-    }),
-    '--',
-    '--',
-    fixturePath,
-  ], { cwd: repoRoot, env: environment, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
+      bundle: { active: false },
+    }
+    await runBuildCommand(process.execPath, [
+      tauriCli,
+      'build',
+      '--no-bundle',
+      '--config',
+      JSON.stringify(releaseTestConfig),
+    ], environment)
+    if (!existsSync(releaseTestPackagePath)) throw new Error('Release test package was not produced')
+    releaseTestPackageSha256 = await hashFile(releaseTestPackagePath)
+    child = spawn(releaseTestPackagePath, ['--', fixturePath], {
+      cwd: repoRoot,
+      env: environment,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+    })
+  } else {
+    child = spawn(process.execPath, [
+      tauriCli,
+      'dev',
+      '--config',
+      JSON.stringify({
+        identifier: applicationIdentifier,
+        build: {
+          devUrl: `http://localhost:${devPort}`,
+          beforeDevCommand: `npm run dev:desktop -- --port ${devPort}`,
+        },
+        app: { security: { devCsp: tauriConfig.app.security.devCsp.replaceAll(':1420', `:${devPort}`) } },
+      }),
+      '--',
+      '--',
+      fixturePath,
+    ], { cwd: repoRoot, env: environment, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
+  }
   child.stdout.on('data', (chunk) => process.stderr.write(`[tauri] ${chunk}`))
   child.stderr.on('data', (chunk) => process.stderr.write(`[tauri] ${chunk}`))
 
@@ -91,8 +128,14 @@ async function main() {
     process.stdout.write(`${JSON.stringify({
       event: 'ready',
       protocolVersion: ready.protocolVersion,
+      packageVersion,
+      sourceCommit,
+      sourceTreeDirty,
       sessionId,
       applicationIdentifier,
+      buildMode: releaseTestMode ? 'release-test' : 'development',
+      releaseTestPackagePath,
+      releaseTestPackageSha256,
       cdpPort: port,
       configDirectory: ready.configDirectory,
       webviewProfile: webviewPath,
@@ -105,6 +148,34 @@ async function main() {
     cdp?.close()
     await stopProcessTree(child)
   }
+}
+
+function runBuildCommand(executable, args, environment) {
+  return new Promise((resolvePromise, rejectPromise) => {
+    const build = spawn(executable, args, {
+      cwd: repoRoot,
+      env: environment,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+    })
+    build.stdout.on('data', (chunk) => process.stderr.write(`[release-test-build] ${chunk}`))
+    build.stderr.on('data', (chunk) => process.stderr.write(`[release-test-build] ${chunk}`))
+    build.once('error', rejectPromise)
+    build.once('exit', (code) => {
+      if (code === 0) resolvePromise()
+      else rejectPromise(new Error(`Release test build exited with code ${code}`))
+    })
+  })
+}
+
+function hashFile(path) {
+  return new Promise((resolvePromise, rejectPromise) => {
+    const hash = createHash('sha256')
+    const stream = createReadStream(path)
+    stream.on('data', (chunk) => hash.update(chunk))
+    stream.once('error', rejectPromise)
+    stream.once('end', () => resolvePromise(hash.digest('hex')))
+  })
 }
 
 async function runJsonLineCommands(cdp, child, fixturePath, sessionId, runRoot) {

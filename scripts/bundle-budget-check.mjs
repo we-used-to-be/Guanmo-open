@@ -4,9 +4,9 @@ import { join } from 'node:path'
 
 const modeFlagIndex = process.argv.indexOf('--mode')
 const mode = modeFlagIndex >= 0 ? process.argv[modeFlagIndex + 1] : 'desktop'
-assert.ok(mode === 'web' || mode === 'desktop', '构建模式必须是 web 或 desktop')
+assert.ok(mode === 'web' || mode === 'desktop' || mode === 'desktop-debug-bridge', '构建模式必须是 web、desktop 或 desktop-debug-bridge')
 
-const dist = join(process.cwd(), 'dist')
+const dist = join(process.cwd(), mode === 'desktop-debug-bridge' ? 'dist-debug-bridge' : 'dist')
 const html = await readFile(join(dist, 'index.html'), 'utf8')
 const entryMatch = html.match(/<script[^>]+src="\.\/assets\/([^"]+\.js)"/)
 assert.ok(entryMatch, '未找到构建入口脚本')
@@ -25,8 +25,14 @@ const jsBytes = totalBytes(jsFiles)
 const cssBytes = totalBytes(cssFiles)
 const jsSources = await Promise.all(jsFiles.map((file) => readFile(join(dist, 'assets', file), 'utf8')))
 const bundle = jsSources.join('\n')
-assert.ok(!jsFiles.some((file) => /^debugBridge-/i.test(file)), '正式构建不得产出 Debug Bridge chunk')
-assert.doesNotMatch(bundle, /__GUANMO_DEBUG_BRIDGE__|VITE_GUANMO_DEBUG_BRIDGE|document\.snapshot|debug_record_not_owned/, '正式构建不得包含 Debug Bridge 入口或指令')
+if (mode === 'desktop-debug-bridge') {
+  assert.ok(jsFiles.some((file) => /^debugBridge-/i.test(file)), 'Release 测试包必须产出独立 Debug Bridge chunk')
+  assert.match(bundle, /document\.snapshot/, 'Release 测试包必须包含白名单桥接命令')
+  assert.match(bundle, /debug_record_not_owned/, 'Release 测试包必须保留测试记录归属保护')
+} else {
+  assert.ok(!jsFiles.some((file) => /^debugBridge-/i.test(file)), '正式构建不得产出 Debug Bridge chunk')
+  assert.doesNotMatch(bundle, /__GUANMO_DEBUG_BRIDGE__|VITE_GUANMO_DEBUG_BRIDGE|document\.snapshot|debug_record_not_owned/, '正式构建不得包含 Debug Bridge 入口或指令')
+}
 
 if (mode === 'web') {
   // Web 端现在复用桌面编辑器、预览和布局；预算与桌面首屏/总包保持同一量级。

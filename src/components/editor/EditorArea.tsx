@@ -254,7 +254,8 @@ export function EditorArea({ databaseReady = true }: EditorAreaProps) {
 
   const activeTab = tabs.find((t) => t.id === activeTabId)
 
-  useDebugBridgeCommands(import.meta.env.DEV && import.meta.env.VITE_GUANMO_DEBUG_BRIDGE === '1' ? {
+  useDebugBridgeCommands(((typeof __GUANMO_DEBUG_BRIDGE_RELEASE_TEST__ === 'boolean' && __GUANMO_DEBUG_BRIDGE_RELEASE_TEST__)
+    || (import.meta.env.DEV && import.meta.env.VITE_GUANMO_DEBUG_BRIDGE === '1')) ? {
     'document.snapshot': (args) => {
       const options = isRecord(args) ? args : {}
       const state = useEditorStore.getState()
