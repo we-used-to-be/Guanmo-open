@@ -59,15 +59,15 @@ describe('Router V2 execution boundary', () => {
     expect(currentToolEligibilityContext('anonymous', validScope).hasSelection).toBe(true)
   })
 
-  it('passes a captured Direct memory scope without borrowing or changing the active Agent scope', async () => {
+  it('keeps Direct reads isolated from the active Agent scope', async () => {
     const execute = vi.fn(async () => 'anonymous memory')
     registerTool({ name: 'search_memory', description: 'anonymous', parameters: [{ name: 'query', type: 'string', required: true, description: 'query' }], execute })
-    setAgentScopeContext({ contextTags: [], workspacePath: 'C:/Temp/agent-workspace' })
+    setAgentScopeContext({ contextTags: [] })
     const scope = getAgentScopeContext()
     const result = await executor.executeTool('search_memory', { query: 'anonymous' }, 1000, 'anonymous', undefined, undefined, undefined,
-      { workspacePath: 'C:/Temp/direct-workspace' })
+      {})
     expect(result.status).toBe('success')
-    expect(execute.mock.calls[0][1].workspacePath).toBe('C:/Temp/direct-workspace')
+    expect(execute).toHaveBeenCalledWith({ query: 'anonymous' }, expect.not.objectContaining({ agentScope: expect.anything() }))
     expect(getAgentScopeContext()).toBe(scope)
   })
 
@@ -85,7 +85,7 @@ describe('Router V2 execution boundary', () => {
   it('enforces the Direct read whitelist inside the shared executor', async () => {
     const execute = vi.fn(async () => 'must not execute')
     registerTool({ name: 'get_current_time', description: 'anonymous', parameters: [], execute })
-    const result = await executor.executeTool('get_current_time', {}, 1000, 'anonymous', undefined, undefined, undefined, { workspacePath: null })
+    const result = await executor.executeTool('get_current_time', {}, 1000, 'anonymous', undefined, undefined, undefined, {})
     expect(result.status).toBe('tool_error')
     expect(execute).not.toHaveBeenCalled()
   })

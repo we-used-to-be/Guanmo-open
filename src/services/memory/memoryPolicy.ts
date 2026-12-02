@@ -1,6 +1,19 @@
 export type MemoryRetrievalIntent = 'none' | 'weak' | 'strong'
 export type MemoryScopeType = 'global' | 'project'
 
+export const CHAT_GLOBAL_MEMORY_NOTICE = '聊天仅支持检索和保存全局记忆。项目记忆可在设置中管理。'
+
+export function requestsProjectMemoryScope(text: string): boolean {
+  const projectOnly = /(?:项目|工作区)(?:级|范围|作用域|专属)|(?:仅|只)(?:在|限于|用于).{0,16}(?:项目|工作区)|\b(?:project|workspace)[ -](?:scoped|only)\b|\bonly (?:in|for) .{0,24}\b(?:project|workspace)\b/i
+  const projectReference = /(?:项目|工作区)(?:内|(?:长期)?记忆)|(?:本|当前|这个|该|此)\s*(?:项目|工作区)(?:里|中|的(?:长期)?记忆|的?(?:约定|规则|偏好|配置)|使用|生效)|\b(?:project|workspace)[ -]memory\b/i
+  const globalMemory = /(?:全局|跨项目|跨工作区)(?:长期)?记忆|\bglobal memory\b/i
+  const memoryLookup = /^(?:请|帮我)?(?:仅|只)?(?:在.{0,16})?(?:查询|查找|检索|搜索|查看|列出|回忆|读取).{0,28}记忆|\b(?:search|list|retrieve|recall)\b.{0,28}\bmemor(?:y|ies)\b/i
+  const historicalMemory = /记忆|记得|回忆|过去|之前|以前|上次|说过|提过|保存过/.test(text)
+    && classifyMemoryRetrievalIntent(text) === 'strong'
+  return (projectOnly.test(text) || (projectReference.test(text) && !globalMemory.test(text)))
+    && (isExplicitMemoryWriteIntent(text) || historicalMemory || memoryLookup.test(text))
+}
+
 export interface MemoryPolicyRecord {
   id: string
   content: string

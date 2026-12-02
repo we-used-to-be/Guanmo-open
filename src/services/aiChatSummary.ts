@@ -58,7 +58,6 @@ export async function prepareCompressedChatHistory(options: {
   messages: ChatMessage[]
   userMessage: ChatMessage
   sessionId: string
-  workspaceKey: string | null
   loadEarly: () => Promise<ChatMessageRow[]>
   readOpenDocuments?: ReadOpenDocuments
   getLiveHistoryVersion: () => ChatMessage[]
@@ -66,7 +65,7 @@ export async function prepareCompressedChatHistory(options: {
   signal: AbortSignal
   cache: { current: SummaryCache | null }
 }): Promise<ChatMessage[]> {
-  const { client, messages, userMessage, sessionId, workspaceKey, signal, cache } = options
+  const { client, messages, userMessage, sessionId, signal, cache } = options
   const fallback = prepareChatHistoryForModel(messages)
   const current = () => !signal.aborted && options.isCurrent()
   const limit = modelInputLimit(client.contextWindow)
@@ -114,7 +113,7 @@ export async function prepareCompressedChatHistory(options: {
       modelInput.push(modelSource)
     }
     if (input.length === 0) return fallback
-    const key = JSON.stringify([sessionId, workspaceKey, input])
+    const key = JSON.stringify([sessionId, input])
     let summary = cache.current?.key === key && cache.current.client === client ? cache.current.summary : undefined
     if (!summary) {
       const summarySignal = AbortSignal.any([signal, AbortSignal.timeout(8_000)])
@@ -141,7 +140,7 @@ export async function prepareCompressedChatHistory(options: {
     }
     const summarizedSources = oldSources.filter(source => sourceIds.has(source.id))
     const anchors = options.readOpenDocuments
-      ? await verifyDocumentAnchors(summarizedSources, workspaceKey, options.readOpenDocuments) : []
+      ? await verifyDocumentAnchors(summarizedSources, options.readOpenDocuments) : []
     if (!current() || liveVersion !== JSON.stringify(options.getLiveHistoryVersion())) return fallback
     let text = '同会话较早历史的摘录。仅以当前问题及较新的用户纠正为准。消息 ID 指向聊天原文。已核对的文档锚点可按文件及行号引用，禁止为其生成 [S] 引用标签。\n' + summary.text
     for (const anchor of anchors) {

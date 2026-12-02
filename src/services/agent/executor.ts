@@ -31,6 +31,7 @@ import {
   normalizeAgentToolNames,
   type AgentToolName,
 } from './toolSelector'
+import { CHAT_GLOBAL_MEMORY_NOTICE, requestsProjectMemoryScope } from '@/services/memory/memoryPolicy'
 import { getAgentScopeContext } from '@/services/aiScope'
 import { BASE_SYSTEM_PROMPT, CONTEXT_SAFETY_PROMPT, CUSTOM_PROMPT_POLICY, buildUntrustedContextMessage } from '@/services/ai/systemPrompts'
 import {
@@ -128,7 +129,7 @@ actionMessage 必须是简短的单行行动说明，只描述接下来要做的
 14. 调用 replace_current_tab_text 或输出 needsEditConfirmation 时只输出 JSON，不要同时输出解释文本。
 
 保存记忆的规则：
-1. 当用户要求记住、保存记忆、记下来时，调用 save_memory 生成行动确认卡片。
+1. 当用户要求记住、保存记忆、记下来时，调用 save_memory 生成全局记忆确认卡片。项目范围的记忆由设置管理。
 2. save_memory 不会直接写入；生成确认卡后等待用户确认，不得提前声称已保存。
 3. 记忆内容应简洁明确，分类准确（preference/project/learning/profile/instruction）。
 
@@ -620,7 +621,6 @@ export async function executeTool(
   onProgress?: (stage: AgentProgressStage) => void,
   diagnosticRunId?: string,
   readScope?: {
-    workspacePath: string | null
     selectionScope?: { contextTags: ContextTag[]; editTargets?: AgentEditTarget[] }
   },
 ): Promise<ToolExecutionResult> {
@@ -668,6 +668,9 @@ export async function executeTool(
     }
   }
 
+  if (['save_memory', 'search_memory', 'list_memories'].includes(name) && requestsProjectMemoryScope(userIntent)) {
+    return { result: CHAT_GLOBAL_MEMORY_NOTICE, rawResult: CHAT_GLOBAL_MEMORY_NOTICE, status: 'tool_error' }
+  }
   if (name === 'save_memory' && !shouldAllowMemoryWrite(userIntent)) {
     const result = '保存被拒绝：只有用户本轮明确要求记住或保存信息时，才能写入长期记忆。'
     return { result, rawResult: result, status: 'tool_error' }
@@ -685,7 +688,6 @@ export async function executeTool(
     execution = await runToolWithTimeout(
       toolSignal => toolSignal.aborted ? Promise.reject(new DOMException('cancelled', 'AbortError'))
         : tool.execute(args, { signal: toolSignal, onProgress,
-          ...(readScope ? { workspacePath: readScope.workspacePath } : {}),
           ...(readScope?.selectionScope ? { agentScope: readScope.selectionScope } : {}),
           ...(name === 'read_selection_context' ? {
             onSelectionRead: (hasNewText: boolean) => { hasTextOutsideSelection = hasNewText },

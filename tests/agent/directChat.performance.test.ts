@@ -23,7 +23,7 @@ describe('anonymous local orchestration A/B (not model/network latency)', () => 
     for (let i = 0; i < 320; i++) {
       for (const enabled of i % 2 ? [true, false] : [false, true]) {
         await streamDirectChat({ client, messages: [{ role: 'user', content: '什么是闭包？' }], query: '什么是闭包？',
-          enabled, workspacePath: null, streamEnabled: false, onUpdate: () => {}, isCancelled: () => false,
+          enabled, streamEnabled: false, onUpdate: () => {}, isCancelled: () => false,
           onMetric: metric => { if (i >= 20) samples[enabled ? 'on' : 'off'].push(metric) } })
       }
     }

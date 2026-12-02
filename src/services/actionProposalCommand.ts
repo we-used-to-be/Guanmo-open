@@ -3,8 +3,6 @@ import { useChatStore } from '@/stores/chatStore'
 import { useReadingArtifactsStore } from '@/stores/readingArtifactsStore'
 import { saveAssistantMessageAsMarkdown } from '@/services/assistantMessageExport'
 import { upsertExplicitMemory } from '@/services/memory/memoryService'
-import { normalizeMemoryScopeKey } from '@/services/memory/memoryPolicy'
-import { selectPrimaryWorkspacePath, useAppStore } from '@/stores/appStore'
 import type { ReadingArtifactType } from '@/services/database/readingArtifacts'
 import { createReadingReminder } from '@/services/readingReminders'
 import {
@@ -32,15 +30,13 @@ function payloadString(proposal: ActionProposal, field: string): string {
 
 registerActionExecutor('save_memory', async (proposal) => {
   const category = payloadString(proposal, 'category')
-  const workspace = selectPrimaryWorkspacePath(useAppStore.getState())
-  if (category === 'project' && (proposal.memoryScopeKey === undefined
-    || proposal.memoryScopeKey !== normalizeMemoryScopeKey('project', workspace))) {
-    throw new Error('项目作用域已变化或旧提案缺少作用域，请重新生成保存确认卡')
+  if (category === 'project' && proposal.memoryScopeKey !== null) {
+    throw new Error('旧提案使用项目作用域或缺少范围信息。请重新发起保存并确认全局范围，或前往设置管理项目记忆。')
   }
   await upsertExplicitMemory(
     payloadString(proposal, 'content'),
     category,
-    { workspacePath: proposal.memoryScopeKey ?? workspace },
+    { workspacePath: null },
   )
   return { status: 'completed' }
 })

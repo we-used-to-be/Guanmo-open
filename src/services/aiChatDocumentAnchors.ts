@@ -1,5 +1,6 @@
 import type { ChatMessageTag } from './ai/types'
 import { createExactContentHash } from './rag/contentHash'
+import { readMarkdownFileForOpen } from './markdownFileOpenPolicy'
 import { isSameFilePath } from './pathIdentity'
 import { MAX_SELECTION_CHARS } from '@/types/contextTag'
 
@@ -18,7 +19,7 @@ function matchSelection(tag: Partial<ChatMessageTag>, documents: readonly OpenDo
 }
 
 export async function captureDocumentAnchors(
-  tags: ChatMessageTag[] | undefined, workspaceKey: string | null, readDocuments: ReadOpenDocuments,
+  tags: ChatMessageTag[] | undefined, readDocuments: ReadOpenDocuments,
 ): Promise<ChatMessageTag[] | undefined> {
   if (!tags?.some(tag => tag.type === 'selection' && tag.filePath)) return tags
   const documents = readDocuments()
@@ -32,7 +33,7 @@ export async function captureDocumentAnchors(
         version = createExactContentHash(match.document.content)
         versions.set(match.document, version)
       }
-      return { ...tag, documentVersion: await version, documentWorkspace: workspaceKey }
+      return { ...tag, documentVersion: await version }
     } catch {
       return tag
     }
@@ -40,15 +41,15 @@ export async function captureDocumentAnchors(
 }
 
 export async function verifyDocumentAnchors(
-  sources: { id: string; tags?: unknown }[], workspaceKey: string | null, readDocuments: ReadOpenDocuments,
+  sources: { id: string; tags?: unknown }[], readDocuments: ReadOpenDocuments,
 ) {
   const documents = readDocuments()
   const versions = new Map<OpenDocument, Promise<string>>()
+  const permissions = new Map<OpenDocument, Promise<unknown>>()
   const verified = []
   const candidates = sources.flatMap(source => Array.isArray(source.tags)
     ? source.tags.flatMap(tag => tag && typeof tag === 'object'
-      && typeof tag.documentVersion === 'string' && /^[a-f0-9]{64}$/.test(tag.documentVersion)
-      && tag.documentWorkspace === workspaceKey ? [{ id: source.id, tag }] : [])
+      && typeof tag.documentVersion === 'string' && /^[a-f0-9]{64}$/.test(tag.documentVersion) ? [{ id: source.id, tag }] : [])
     : []).slice(0, 4)
   for (const { id, tag } of candidates) {
     const match = matchSelection(tag, documents)
@@ -60,6 +61,12 @@ export async function verifyDocumentAnchors(
         versions.set(match.document, version)
       }
       if (await version !== tag.documentVersion) continue
+      let permission = permissions.get(match.document)
+      if (!permission) {
+        permission = readMarkdownFileForOpen(match.filePath)
+        permissions.set(match.document, permission)
+      }
+      await permission
       verified.push({ id, ...match, version: tag.documentVersion as string })
     } catch {
       // 未能核对版本的摘录只保留聊天来源。

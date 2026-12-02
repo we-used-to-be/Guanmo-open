@@ -50,7 +50,7 @@ function setup(responses: Array<Partial<ChatResponse> | Error>) {
   const updates: string[] = []
   const metrics: DirectChatMetric[] = []
   const options = { client, messages: [{ role: 'user' as const, content: '给个安排' }], query: '给个安排',
-    enabled: true, workspacePath: 'C:/Temp/anonymous', streamEnabled: false,
+    enabled: true, streamEnabled: false,
     isCancelled: () => false, onUpdate: (text: string) => updates.push(text), onMetric: (metric: DirectChatMetric) => metrics.push(metric) }
   return { requests, chat, client, options, updates, metrics }
 }
@@ -246,7 +246,7 @@ describe('bounded Direct core tools', () => {
     const s = setup([{ toolCalls: [memoryCall()] }, { content: '基于事实回答' }])
     await streamDirectChat(s.options)
     expect(mocks.execute).toHaveBeenCalledTimes(1)
-    expect(mocks.execute.mock.calls[0]).toEqual(['search_memory', { query: '安排', topK: 5 }, 10000, '给个安排', undefined, expect.any(Function), undefined, { workspacePath: 'C:/Temp/anonymous' }])
+    expect(mocks.execute.mock.calls[0]).toEqual(['search_memory', { query: '安排', topK: 5 }, 10000, '给个安排', undefined, expect.any(Function), undefined, {}])
     expect(s.requests).toHaveLength(2)
     expect(s.requests[1].tools).toBeUndefined()
     expect(s.requests[1].messages).toContainEqual({ role: 'assistant', content: '', tool_calls: [

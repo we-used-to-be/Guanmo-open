@@ -4,6 +4,7 @@ import {
   isMemoryVisibleInScope,
   lexicalMemorySimilarity,
   resolveMemoryCandidateDecision,
+  requestsProjectMemoryScope,
   type MemoryCandidateRecord,
 } from '@/services/memory/memoryPolicy'
 
@@ -62,4 +63,16 @@ describe('记忆策略', () => {
     const second = memory({ status: 'candidate', subject: '项目乙', factKey: 'database', content: '项目乙默认使用 SQLite 数据库' })
     expect(resolveMemoryCandidateDecision([first], second)).toEqual({ action: 'create' })
   })
+})
+
+it.each([
+  ['只在这个工作区记住这条约定', true],
+  ['查询当前工作区的长期记忆', true],
+  ['查询之前本项目的规则', true],
+  ['remember it only for the current project', true],
+  ['把当前项目的规则保存到全局记忆', false],
+  ['搜索当前项目的规则', false],
+  ['查询我的长期记忆', false],
+] as const)('识别显式项目记忆范围 %s', (text, expected) => {
+  expect(requestsProjectMemoryScope(text)).toBe(expected)
 })

@@ -474,7 +474,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       })),
     )
 
-    if (!get().hasMoreHistory) {
+    if (get().currentSessionId === sessionId && !get().hasMoreHistory) {
       set({ hasMoreHistory: true })
     }
   },

@@ -14,7 +14,6 @@ export interface AgentEditTarget {
 export interface AgentScopeContext {
   contextTags: ContextTag[]
   editTargets?: AgentEditTarget[]
-  workspacePath?: string | null
   fullReadSelectionPath?: string
 }
 

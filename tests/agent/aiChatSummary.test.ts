@@ -2,6 +2,9 @@ import { webcrypto } from 'node:crypto'
 import { describe, expect, it, vi } from 'vitest'
 import { captureDocumentAnchors, verifyDocumentAnchors } from '../../src/services/aiChatDocumentAnchors'
 import { prepareCompressedChatHistory } from '../../src/services/aiChatSummary'
+
+const { checkDocumentAccess } = vi.hoisted(() => ({ checkDocumentAccess: vi.fn(async () => '') }))
+vi.mock('../../src/services/markdownFileOpenPolicy', () => ({ readMarkdownFileForOpen: checkDocumentAccess }))
 import type { AiProvider, ChatMessage } from '../../src/services/ai/types'
 import type { ChatMessageRow } from '../../src/services/database/persistence'
 
@@ -30,7 +33,7 @@ function setup(turns = 20) {
   return {
     chat, controller, messages, loadEarly,
     options: {
-      messages, loadEarly, sessionId: 'session', workspaceKey: 'workspace',
+      messages, loadEarly, sessionId: 'session',
       userMessage: { role: 'user', content: 'Use blue now.' } satisfies ChatMessage,
       client: { chat, contextWindow: 4000 } as unknown as AiProvider,
       getLiveHistoryVersion: () => messages,
@@ -89,11 +92,11 @@ describe('conversation compression', () => {
       const tags = await captureDocumentAnchors([{
         type: 'selection', filePath: path, title: 'note.md', preview: quote, content: quote,
         selectionFrom: prefix.length, selectionTo: prefix.length + quote.length,
-      }], options.workspaceKey, readOpenDocuments)
+      }], readOpenDocuments)
       expect(tags?.[0].documentVersion).toMatch(/^[a-f0-9]{64}$/)
       const originalRows = await loadEarly()
       loadEarly.mockResolvedValue(originalRows.map(row => row.id === 'early-u'
-        ? { ...row, metadata: JSON.stringify({ tags }) } : row))
+        ? { ...row, metadata: JSON.stringify({ tags: tags?.map(tag => ({ ...tag, documentWorkspace: 'legacy-workspace' })) }) } : row))
       const request = { ...options, readOpenDocuments }
       const first = await prepareCompressedChatHistory(request)
       expect(first[0].content).toContain(quote)
@@ -106,7 +109,11 @@ describe('conversation compression', () => {
       expect(second[0].content).toContain(correction)
       expect(second[0].content).not.toContain(quote)
       expect(chat).toHaveBeenCalledTimes(1)
-      expect(await verifyDocumentAnchors([{ id: 'early-u', tags }], 'other', readOpenDocuments)).toEqual([])
+      documents = [{ filePath: 'C:/other/note.md', content: prefix + quote + '\r\n尾部' }]
+      expect(await verifyDocumentAnchors([{ id: 'early-u', tags }], readOpenDocuments)).toEqual([])
+      documents = [{ filePath: path, content: prefix + quote + '\r\n尾部' }]
+      checkDocumentAccess.mockRejectedValueOnce(new Error('access denied'))
+      expect((await prepareCompressedChatHistory(request))[0].content).not.toContain(quote)
       documents = []
       expect((await prepareCompressedChatHistory(request))[0].content).not.toContain(quote)
     } finally {

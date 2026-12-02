@@ -301,7 +301,7 @@ Integration Review 的目标是发现“每个任务单独正确，但组合后�
 - 对话、Embedding、模型列表、联网搜索和更新检查必须经 `externalHttp.ts` 与 Rust 代理；Web 端误调用必须抛出 `UnsupportedCapabilityError`，不得浏览器直连回退。
 - Rust HTTP 代理必须保持方法、Origin、DNS/IP、请求头、重定向和资源限额校验；公网只允许 HTTPS，未经授权的危险地址必须拒绝。
 - RAG 更新必须事务化；未变化块复用旧 ID/向量，消失块及向量删除，失败时保留旧索引；初始化失败必须降级为关键词检索。
-- 记忆注入只允许 active 且未被其他 active 记忆替代的记录，并按当前工作区作用域过滤；基础检索不得无条件读取全部 embedding。
+- 记忆注入只允许 active 且未被其他 active 记忆替代的记录，并按全局作用域过滤；项目记忆在设置中管理；基础检索不得无条件读取全部 embedding。
 - 更新检查使用 Tauri 当前版本、GitHub Releases `latest` API 和 24 小时缓存；不接入自动安装，下载链接只能通过系统浏览器打开。
 - Web 与 Desktop 构建入口、能力边界和体积预算必须分离；桌面构建不得产出 `markdownPreview.worker-*` 独立脚本。
 - 测试 fixture 必须匿名化；文件和 SQLite 测试只能使用临时目录、临时数据库，不得读取真实用户数据。

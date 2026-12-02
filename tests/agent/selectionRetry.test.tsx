@@ -4,9 +4,11 @@ import { DEFAULT_AI_CONFIG } from '@/services/ai/types'
 import { canRetrySelectionAnswer, useAiChat } from '@/hooks/useAiChat'
 import { useChatStore } from '@/stores/chatStore'
 import { useSettingsStore } from '@/stores/settingsStore'
+import { useAppStore } from '@/stores/appStore'
 import { ChatBubble } from '@/components/ai/AiPanel'
 import { parseSSEStream } from '@/services/ai/stream'
 import { streamChatResponse } from '@/services/aiChatFlow'
+import type { AgentResult, AgentRunRequest } from '@/services/agent/types'
 import type { AiProvider } from '@/services/ai/types'
 import { buildSelectionContextWindow, serializeSelectionContextWindow } from '@/services/agent/selectionContext'
 
@@ -26,6 +28,11 @@ const mocks = vi.hoisted(() => ({
   })),
   hash: vi.fn(async () => 'hash'),
   fileContent: '匿名正文',
+  foregroundBusy: vi.fn(),
+  searchMemory: vi.fn(async () => []),
+  agent: vi.fn(async (_request: AgentRunRequest): Promise<AgentResult> => ({
+    reason: 'completed', answer: '新回答', steps: [], toolCalls: 0,
+  })),
 }))
 
 vi.mock('@tauri-apps/api/core', async importOriginal => ({
@@ -44,15 +51,21 @@ vi.mock('@/services/ai/aiClient', async importOriginal => ({
   getAiClient: () => ({ chat: mocks.answer }), initAiClient: () => ({}),
 }))
 vi.mock('@/services/settingsSecrets', () => ({ ensureSettingsSecretsHydrated: async () => {} }))
-vi.mock('@/services/markdownFileOpenPolicy', () => ({ readRememberedMarkdownFileForOpen: async () => mocks.fileContent }))
+vi.mock('@/services/markdownFileOpenPolicy', () => ({
+  readMarkdownFileForOpen: async () => mocks.fileContent,
+  readRememberedMarkdownFileForOpen: async () => mocks.fileContent,
+}))
 vi.mock('@/services/rag/contentHash', async importOriginal => ({
   ...await importOriginal<typeof import('@/services/rag/contentHash')>(), createExactContentHash: mocks.hash,
 }))
+vi.mock('@/services/memory/memoryService', async importOriginal => ({
+  ...await importOriginal<typeof import('@/services/memory/memoryService')>(), searchMemories: mocks.searchMemory,
+}))
 vi.mock('@/services/memory/memoryWindowScheduler', () => ({
-  setWindowSchedulerForegroundBusy: () => {}, scheduleGlobalWindowExtraction: async () => {},
+  setWindowSchedulerForegroundBusy: mocks.foregroundBusy, scheduleGlobalWindowExtraction: async () => {},
 }))
 vi.mock('@/services/agent', async importOriginal => ({
-  ...await importOriginal<typeof import('@/services/agent')>(), initAgent: () => {},
+  ...await importOriginal<typeof import('@/services/agent')>(), initAgent: () => {}, runAgent: mocks.agent,
 }))
 vi.mock('@/services/agent/executor', async importOriginal => ({
   ...await importOriginal<typeof import('@/services/agent/executor')>(), executeTool: mocks.read,
@@ -65,6 +78,10 @@ vi.mock('@/stores/readingArtifactsStore', () => ({ useReadingArtifactsStore: { g
 }) } }))
 
 beforeEach(() => {
+  mocks.foregroundBusy.mockClear()
+  mocks.searchMemory.mockClear()
+  mocks.agent.mockClear()
+  useAppStore.setState({ workspaceRoots: [] })
   mocks.invoke.mockReset().mockResolvedValue(undefined)
   mocks.select.mockClear()
   mocks.execute.mockClear()
@@ -79,6 +96,125 @@ beforeEach(() => {
         content: '选区', preview: '选区', selectionFrom: 2, selectionTo: 4, selectionDocumentVersion: 'hash' }] },
       { id: 'a', parentId: 'u', role: 'assistant', content: '旧回答', selectionContextAttempted: false },
     ] })
+})
+
+function openWorkspace(name: string) {
+  useAppStore.setState({ workspaceRoots: [{ id: name, path: 'C:/Temp/' + name, name }] })
+}
+
+const fixtureTag = { id: 's', type: 'selection' as const, title: 'test', filePath: 'C:/Temp/test.md',
+  content: '匿名正', preview: '匿名正', selectionFrom: 0, selectionTo: 3 }
+
+describe('聊天请求归属', () => {
+  it.each(['版本准备', 'Direct', 'Agent', '重答'] as const)('切换工作区后继续完成 %s', async phase => {
+    const { result } = renderHook(() => useAiChat())
+    const paused = Promise.withResolvers<void>()
+    const resume = Promise.withResolvers<void>()
+    const wait = async <T,>(value: T) => {
+      paused.resolve()
+      await resume.promise
+      return value
+    }
+    const answer = { id: 'x', role: 'assistant', content: '工作区切换后的回复' }
+    act(() => openWorkspace('original'))
+    if (phase === '版本准备') mocks.hash.mockImplementationOnce(() => wait('hash'))
+    if (phase === 'Direct' || phase === '重答') mocks.answer.mockImplementationOnce(() => wait(answer))
+    if (phase === 'Agent') mocks.agent.mockImplementationOnce(() => wait({
+      reason: 'completed', answer: answer.content, steps: [], toolCalls: 0,
+    }))
+
+    let pending!: Promise<void>
+    await act(async () => {
+      pending = phase === '重答' ? result.current.retrySelectionAnswer('a')
+        : result.current.sendMessage('请回答', phase === 'Agent', phase === '版本准备' ? [fixtureTag] : undefined)
+      await paused.promise
+    })
+    act(() => openWorkspace('other'))
+    expect(useChatStore.getState().streaming).toBe(true)
+    expect(mocks.foregroundBusy).toHaveBeenLastCalledWith(true)
+    await act(async () => { resume.resolve(); await pending })
+    expect(useChatStore.getState().currentSessionId).toBe('s')
+    expect(useChatStore.getState().messages.at(-1)?.content)
+      .toBe(phase === '版本准备' ? '新回答' : answer.content)
+    expect(useChatStore.getState().streaming).toBe(false)
+    expect(mocks.foregroundBusy).toHaveBeenLastCalledWith(false)
+    await act(async () => { await result.current.sendMessage('下一条') })
+    expect(useChatStore.getState().messages.at(-1)?.content).toBe('新回答')
+  })
+
+  it.each(['停止', '切换会话'] as const)('%s 在准备阶段立即释放状态，迟到回调保留新请求所有权', async mode => {
+    const { result } = renderHook(() => useAiChat())
+    const oldHash = Promise.withResolvers<string>()
+    const nextAnswer = Promise.withResolvers<{ id: string; role: string; content: string }>()
+    const modelStarted = Promise.withResolvers<void>()
+    mocks.hash.mockImplementationOnce(() => oldHash.promise)
+    mocks.answer.mockImplementationOnce(() => { modelStarted.resolve(); return nextAnswer.promise })
+    let oldRequest!: Promise<void>
+    act(() => { oldRequest = result.current.sendMessage('旧请求', false, [fixtureTag]) })
+    act(() => {
+      if (mode === '停止') result.current.cancelStream()
+      else useChatStore.getState().clearMessages()
+    })
+    expect(useChatStore.getState().streaming).toBe(false)
+    expect(mocks.foregroundBusy).toHaveBeenLastCalledWith(false)
+
+    let newRequest!: Promise<void>
+    await act(async () => {
+      newRequest = result.current.sendMessage('新请求')
+      await modelStarted.promise
+    })
+    await act(async () => { oldHash.resolve('hash'); await oldRequest })
+    expect(useChatStore.getState().streaming).toBe(true)
+    expect(mocks.foregroundBusy).toHaveBeenLastCalledWith(true)
+    expect(mocks.answer).toHaveBeenCalledTimes(1)
+    await act(async () => {
+      nextAnswer.resolve({ id: 'x', role: 'assistant', content: '新请求完成' })
+      await newRequest
+    })
+    expect(useChatStore.getState().messages.at(-1)?.content).toBe('新请求完成')
+    expect(mocks.foregroundBusy.mock.calls).toEqual([[true], [false], [true], [false]])
+  })
+
+  it('工作区存在与否都只查全局记忆', async () => {
+    const { result } = renderHook(() => useAiChat())
+    await act(async () => { await result.current.sendMessage('查询我的记忆') })
+    act(() => openWorkspace('other'))
+    await act(async () => { await result.current.sendMessage('查询我的记忆') })
+    expect(mocks.searchMemory).toHaveBeenCalledTimes(2)
+    for (const args of mocks.searchMemory.mock.calls as unknown[][]) {
+      expect(args[1]).toMatchObject({ scopeType: 'global' })
+      expect(args[1]).not.toHaveProperty('scopeKey')
+    }
+  })
+
+  it('重答事务已开始时换会话，提交仍只归属原会话', async () => {
+    const committed = Promise.withResolvers<undefined>()
+    const started = Promise.withResolvers<void>()
+    mocks.invoke.mockImplementationOnce(() => { started.resolve(); return committed.promise })
+    const { result } = renderHook(() => useAiChat())
+    let pending!: Promise<void>
+    await act(async () => {
+      pending = result.current.retrySelectionAnswer('a')
+      await started.promise
+    })
+    expect(mocks.invoke).toHaveBeenCalledWith('replace_chat_answer_transaction', {
+      request: expect.objectContaining({ sessionId: 's', messageId: 'a', parentId: 'u' }),
+    })
+    act(() => useChatStore.getState().clearMessages())
+    expect(useChatStore.getState().streaming).toBe(false)
+    expect(mocks.foregroundBusy).toHaveBeenLastCalledWith(false)
+    await act(async () => { committed.resolve(undefined); await pending })
+    expect(useChatStore.getState().messages).toEqual([])
+  })
+
+  it.each(['只在当前项目记住这条约定', '查询当前工作区的长期记忆'])('明确要求项目范围时返回范围提示：%s', async content => {
+    const { result } = renderHook(() => useAiChat())
+    await act(async () => { await result.current.sendMessage(content) })
+    expect(useChatStore.getState().messages.at(-1)?.content).toContain('聊天仅支持检索和保存全局记忆')
+    expect(mocks.answer).not.toHaveBeenCalled()
+    expect(mocks.agent).not.toHaveBeenCalled()
+    expect(useChatStore.getState().streaming).toBe(false)
+  })
 })
 
 describe('选区邻文重答', () => {

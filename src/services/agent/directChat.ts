@@ -43,7 +43,6 @@ interface DirectChatOptions extends StreamAnswerOptions {
   query: string
   enabled: boolean
   preferFileEvidence?: boolean
-  workspacePath: string | null
   prefetchedMemory?: AgentRunRequest['prefetchedMemory']
   sourceRegistry?: SourceReferenceRegistry
   includedKnowledgeChunks?: Array<{ id: string; contentHash?: string | null }>
@@ -235,7 +234,7 @@ export async function streamDirectChat(options: DirectChatOptions): Promise<void
             let running = true
             pending = executeTool(call.name, { query, topK }, 10000, options.query, options.signal,
               stage => { if (running) step('progress', call, '', stage) }, undefined,
-              { workspacePath: options.workspacePath }).finally(() => { running = false })
+              {}).finally(() => { running = false })
             cache.set(key, pending)
           } else {
             metric.reusedTools++
@@ -282,7 +281,7 @@ export async function streamDirectChat(options: DirectChatOptions): Promise<void
         const effectiveArgs = direction === 'auto' && args.direction === undefined ? args : { ...args, direction }
         step('action', call, `正在读取选区附近内容（Level ${level}）`)
         const result = await executeTool(call.name, effectiveArgs, 10000, options.query, options.signal, undefined, undefined,
-          { workspacePath: options.workspacePath, selectionScope: options.selectionScope })
+          { selectionScope: options.selectionScope })
         if (cancelled()) return '本轮已取消。'
         if (result.status !== 'success') metric.failedTools++
         else if (selectionReadSucceeded(result.rawResult, level)) {

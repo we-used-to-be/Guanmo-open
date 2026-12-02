@@ -17,6 +17,12 @@ import {
 
 const executeActionProposalCommand = vi.fn()
 const executeReadingReminderCommand = vi.fn()
+const { saveMemory } = vi.hoisted(() => ({ saveMemory: vi.fn(async () => undefined) }))
+
+vi.mock('@/services/memory/memoryService', async importOriginal => ({
+  ...await importOriginal<typeof import('@/services/memory/memoryService')>(),
+  upsertExplicitMemory: saveMemory,
+}))
 
 vi.mock('@/services/database/persistence', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/services/database/persistence')>()
@@ -50,15 +56,19 @@ describe('Agent 行动安全底座', () => {
     })
   })
 
-  it('preserves host-captured memory scope while rejecting old or changed project targets', async () => {
+  it('preserves old scopes and requires explicit global scope for a project-category proposal', async () => {
     const pending = decodePendingAction(JSON.parse(buildPendingActionResult('save_memory',
       { content: '项目使用 SQLite', category: 'project' },
       { title: '保存长期记忆', target: '本地记忆', preview: '项目使用 SQLite' })))!
     const scoped = createActionProposal(pending, { id: 'scope-test', memoryScopeKey: 'd:/anonymous/original' })
     expect(decodeActionProposal(scoped)?.memoryScopeKey).toBe('d:/anonymous/original')
-    await expect(executeRegisteredAction({ ...scoped, status: 'executing' })).rejects.toThrow('项目作用域已变化')
+    await expect(executeRegisteredAction({ ...scoped, status: 'executing' })).rejects.toThrow('请重新发起保存')
     const legacy = createActionProposal(pending, { id: 'legacy-scope-test' })
-    await expect(executeRegisteredAction({ ...legacy, status: 'executing' })).rejects.toThrow('旧提案缺少作用域')
+    await expect(executeRegisteredAction({ ...legacy, status: 'executing' })).rejects.toThrow('请重新发起保存')
+    expect(saveMemory).not.toHaveBeenCalled()
+    const global = createActionProposal(pending, { id: 'global-scope-test', memoryScopeKey: null })
+    await expect(executeRegisteredAction({ ...global, status: 'executing' })).resolves.toEqual({ status: 'completed' })
+    expect(saveMemory).toHaveBeenCalledWith('项目使用 SQLite', 'project', { workspacePath: null })
   })
 
   it('行动提案消息通过 chatStore action 写入', () => {

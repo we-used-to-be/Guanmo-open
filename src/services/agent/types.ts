@@ -45,7 +45,6 @@ export interface ToolExecutionContext {
   onProgress?: (stage: AgentProgressStage) => void
   onSelectionRead?: (hasTextOutsideSelection: boolean) => void
   /** Host-captured scope for request-local read execution. Undefined retains Agent behavior. */
-  workspacePath?: string | null
   agentScope?: Pick<AgentScopeContext, 'contextTags' | 'editTargets'>
 }
 
