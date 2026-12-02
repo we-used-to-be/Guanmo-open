@@ -42,7 +42,7 @@
         "test:assistant-export": "vitest run tests/agent/assistantMessageExport.test.ts",
         "test:reading-artifacts": "vitest run tests/agent/readingArtifacts.test.ts",
         "test:action-proposals": "vitest run tests/agent/actionProposal.test.ts",
-        "test:reading-reminders": "vitest run tests/agent/readingReminders.test.ts",
+        "test:reading-reminders": "vitest run tests/agent/readingReminders.test.ts tests/agent/readingReminderRuntime.test.ts",
         "test:memory": "node scripts/run-memory-policy-check.mjs",
         "test:memory-query": "node scripts/run-memory-query-check.mjs",
         "test:app-warmup": "node scripts/run-app-warmup-check.mjs",

@@ -1,6 +1,6 @@
 import {
   loadReadingReminders,
-  updateReadingReminderState,
+  tryFireReadingReminder,
   type ReadingReminder,
 } from './database/readingReminders'
 import { toast } from './toast'
@@ -68,10 +68,13 @@ export async function processDueReadingReminders(now = Date.now()): Promise<void
     const reminders = await loadReadingReminders()
     const due = reminders.filter((reminder) => activeReminder(reminder) && reminder.dueAtUtc <= now)
     if (due.length > 0) {
-      dueToast(due)
       const updates = await Promise.allSettled(
-        due.map((reminder) => updateReadingReminderState(reminder.id, 'fired', { errorCode: null })),
+        due.map(async (reminder) => (
+          await tryFireReadingReminder(reminder.id, reminder.dueAtUtc) ? reminder : null
+        )),
       )
+      const fired = updates.flatMap((result) => result.status === 'fulfilled' && result.value ? [result.value] : [])
+      if (fired.length > 0) dueToast(fired)
       if (updates.some((result) => result.status === 'rejected')) {
         console.warn('[Reminder] failed to persist one or more fired reminders')
       }
