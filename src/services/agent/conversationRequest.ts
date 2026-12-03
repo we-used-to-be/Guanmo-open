@@ -1,5 +1,5 @@
 import type { ManualCapability } from '@/components/ai/ManualToolToggle'
-import { isDocumentRewriteIntent, shouldIncludeFullDocumentContext } from '@/services/agent/intentDetector'
+import { isExplicitDocumentWriteIntent, shouldIncludeFullDocumentContext } from '@/services/agent/intentDetector'
 import { makeRoutingDecision } from '@/services/agent/routingService'
 import type { AgentTaskContext, RoutingDecision } from '@/services/agent/types'
 import type { ChatMessage, ReadingSourceCoverage } from '@/services/ai/types'
@@ -25,7 +25,7 @@ export async function prepareConversationContext(
   input: ConversationContextPreparationInput,
 ): Promise<PreparedConversationContext> {
   const contextTags = input.contextTags || []
-  const readingQuery = !contextTags.some(tag => tag.type === 'selection') && !isDocumentRewriteIntent(input.content)
+  const readingQuery = !contextTags.some(tag => tag.type === 'selection') && !isExplicitDocumentWriteIntent(input.content)
     ? input.content
     : undefined
   const { text: tagContext, fileCoverage } = await buildContextFromTags({

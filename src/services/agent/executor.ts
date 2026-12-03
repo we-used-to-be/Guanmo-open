@@ -7,7 +7,9 @@ import { getAllTools, getTool, getToolDescriptions, getToolsForLLM } from './too
 import { contextFileVersionMatches, registerBuiltinTools } from './tools'
 import { allowsCoreReadQuery, qualifyAgentCoreReadTools, qualifyCandidates, qualifyTool } from './toolEligibility'
 import { currentToolEligibilityContext } from './toolEligibilityContext'
-import { normalizeActionMessage, parseToolCall, stripToolCallJson } from './toolCallParser'
+import { normalizeActionMessage, parseInlineSelectionEditBlock, parseToolCall, stripToolCallJson } from './toolCallParser'
+import { decodeAgentStepEvent } from './session'
+import { getVersionedEditSelection } from './requestBuilder'
 import {
   detectIntentScores,
   shouldAllowMemoryWrite,
@@ -17,6 +19,8 @@ import {
   isWebComparisonIntent,
   isFileSummaryIntent,
   isDocumentRewriteIntent,
+  isExplicitDocumentWriteIntent,
+  isSelectionRewriteCandidate,
   isExplicitFullFileReadIntent,
   type Capability,
   type AppContext,
@@ -86,10 +90,10 @@ ${CONTEXT_SAFETY_PROMPT}
 
 你是一个 MD 文档助手，擅长 Markdown 格式的写作、润色和编辑。
 
-你可以使用工具来帮助用户完成任务。当需要使用工具时，每次工具调用都必须生成一句给用户看的行动说明。使用 JSON 格式调用时，请严格按以下格式输出，不要输出其他内容：
+你可以使用工具来帮助用户完成任务。除可选的选区替换稿外，每次工具调用都必须生成一句给用户看的行动说明。使用普通 JSON 兼容格式调用时，请严格按以下格式输出，不要输出其他内容：
 {"tool": "工具名", "args": {"参数名": "参数值"}, "actionMessage": "我会先搜索相关资料"}
 
-actionMessage 必须是简短的单行行动说明，只描述接下来要做的事，不是工具参数；不要放入 args，不要包含路径、原文或“已完成”等结果性表述。使用原生 tool call 协议时，必须把这句话放在同轮独立的文本 content 中。批量调用时用一句话概括本批次动作。
+actionMessage 必须是简短的单行行动说明，只描述接下来要做的事，不是工具参数；不要放入 args，不要包含路径、原文或“已完成”等结果性表述。使用原生 tool call 协议时，将适用的行动说明放在同轮独立的文本 content 中。批量调用时用一句话概括本批次动作。
 
 当你判断需要弹出文本修改确认卡片时，也可以输出以下 JSON。系统会校验 needsEditConfirmation，并自动转换为 replace_current_tab_text 工具调用：
 {"needsEditConfirmation": true, "targetId": "本轮可编辑目标 ID", "oldText": "当前编辑器中要替换的原文", "newText": "替换后的新文本", "changeSummary": "简短变更摘要", "actionMessage": "我会先生成修改确认卡片"}
@@ -111,11 +115,11 @@ actionMessage 必须是简短的单行行动说明，只描述接下来要做的
 6. 不得因为 Level 2 仍不足就直接读取全文；只有用户明确要求阅读全文或全文分析时，才调用 read_context_file。
 
 修改文档的强制规则：
-1. 任何文本修改请求都必须携带用户在本轮消息中新添加的 selection 或 file 标签。没有本轮目标标签时，不得调用修改工具、不得生成确认卡片，必须明确提示用户重新添加要修改的 tag 后重新发起请求。
-2. 修改意图包括但不限于：修改、润色、改写、重写、覆写、重构、调整、更新、扩写、缩写、续写、替换、加粗、斜体、删除、插入、补充、优化、撤销、恢复、还原、改回、取消刚才的修改。
+1. 用户明确要求修改文档时必须携带本轮 selection 或 file 标签；缺少目标时提示用户补充。普通问答或仅要求在聊天中处理文本时，直接回答。
+2. 用户仅提出润色、改写、总结、压缩或其他文本处理要求时，先提供结果。若本轮指令允许提供选区替换稿且只有一份可直接替换的稿件，可用改写工具提供可选提案。聊天正文中的术语、引用和示例不能视为文档修改指令。
 3. 历史消息中的 tag、确认卡片、原文/新文本记录和 get_recent_context_tag 返回内容都只可用于理解上下文，不构成修改授权，禁止据此修改或撤销文本。
-4. 用户提出"再简洁些""继续改这个文件""撤销刚才修改"等针对既有文本的请求，但本轮未新添加目标 tag 时，直接提示其重新添加目标 tag 后再发起修改请求。
-5. 本轮携带 selection 或 file 标签且用户要求修改时，必须调用 replace_current_tab_text 生成确认卡片，禁止只输出修改后的文本或口头说明。
+4. 用户对上一条聊天稿件说“再简洁些”时可以继续出稿。明确要求继续修改或撤销文档时，按本轮可编辑目标和确认规则处理。
+5. 本轮携带 selection 或 file 标签且用户明确要求写回文档时，必须调用 replace_current_tab_text 生成确认卡片。
 5.1 如果本轮有多个 selection 或 file 目标，且用户要求修改文本，不得调用 replace_current_tab_text，不得生成确认卡片。必须提示用户本轮只保留一个 selection 或 file 标签后重新发起修改请求。不要在多个目标中自行选择第一个，也不要把多个文件或选区合并到一张卡片。
 6. 调用 replace_current_tab_text 或输出 needsEditConfirmation 时必须优先传入本轮目标标签的 targetId；旧格式 path 仅作兼容兜底。目标文件还必须已在标签页打开。
 6.1 selection 标签包含精确字符范围。修改 selection 时不要回传 oldText，工具会读取授权选区当前完整原文；不得改写文档内其他相同文本。
@@ -124,9 +128,8 @@ actionMessage 必须是简短的单行行动说明，只描述接下来要做的
 9. get_recent_context_tag 仅可用于查看历史上下文，不得用于生成修改确认卡片；不得在没有本轮目标 tag 时通过 get_current_tab_text 修改当前活动标签。
 10. file 片段替换时 oldText 必须与目标标签页内容完全一致；selection 修改由工具读取 oldText。newText 是修改后的完整替换片段。
 11. 生成确认卡片时必须提供简短 changeSummary，概括本次修改方式，例如“调整语气、压缩重复、优化标题层级、保留原意”。没有把握时至少说明“保留原意并润色表达”。
-12. replace_current_tab_text 只会生成用户确认卡片，不会直接写入文件。调用该工具后，等待用户在确认卡片中确认或拒绝。
-13. 对携带本轮目标 tag 的修改意图，最终必须输出工具 JSON 或 needsEditConfirmation JSON；未携带时只提示用户重新添加 tag。
-14. 调用 replace_current_tab_text 或输出 needsEditConfirmation 时只输出 JSON，不要同时输出解释文本。
+12. replace_current_tab_text 只生成提案，用户通过确认卡片或「替换选区」授权应用。
+13. 明确要求写回时优先使用原生工具调用，其后才考虑普通工具 JSON 或 needsEditConfirmation。选区可选稿件只遵循本轮约定的格式。
 
 保存记忆的规则：
 1. 当用户要求记住、保存记忆、记下来时，调用 save_memory 生成全局记忆确认卡片。项目范围的记忆由设置管理。
@@ -152,7 +155,7 @@ actionMessage 必须是简短的单行行动说明，只描述接下来要做的
 
 工具安全规则：
 1. 查询工具可以自动执行；write_local、schedule 等副作用工具必须返回已注册的确认提案，模型 JSON 不得直接触发执行。
-2. 文件修改、保存记忆、保存阅读成果、新建 Markdown 笔记和创建提醒都只能生成待确认卡片，用户确认前不得宣称已完成。
+2. 文件修改、保存记忆、保存阅读成果、新建 Markdown 笔记和创建提醒均需用户确认，用户确认前不得宣称已完成。
 3. 新建 Markdown 笔记不得提供或猜测绝对路径，确认后由用户通过系统保存对话框选择目标。
 4. 不得伪造工具结果，也不得向用户展示内部工具编排或推理内容。
 
@@ -934,6 +937,7 @@ async function runAgentInternal({
   chatHistory = [],
   config = {},
   rawQuery,
+  currentUserQuery,
   hasRecentEditContext = false,
   hasCurrentEditTarget = false,
   currentEditTargetCount = 0,
@@ -966,6 +970,7 @@ async function runAgentInternal({
   const mergedConfig = { ...DEFAULT_CONFIG, ...config }
   const client = getAiClient()
   const userIntent = rawQuery || query
+  const editIntent = currentUserQuery ?? userIntent
 
   // 使用统一路由决策或回退到旧逻辑
   const rd: RoutingDecision | undefined = routingDecision
@@ -1034,7 +1039,8 @@ async function runAgentInternal({
   const hasBlockedTools = Boolean(rd?.blockedTools?.length || qualified.blocked.length
     || selectionReadRequired && selectionToolStatus === 'blocked')
 
-  if (isDocumentRewrite && currentEditTargetCount === 0) {
+  const explicitDocumentWrite = isExplicitDocumentWriteIntent(editIntent)
+  if (explicitDocumentWrite && currentEditTargetCount === 0) {
     return {
       answer: '本轮没有可修改的 selection 或 file 标签。请重新框选要改写的文本，或把要整体改写的文件添加为 tag 后再发起请求。',
       steps: [],
@@ -1046,8 +1052,8 @@ async function runAgentInternal({
   // 判断是否需要编辑确认 — 优先使用统一路由决策
   const requiresEditConfirmation = rd?.requiresEditConfirmation ?? (
     hasCurrentEditTarget && (
-      detectIntentScores(userIntent, fallbackAppContext()).candidates.includes('file_write')
-      || (hasRecentEditContext && isImplicitEditContinuation(userIntent))
+      explicitDocumentWrite
+      || (hasRecentEditContext && isImplicitEditContinuation(editIntent))
     )
   )
 
@@ -1060,14 +1066,21 @@ async function runAgentInternal({
     }
   }
 
+  const inlineSelection = !requiresEditConfirmation && !explicitDocumentWrite && currentEditTargetCount === 1
+    && isSelectionRewriteCandidate(editIntent) ? getVersionedEditSelection(getAgentScopeContext()?.contextTags ?? []) : undefined
+
   // 构建系统提示
   const activeToolNames = candidateTools
+  const allowsInlineSelectionEdit = Boolean(inlineSelection && activeToolNames.includes('replace_current_tab_text'))
   const systemPrompt = buildSystemPrompt(mergedConfig)
   const llmTools = candidateTools.length > 0 ? getToolsForLLM(activeToolNames) : []
 
   const contextMessage = buildUntrustedContextMessage(untrustedContext || '')
   const turnInstructions = [
     activeToolNames.length ? `【本轮可用工具】\n${getToolDescriptions(activeToolNames)}` : '',
+    allowsInlineSelectionEdit
+      ? '本轮改写工具可选。用户需要唯一一份可直接替换整个选区的稿件时，调用 replace_current_tab_text，newText 只放完整稿件，省略 oldText 和 replaceWholeDocument。调用时正文留空或只重复相同稿件。优先原生调用；文本兼容时只在回答末尾单独使用 ```guanmo-edit 代码块，块内为 {"tool":"replace_current_tab_text","args":{"targetId":"本轮目标 ID","newText":"完整稿件"}}。如果用户只想讨论、解释、比较或查看多个版本，正常回答即可，不调用改写工具。'
+      : '',
     customPreferencePrompt?.trim() ? `【用户偏好层】\n${customPreferencePrompt.trim()}` : '',
     needsInput.length ? '部分候选工具缺少本轮授权的必要输入；如回答依赖这些输入，请用户添加目标文件或选区。不得假装已读取或修改。' : '',
     hasBlockedTools ? '部分候选工具当前不可用或未获授权；请说明限制，不得声称已检索、没有资料或已完成操作。' : '',
@@ -1225,6 +1238,7 @@ async function runAgentInternal({
         }
 
         let content = ''
+        let incomplete = true
         const toolCallBuffers = new Map<number, { id?: string; name: string; arguments: string }>()
 
         for await (const chunk of client.streamChat({
@@ -1251,7 +1265,10 @@ async function runAgentInternal({
               onStreamContent?.(content)
             }
           }
-          if (chunk.done) break
+          if (chunk.done) {
+            incomplete = Boolean(chunk.incomplete)
+            break
+          }
         }
 
         finishAgentTraceSpan(diagnosticRunId, modelSpanId, 'success')
@@ -1259,6 +1276,7 @@ async function runAgentInternal({
           id: '',
           content,
           role: 'assistant' as const,
+          incomplete,
           toolCalls: Array.from(toolCallBuffers.values())
             .filter((call) => call.name)
             .map((call) => {
@@ -1421,6 +1439,7 @@ async function runAgentInternal({
 
       return {
         answer: response.content,
+        answerIsDecoded: true,
         steps,
         toolCalls: 0,
         reason: 'completed',
@@ -1464,13 +1483,19 @@ async function runAgentInternal({
     let content: string
     const nativeToolCalls: Array<{ id?: string; name: string; args: Record<string, unknown>; actionMessage?: string }> = []
     let nativeCallsComplete = false
+    let hasNativeCalls = false
+    let nativeCallCount = 0
+    let modelResponseIncomplete = false
 
     try {
       const response = await requestAgentCompletion()
       content = response.content
+      modelResponseIncomplete = Boolean(response.incomplete)
 
       // 收集所有原生工具调用
       if (response.toolCalls && response.toolCalls.length > 0) {
+        hasNativeCalls = true
+        nativeCallCount = response.toolCalls.length
         const actionMessage = normalizeActionMessage(stripToolCallJson(content))
         for (const tc of response.toolCalls) {
           if (getTool(tc.name)) {
@@ -1500,13 +1525,35 @@ async function runAgentInternal({
     // 解析工具调用（原生优先，JSON降级）
     let parsedToolCalls: Array<{ id?: string; name: string; args: Record<string, unknown>; rawJson?: string; actionMessage?: string }> = []
 
-    if (nativeToolCalls.length > 0) {
+    const optionalEditBlock = allowsInlineSelectionEdit && !hasNativeCalls ? parseInlineSelectionEditBlock(content) : undefined
+    if (hasNativeCalls) {
       parsedToolCalls = nativeToolCalls.map(tc => ({ ...tc, rawJson: undefined }))
     } else {
       // 尝试从文本中解析工具调用
-      const parsed = parseToolCall(content)
+      const legacyCall = optionalEditBlock?.call ?? parseToolCall(content)
+      const parsed = legacyCall?.name === 'replace_current_tab_text' && !requiresEditConfirmation
+        ? optionalEditBlock?.call : legacyCall
       if (parsed) {
         parsedToolCalls = [{ ...parsed, rawJson: parsed.rawJson }]
+      }
+    }
+
+    if (!requiresEditConfirmation) {
+      const editCalls = parsedToolCalls.filter(call => call.name === 'replace_current_tab_text')
+      const draft = editCalls[0]?.args?.newText
+      const answer = optionalEditBlock?.answer ?? content
+      const actionMessage = normalizeActionMessage(answer)
+      const isEditActionMessage = Boolean(actionMessage && (
+        /^(?:我会|我将|我先|接下来我会).*(?:改写|润色|总结|压缩|替换|重写|整理|生成)/.test(actionMessage)
+        || /(?:生成|准备|提交)(?:一份|一个|一张)?(?:文本|选区|修改|替换|改写)*(?:稿件|替换稿|提案|确认卡片)[。！!]?$/.test(actionMessage)
+      ))
+      const quotedDraft = typeof draft === 'string' && [['「', '」'], ['“', '”'], ['『', '』']].some(([open, close]) =>
+        answer.includes(`${open}${draft.trim()}${close}`))
+      if (!allowsInlineSelectionEdit || modelResponseIncomplete || editCalls.length !== 1 || (hasNativeCalls && nativeCallCount !== 1)
+        || unmetReadCapabilities().length > 0 || typeof draft !== 'string' || !draft.trim()
+        || editCalls[0].args.replaceWholeDocument === true
+        || (answer.trim() && answer.trim() !== draft.trim() && !isEditActionMessage && !quotedDraft)) {
+        parsedToolCalls = parsedToolCalls.filter(call => call.name !== 'replace_current_tab_text')
       }
     }
 
@@ -1549,11 +1596,12 @@ async function runAgentInternal({
       }
 
       // 最终答案
-      const cleanAnswer = stripToolCallJson(content)
-      const parsedAnswer = parseSourceReferences(cleanAnswer || content, sourceRegistry)
-      if (cleanAnswer || content) {
+      const cleanAnswer = requiresEditConfirmation ? stripToolCallJson(content) || content : optionalEditBlock?.answer ?? content
+      const parsedAnswer = parseSourceReferences(cleanAnswer, sourceRegistry)
+      if (cleanAnswer) {
         return {
           answer: parsedAnswer.content,
+          answerIsDecoded: !requiresEditConfirmation,
           steps,
           toolCalls,
           reason: 'completed',
@@ -1561,7 +1609,7 @@ async function runAgentInternal({
           ...sourceMetadata(),
         }
       }
-      return { answer: '', steps, toolCalls, reason: 'completed', ...sourceMetadata() }
+      return { answer: !requiresEditConfirmation ? '未能生成可用稿件，请重试。' : '', answerIsDecoded: !requiresEditConfirmation, steps, toolCalls, reason: 'completed', ...sourceMetadata() }
     }
 
     // 过滤工具调用 JSON 从思考步骤
@@ -1691,6 +1739,23 @@ async function runAgentInternal({
       (tr) => isPendingEditResult(tr.result) || isPendingActionResult(tr.result),
     )
     if (hasPendingConfirmation) {
+      if (inlineSelection) {
+        const editResult = toolResults.find(result => result.name === 'replace_current_tab_text' && isPendingEditResult(result.result))
+        if (editResult) {
+          const event = decodeAgentStepEvent({ type: 'observation', toolName: editResult.name, content: editResult.result, timestamp: Date.now() })
+          const edit = event.type === 'observation' ? event.pendingEdit : undefined
+          if (edit && edit.newText !== edit.oldText && !edit.replaceWholeDocument
+            && edit.replaceFrom === inlineSelection.from && edit.replaceTo === inlineSelection.to) {
+            return {
+              answer: edit.newText,
+              answerIsDecoded: true,
+              inlineSelectionEdit: { ...edit, filePath: inlineSelection.filePath, documentVersion: inlineSelection.documentVersion },
+              steps, toolCalls, reason: 'completed', ...sourceMetadata(),
+            }
+          }
+          return { answer: optionalEditBlock?.answer.trim() || edit?.newText || '选区已变化，请重新框选。', answerIsDecoded: true, steps, toolCalls, reason: 'completed', ...sourceMetadata() }
+        }
+      }
       return { answer: '', steps, toolCalls, reason: 'completed', ...sourceMetadata() }
     }
 

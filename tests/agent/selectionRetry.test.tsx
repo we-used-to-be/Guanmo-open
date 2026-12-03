@@ -1,16 +1,23 @@
 import { act, fireEvent, render, renderHook, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type { EditorView } from '@codemirror/view'
+import { CodeMirrorEditor } from '@/components/editor/CodeMirrorEditor'
+import { EditorContextMenu } from '@/components/editor/EditorContextMenu'
 import { DEFAULT_AI_CONFIG } from '@/services/ai/types'
 import { canRetrySelectionAnswer, useAiChat } from '@/hooks/useAiChat'
 import { useChatStore } from '@/stores/chatStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useAppStore } from '@/stores/appStore'
+import { useEditorStore } from '@/stores/editorStore'
+import { applyInlineSelectionEditCommand, applyPendingEditCommand } from '@/services/pendingEditCommand'
 import { ChatBubble } from '@/components/ai/AiPanel'
 import { parseSSEStream } from '@/services/ai/stream'
 import { streamChatResponse } from '@/services/aiChatFlow'
 import type { AgentResult, AgentRunRequest } from '@/services/agent/types'
 import type { AiProvider } from '@/services/ai/types'
 import { buildSelectionContextWindow, serializeSelectionContextWindow } from '@/services/agent/selectionContext'
+import { addSelectionContextTag } from '@/services/aiContext'
+import { MAX_SELECTION_CHARS } from '@/types/contextTag'
 
 const mocks = vi.hoisted(() => ({
   invoke: vi.fn(async () => undefined),
@@ -26,7 +33,7 @@ const mocks = vi.hoisted(() => ({
   answer: vi.fn(async (_request: unknown): Promise<{ id: string; role: string; content: string; incomplete?: boolean }> => ({
     id: 'x', role: 'assistant', content: '新回答',
   })),
-  hash: vi.fn(async () => 'hash'),
+  hash: vi.fn(async (_content: string) => 'hash'),
   fileContent: '匿名正文',
   foregroundBusy: vi.fn(),
   searchMemory: vi.fn(async () => []),
@@ -96,6 +103,60 @@ beforeEach(() => {
         content: '选区', preview: '选区', selectionFrom: 2, selectionTo: 4, selectionDocumentVersion: 'hash' }] },
       { id: 'a', parentId: 'u', role: 'assistant', content: '旧回答', selectionContextAttempted: false },
     ] })
+})
+
+it.each([['\r\n', '\r\n'], ['\n', '\r\n'], ['\r\n', '\n']])('源码选区按原文偏移发送 %#', async (firstBreak, secondBreak) => {
+  const prefix = `首行${firstBreak}`
+  const original = `第二行${secondBreak}第三行`
+  const content = `${prefix}${original}\r\n末行`
+  const tab = { id: 'crlf-selection', title: 'test', filePath: 'C:/Temp/crlf.md',
+    content, savedContent: content, originalContent: content, modified: false }
+  const editor = useEditorStore.getState()
+  const viewRef = { current: null as EditorView | null }
+  editor.openTab(tab)
+  useChatStore.getState().clearContextTags()
+  const mounted = render(<div>
+    <CodeMirrorEditor content={content} viewRef={viewRef} tabId={tab.id}
+      documentKey={tab.id} onChange={value => editor.updateTabContent(tab.id, value)} />
+    <EditorContextMenu viewRef={viewRef} />
+  </div>)
+  try {
+    const view = viewRef.current!
+    act(() => view.dispatch({ selection: { anchor: view.state.doc.line(2).from, head: view.state.doc.line(3).to } }))
+    fireEvent.contextMenu(mounted.container.firstElementChild!)
+    fireEvent.click(screen.getByRole('menuitem', { name: '添加到 AI 上下文' }))
+    const tags = useChatStore.getState().contextTags
+    expect(tags[0]).toMatchObject({ content: original, selectionFrom: prefix.length, selectionTo: prefix.length + original.length })
+    const { result } = renderHook(() => useAiChat())
+    await act(async () => { await result.current.sendMessage('润色选区', false, tags) })
+    const sent = useChatStore.getState().messages.findLast(message => message.role === 'user')?.tags?.[0]
+    expect(sent?.selectionDocumentVersion).toBe('hash')
+  } finally {
+    mounted.unmount()
+    useChatStore.getState().clearContextTags()
+    editor.closeTab(tab.id)
+  }
+})
+
+it.each(['unchanged', 'shifted', 'changed after the preview limit'] as const)('发送时校验选区全文 %s', async (mode) => {
+  const original = `${'句'.repeat(MAX_SELECTION_CHARS)}尾`
+  const content = mode === 'shifted' ? `新${original}` : mode === 'changed after the preview limit' ? `${original.slice(0, -1)}改` : original
+  const tab = { id: 'selection-source', title: 'test', filePath: 'C:/Temp/test.md',
+    content, savedContent: content, originalContent: content, modified: false }
+  useEditorStore.getState().openTab(tab)
+  useChatStore.getState().clearContextTags()
+  addSelectionContextTag({ title: tab.title, filePath: tab.filePath, text: original, selectionFrom: 0, selectionTo: original.length })
+  try {
+    const { result } = renderHook(() => useAiChat())
+    await act(async () => { await result.current.sendMessage('解释这个', false, useChatStore.getState().contextTags) })
+    const sent = useChatStore.getState().messages.findLast(message => message.role === 'user')?.tags?.[0]
+    expect(sent?.content).toContain('内容已截断')
+    expect(sent?.selectionDocumentVersion).toBe(mode === 'unchanged' ? 'hash' : undefined)
+    expect(sent).not.toHaveProperty('selectionOriginalText')
+  } finally {
+    useChatStore.getState().clearContextTags()
+    useEditorStore.getState().closeTab(tab.id)
+  }
 })
 
 function openWorkspace(name: string) {
@@ -218,6 +279,114 @@ describe('聊天请求归属', () => {
 })
 
 describe('选区邻文重答', () => {
+  const proposal = { filePath: 'C:/Temp/test.md', documentVersion: 'hash', oldText: '选区', newText: '旧回答',
+    tabId: 'inline-tab', tabTitle: 'test', replaceFrom: 2, replaceTo: 4 }
+
+  it('重答成功移除旧稿的替换能力', async () => {
+    useChatStore.getState().updateMessage('a', { inlineSelectionEdit: proposal })
+    const { result } = renderHook(() => useAiChat())
+    await act(async () => { await result.current.retrySelectionAnswer('a') })
+    expect(useChatStore.getState().messages[1]).toMatchObject({ content: '新回答', inlineSelectionEdit: undefined })
+  })
+
+  it('两项消息操作共存，重答期间禁止替换', () => {
+    const onClick = vi.fn()
+    const { rerender } = render(<ChatBubble role="assistant" content="稿件" isLast streaming={false} onRetry={() => {}} onReplaceSelection={onClick} />)
+    const retry = screen.getByRole('button', { name: '读取邻文后重答' })
+    const replace = screen.getByRole('button', { name: '替换选区' })
+    expect(retry.compareDocumentPosition(replace) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    rerender(<ChatBubble role="assistant" content="稿件" isLast streaming retrying onReplaceSelection={onClick} />)
+    expect(replace).toBeDisabled()
+    fireEvent.click(replace)
+    expect(onClick).not.toHaveBeenCalled()
+  })
+
+  it('一键应用精确选区，仅应用一次，并可沿用原确认卡撤销', async () => {
+    const original = '前缀选区后缀'
+    useEditorStore.getState().openTab({ id: proposal.tabId, title: proposal.tabTitle, filePath: proposal.filePath,
+      content: original, savedContent: original, originalContent: original, modified: false })
+    useChatStore.getState().updateMessage('a', { inlineSelectionEdit: proposal })
+    try {
+      mocks.hash.mockResolvedValueOnce('changed')
+      expect(await applyInlineSelectionEditCommand('a')).toBe(false)
+      expect(useEditorStore.getState().tabs.find(tab => tab.id === proposal.tabId)?.content).toBe(original)
+      expect(await Promise.all([applyInlineSelectionEditCommand('a'), applyInlineSelectionEditCommand('a')])).toEqual([true, false])
+      expect(useEditorStore.getState().tabs.find(tab => tab.id === proposal.tabId)?.content).toBe('前缀旧回答后缀')
+      const applied = useChatStore.getState().messages.find(message => message.id === 'a')
+      expect(applied?.editConfirmation?.status).toBe('applied')
+      expect(applied?.inlineSelectionEdit).toBeUndefined()
+      useChatStore.getState().createUndoPendingEdit(applied!.editConfirmation!.id)
+      expect(applyPendingEditCommand()).toBe(true)
+      expect(useEditorStore.getState().tabs.find(tab => tab.id === proposal.tabId)?.content).toBe(original)
+    } finally {
+      useEditorStore.getState().closeTab(proposal.tabId)
+    }
+  })
+
+  it.each(['before click', 'during hash', 'during hash then switch tab'] as const)('拒绝旧提案并保留真实编辑器草稿 %s', async (timing) => {
+    const original = '前缀选区后缀'
+    const draft = `${original}新输入`
+    const viewRef = { current: null as EditorView | null }
+    const editor = useEditorStore.getState()
+    const target = { id: proposal.tabId, title: proposal.tabTitle, filePath: proposal.filePath,
+      content: original, savedContent: original, originalContent: original, modified: false }
+    const other = { ...target, id: 'other-inline-tab', filePath: 'C:/Temp/other.md', content: '另一篇' }
+    editor.openTab(target)
+    useChatStore.getState().updateMessage('a', { inlineSelectionEdit: proposal })
+    function EditorFixture() {
+      const tab = useEditorStore(state => state.tabs.find(tab => tab.id === state.activeTabId)!)
+      return <CodeMirrorEditor content={tab.content} viewRef={viewRef} tabId={tab.id}
+        documentKey={tab.id} onChange={value => editor.updateTabContent(tab.id, value)} />
+    }
+    vi.useFakeTimers()
+    const mounted = render(<EditorFixture />)
+    try {
+      let finishHash!: () => void
+      mocks.hash.mockImplementationOnce(content => new Promise(resolve => {
+        finishHash = () => resolve(content === original ? 'hash' : 'changed')
+      }))
+      let result: Promise<boolean> | undefined
+      act(() => {
+        if (timing !== 'before click') result = applyInlineSelectionEditCommand('a')
+        viewRef.current!.dispatch({ changes: { from: original.length, insert: '新输入' } })
+        expect(useEditorStore.getState().tabs.find(tab => tab.id === proposal.tabId)?.content).toBe(original)
+        result ??= applyInlineSelectionEditCommand('a')
+      })
+      if (timing === 'during hash then switch tab') act(() => editor.openTab(other))
+      await act(async () => {
+        finishHash()
+        expect(await result).toBe(false)
+      })
+      expect(useEditorStore.getState().tabs.find(tab => tab.id === proposal.tabId)?.content).toBe(draft)
+      if (timing === 'during hash then switch tab') {
+        expect(useEditorStore.getState().tabs.find(tab => tab.id === other.id)?.content).toBe(other.content)
+        expect(viewRef.current!.state.doc.toString()).toBe(other.content)
+      } else {
+        expect(viewRef.current!.state.doc.toString()).toBe(draft)
+      }
+      expect(useChatStore.getState().messages.find(message => message.id === 'a')?.editConfirmation).toBeUndefined()
+    } finally {
+      mounted.unmount()
+      editor.closeTab(proposal.tabId)
+      editor.closeTab(other.id)
+      vi.useRealTimers()
+    }
+  })
+
+  it('散列期间关闭目标标签会拒绝替换', async () => {
+    const original = '前缀选区后缀'
+    const editor = useEditorStore.getState()
+    editor.openTab({ id: proposal.tabId, title: proposal.tabTitle, filePath: proposal.filePath,
+      content: original, savedContent: original, originalContent: original, modified: false })
+    useChatStore.getState().updateMessage('a', { inlineSelectionEdit: proposal })
+    let finishHash!: (version: string) => void
+    mocks.hash.mockImplementationOnce(() => new Promise(resolve => { finishHash = resolve }))
+    const result = applyInlineSelectionEditCommand('a')
+    editor.closeTab(proposal.tabId)
+    finishHash('hash')
+    expect(await result).toBe(false)
+    expect(useChatStore.getState().messages.find(message => message.id === 'a')?.editConfirmation).toBeUndefined()
+  })
   it('表格内单元格的选区可使用同一语义块中的邻文重答', async () => {
     const content = '| 功能 | 说明 |\n| --- | --- |\n| 标签栏工具 | 简化操作 |\n'
     const from = content.indexOf('标签栏工具')

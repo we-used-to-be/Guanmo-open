@@ -34,6 +34,7 @@ export function decodeEditConfirmation(value: unknown): EditConfirmation | undef
     changeSummary: typeof value.changeSummary === 'string' ? value.changeSummary : undefined,
     selectionFrom: typeof value.selectionFrom === 'number' ? value.selectionFrom : undefined,
     selectionTo: typeof value.selectionTo === 'number' ? value.selectionTo : undefined,
+    ...(value.status === 'applied' && value.appliedInline === true ? { appliedInline: true as const } : {}),
     status: value.status as EditConfirmation['status'],
   }
 }

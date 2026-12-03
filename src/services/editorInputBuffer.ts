@@ -1,3 +1,7 @@
+export function flushEditorInput(tabId: string): void {
+  window.dispatchEvent(new CustomEvent('cm-flush', { detail: tabId }))
+}
+
 export function getEditorContentFlushDelay(contentLength: number): number {
   if (contentLength >= 200_000) return 320
   if (contentLength >= 50_000) return 200

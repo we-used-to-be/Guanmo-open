@@ -43,6 +43,7 @@ export interface IntentDetectionResult {
 export interface AppContext {
   hasOpenFile?: boolean
   hasSelection?: boolean
+  hasEditableSelection?: boolean
   hasContextTags?: boolean
   hasFileAttachment?: boolean
   hasFolderAttachment?: boolean
@@ -208,6 +209,42 @@ export function isKnowledgeLookupIntent(query: string): boolean {
 export function isDocumentRewriteIntent(query: string): boolean {
   const normalized = query.trim()
   return !isTopicResearchIntent(normalized) && !isExplanatoryWhyQuestion(normalized) && DOCUMENT_REWRITE_PATTERN.test(normalized)
+}
+
+function isDocumentEditQuestion(clause: string): boolean {
+  return /(?:改成|改为|换成|替换为)(?:什么|哪[个种些])(?:[^，,]*(?:好|合适|呢|吗))?$/.test(clause)
+    || /(?:写回|替换|改成|改为|修改|覆盖)[^，,「『“"]*(?:会[^，,]*吗|会不会[^，,]*|是指[^，,]*吗)$/.test(clause)
+}
+
+export function isExplicitDocumentWriteIntent(query: string): boolean {
+  if (/(?:不要|不用|无需|不必|别)(?:直接)?(?:写回|替换|修改|改动|覆盖)|(?:只|仅)(?:需|要)?(?:在聊天|输出|给我)/.test(query)) return false
+  return query.split(/[。！？!?\n]/).some(part => {
+    const clause = part.trim().replace(/[，,]\s*(?:谢谢|多谢|辛苦了)$/, '').trimEnd().replace(/吧$/, '')
+    if (isExplanatoryWhyQuestion(clause)
+      || isDocumentEditQuestion(clause)
+      || /^(?:请问|我想知道|解释一下|怎么|怎样|如何|是否|什么是)|(?:是什么|什么意思|怎么做|如何操作|如何实现|有什么区别)$/.test(clause)) return false
+    return /(?:写回|回填到|覆盖)(?:到|进)?(?:原文|选区|文档|文件|笔记|编辑器)|(?:并且?|再|直接)(?:写回|替换(?:掉)?(?:当前)?(?:原文|选区))|翻译[^，,]*后写回$/.test(clause)
+      || /(?:然后|接着|之后|后)\s*(?:写回|替换(?:掉)?(?:当前)?(?:原文|选区))$/.test(clause)
+      || /(?:把|将)(?:当前|这份|整份|这篇|该)?(?:原文|选区|文档|文件|笔记)(?:里|中|内|的)[^，,]{0,60}(?:换成|改成|改为|改掉|替换|删掉|删除)/.test(clause)
+      || /(?:在|到)(?:原文|选区|文档|文件|笔记)(?:里|中|内)(?:直接)?(?:改|替换|更新|加|删)/.test(clause)
+      || /^(?:请|帮我|请帮我|麻烦|替我|先|直接|\s){0,5}(?:替换|覆盖|修改|更新|编辑|删除)(?:掉|一下)?(?:当前|整个|整篇|整份|这篇|这份|这段|该)?(?:原文|选区|文档|文件|笔记)/.test(clause)
+      || /^(?:请|帮我|请帮我|麻烦|替我|直接|\s){0,5}(?:整篇|全文|整体)(?:重写|改写|修改|润色)/.test(clause)
+      || /^(?:请|帮我|请帮我|麻烦|替我|直接|\s){0,5}(?:把|将)(?:当前|这份|这篇|该)?(?:(?:文档|文件|笔记|原文)(?:改成|改为|替换为|覆盖为)|选区(?:改成|改为|替换|换成|覆盖))/.test(clause)
+      || /^(?:请|帮我|请帮我|麻烦|替我|直接|\s){0,5}用[^，,]+替换(?:掉)?(?:当前)?(?:原文|选区)$/.test(clause)
+      || /(?:把|将)(?:全文|整篇|整份|整个文档)[^，,]{0,40}(?:改写|重写|改成|改为|替换)|^(?:请|帮我|请帮我)?(?:直接)?(?:写回|替换|覆盖)$/.test(clause)
+  })
+}
+
+export function isSelectionRewriteCandidate(query: string): boolean {
+  if (/(?:只|仅)(?:需|要)?(?:在聊天|输出|给我)|(?:不要|不用|无需|不必|别)(?:直接)?(?:写回|替换|修改|改动|覆盖)/.test(query)) return false
+  return query.split(/[。！？!?\n]/).some(part => {
+    const clause = part.trim()
+    if (isDocumentEditQuestion(clause)
+      || /^(?:为什么|为何|怎么|如何|解释|说明|这里的|这是指|这个是指)|(?:是什么意思|指什么|怎么做|如何操作)$/.test(clause)) return false
+    if (/(?:两|二|三|四|五|多|几个|[2-9]\d*)\s*(?:个|种|份|版)?\s*(?:不同的?)?(?:版本|稿件|改写方案)|对照(?:几个|多个|不同)版本/.test(clause)) return false
+    return /^(?:请|帮我|请帮我|麻烦|能否|能不能|可以|请你|替我|再|把|将|对|给|基于|结合|这段|选区|这句话|这部分|原文|当前选区|稍微|先|直接|\s){0,8}(?:改写|润色|优化|重写|调整|扩写|缩写|精简|压缩|续写|格式化|总结|概括|提炼|整理|改成|改为|更简洁|更自然)/.test(clause)
+      || /^(?:把|将|对)(?:这段|选区|这句话|这部分|这段话|原文|当前选区|选中的.{0,10})(?:内容|文字|文本)?(?:进行|做一下|稍微)?(?:改写|润色|优化|重写|调整|扩写|缩写|精简|压缩|续写|格式化|总结|概括|提炼|整理|改成|改为)/.test(clause)
+  })
 }
 
 function isExplanatoryWhyQuestion(query: string): boolean {
@@ -401,6 +438,19 @@ function scoreCapability(
     signals.push(`context:selection_${selectionRequestKind}`)
   }
 
+  if (capability === 'file_write') {
+    if (isExplicitDocumentWriteIntent(query)) {
+      score = Math.max(4, score)
+      signals.push('classifier:explicit_document_write')
+    } else if ((context.hasEditableSelection ?? context.hasSelection) && isSelectionRewriteCandidate(query)) {
+      score = 3
+      signals.push('classifier:selection_rewrite_candidate')
+    } else if (!(context.hasRecentEdit && isImplicitEditContinuation(query))) {
+      score = 0
+      signals.length = 0
+    }
+  }
+
   // 判断是否为强依赖
   const isRequired = score >= 4 || (capability === 'memory' && classifyMemoryRetrievalIntent(query) === 'strong')
 
@@ -524,7 +574,5 @@ export function isImplicitEditContinuation(query: string): boolean {
  * 判断是否需要全文件上下文
  */
 export function shouldIncludeFullDocumentContext(query: string): boolean {
-  const result = detectIntentScores(query)
-  const hasWriteIntent = result.candidates.includes('file_write')
-  return hasWriteIntent && /(整篇|整份|整个|全文|全文档|全部内容|全部文章|完整文章|完整文档|整体(?:改写|重写|润色|修改|优化))/.test(query)
+  return isDocumentRewriteIntent(query) && /(整篇|整份|整个|全文|全文档|全部内容|全部文章|完整文章|完整文档|整体(?:改写|重写|润色|修改|优化))/.test(query)
 }

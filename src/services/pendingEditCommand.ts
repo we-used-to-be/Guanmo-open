@@ -1,5 +1,9 @@
 import { useChatStore } from '@/stores/chatStore'
 import { useEditorStore } from '@/stores/editorStore'
+import { isSameFilePath } from '@/services/pathIdentity'
+import { createExactContentHash } from '@/services/rag/contentHash'
+import { flushEditorInput } from '@/services/editorInputBuffer'
+import type { EditConfirmation } from '@/services/ai/types'
 
 export function applyPendingEditCommand(editId?: string): boolean {
   const chat = useChatStore.getState()
@@ -8,21 +12,49 @@ export function applyPendingEditCommand(editId?: string): boolean {
     : chat.pendingEdit
   if (!pendingEdit || pendingEdit.status !== 'pending') return false
 
+  return applyEdit(pendingEdit)
+}
+
+export async function applyInlineSelectionEditCommand(messageId: string): Promise<boolean> {
+  const chat = useChatStore.getState()
+  const message = chat.messages.find(current => current.id === messageId && current.role === 'assistant')
+  const proposal = message?.inlineSelectionEdit
+  if (chat.streaming || !proposal || message.editConfirmation || message.content !== proposal.newText) return false
+
+  flushEditorInput(proposal.tabId)
+  const tab = useEditorStore.getState().tabs.find(current => current.id === proposal.tabId && isSameFilePath(current.filePath, proposal.filePath))
+  const version = tab && await createExactContentHash(tab.content).catch(() => undefined)
+  flushEditorInput(proposal.tabId)
+  const latest = useChatStore.getState()
+  if (latest.streaming || latest.currentSessionId !== chat.currentSessionId
+    || latest.messages.find(current => current.id === messageId) !== message) return false
+  const currentTab = useEditorStore.getState().tabs.find(current => current.id === proposal.tabId)
+  if (!tab || version !== proposal.documentVersion || currentTab?.content !== tab.content
+    || !isSameFilePath(currentTab.filePath, proposal.filePath)) {
+    latest.setError('替换未应用：原文已变化或标签页已关闭，请重新框选。')
+    return false
+  }
+
+  const { filePath: _filePath, documentVersion: _documentVersion, ...edit } = proposal
+  return applyEdit({ ...edit, id: `inline-edit-${messageId}`, messageId, status: 'pending', appliedInline: true })
+}
+
+function applyEdit(pendingEdit: EditConfirmation): boolean {
+  const chat = useChatStore.getState()
+
   const editor = useEditorStore.getState()
   const tab = editor.tabs.find((current) => current.id === pendingEdit.tabId)
   const { replaceFrom, replaceTo } = pendingEdit
-  const canApply = Boolean(
-    tab
-    && typeof replaceFrom === 'number'
-    && typeof replaceTo === 'number'
-    && tab.content.slice(replaceFrom, replaceTo) === pendingEdit.oldText,
-  )
-  if (!tab || !canApply || typeof replaceFrom !== 'number') {
+  if (!tab || typeof replaceFrom !== 'number' || typeof replaceTo !== 'number'
+    || !Number.isInteger(replaceFrom) || !Number.isInteger(replaceTo)
+    || replaceFrom < 0 || replaceTo < replaceFrom || replaceTo > tab.content.length
+    || (pendingEdit.appliedInline && replaceFrom === replaceTo)
+    || tab.content.slice(replaceFrom, replaceTo) !== pendingEdit.oldText) {
     chat.setError('修改未应用：目标文本已变化，请重新发起修改确认。')
     return false
   }
 
-  const nextContent = `${tab.content.slice(0, replaceFrom)}${pendingEdit.newText}${tab.content.slice(replaceFrom + pendingEdit.oldText.length)}`
+  const nextContent = `${tab.content.slice(0, replaceFrom)}${pendingEdit.newText}${tab.content.slice(replaceTo)}`
   editor.updateTabContent(pendingEdit.tabId, nextContent)
   chat.completePendingEdit(pendingEdit)
   void chat.saveCurrentSession().catch((err) => {

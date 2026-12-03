@@ -214,7 +214,6 @@ export function CodeMirrorEditor({ content, onChange, onSave, onImageFiles, view
   const internalViewRef = useRef<EditorView | null>(null)
   const viewRef = externalViewRef || internalViewRef
   const onChangeRef = useRef(onChange)
-  onChangeRef.current = onChange
   const lastEmittedContentRef = useRef(content)
   const previousDocumentKeyRef = useRef(documentKey)
   const inputBufferRef = useRef<DeferredContentEmitter<Text> | null>(null)
@@ -245,11 +244,8 @@ export function CodeMirrorEditor({ content, onChange, onSave, onImageFiles, view
       onSaveRef.current?.()
     }
     window.addEventListener('cm-save', handleSave)
-    const flush = () => inputBufferRef.current?.flush()
-    window.addEventListener('cm-flush', flush)
     return () => {
       window.removeEventListener('cm-save', handleSave)
-      window.removeEventListener('cm-flush', flush)
     }
   }, [])
 
@@ -443,6 +439,19 @@ export function CodeMirrorEditor({ content, onChange, onSave, onImageFiles, view
       setCanRedo(false)
     }
   }, [settingsKey, documentKey]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  useLayoutEffect(() => {
+    // Document cleanup must flush through the previous tab's committed callback.
+    onChangeRef.current = onChange
+  }, [onChange])
+
+  useLayoutEffect(() => {
+    const flush = (event: Event) => {
+      if (!(event instanceof CustomEvent) || event.detail === tabId) inputBufferRef.current?.flush()
+    }
+    window.addEventListener('cm-flush', flush)
+    return () => window.removeEventListener('cm-flush', flush)
+  }, [tabId])
 
   // Sync content from prop when it changes externally
   useEffect(() => {

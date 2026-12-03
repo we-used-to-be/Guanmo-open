@@ -22,6 +22,8 @@ import {
   isExplicitFullFileReadIntent,
   isSectionReadingIntent,
   isDocumentRewriteIntent,
+  isExplicitDocumentWriteIntent,
+  isSelectionRewriteCandidate,
   isReminderCreationIntent,
   type Capability,
   type AppContext,
@@ -156,7 +158,9 @@ export function makeRoutingDecision(
   const selectionRequestKind = selectionFullRead ? 'explicit_lookup' : classifySelectionRequest(content, appContext)
 
   // 分类器
-  const isDocRewrite = isDocumentRewriteIntent(content)
+  const explicitDocumentWrite = isExplicitDocumentWriteIntent(content)
+  const isDocRewrite = explicitDocumentWrite
+    || (Boolean(appContext.hasEditableSelection ?? appContext.hasSelection) && isSelectionRewriteCandidate(content))
   const attachmentRoute = Boolean((appContext.hasFileAttachment || appContext.hasFolderAttachment) && !(appContext.hasSelection
     && selectionRequestKind === 'fast' && /翻译/.test(content) && !isDocRewrite
     && !/(并且|同时|然后|以及|还要|再.{0,4}(解释|分析|总结|对照|查|搜))/.test(content)))
@@ -252,7 +256,7 @@ export function makeRoutingDecision(
     appContext.hasSelection || appContext.hasOpenFile
   )
   const requiresEditConfirmation = hasCurrentEditTarget && (
-    intentResult.candidates.includes('file_write')
+    explicitDocumentWrite
     || (hasRecentEditContext && isImplicitEditContinuation(content))
   )
 

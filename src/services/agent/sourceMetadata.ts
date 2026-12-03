@@ -77,7 +77,7 @@ export function buildAgentResultPresentation(result: AgentResult, tagCount: numb
         (step) => step.type === 'action' && step.toolName === 'web_search'
       ),
     }),
-    answer: stripToolCallJson(result.answer) || '已生成修改确认卡片，请在下方确认。',
+    answer: (result.answerIsDecoded ? result.answer : stripToolCallJson(result.answer)) || '已生成修改确认卡片，请在下方确认。',
   }
 }
 

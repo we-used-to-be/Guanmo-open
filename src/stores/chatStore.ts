@@ -348,7 +348,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
           : {}),
       }
       const nextMessages = [...s.messages, confirmMessage].map((msg) => (
-        msg.id === appliedEdit.messageId ? { ...msg, editConfirmation: appliedEdit } : msg
+        msg.id === appliedEdit.messageId ? { ...msg, editConfirmation: appliedEdit, inlineSelectionEdit: undefined } : msg
       ))
       const nextPendingEdit = [...nextMessages]
         .reverse()
@@ -414,6 +414,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       oldText: edit.newText,
       newText: edit.oldText,
       replaceWholeDocument: edit.replaceWholeDocument,
+      appliedInline: undefined,
       changeSummary: `撤销修改：将恢复 ${edit.oldText.length} 字符的原文`,
       status: 'pending',
     }

@@ -6,6 +6,15 @@ import { annotateMemoryContext, createSourceReferenceRegistry } from '@/services
 import type { AppContext } from './intentDetector'
 import type { AgentRunRequest, AgentStep, RoutingDecision } from './types'
 
+export function getVersionedEditSelection(contextTags: ContextTag[]) {
+  const tag = contextTags[0]
+  if (contextTags.length !== 1 || tag.type !== 'selection' || !tag.filePath || !tag.selectionDocumentVersion
+    || typeof tag.selectionFrom !== 'number' || typeof tag.selectionTo !== 'number'
+    || !Number.isInteger(tag.selectionFrom) || !Number.isInteger(tag.selectionTo)
+    || tag.selectionFrom < 0 || tag.selectionTo <= tag.selectionFrom) return undefined
+  return { filePath: tag.filePath, documentVersion: tag.selectionDocumentVersion, from: tag.selectionFrom, to: tag.selectionTo }
+}
+
 export function buildRoutingAppContext(
   contextTags: ContextTag[] = [],
   hasRecentEditContext: boolean,
@@ -18,6 +27,7 @@ export function buildRoutingAppContext(
     hasFolderAttachment: contextTags.some((tag) => tag.type === 'folder' && Boolean(tag.folderPath)),
     fileEvidenceComplete,
     hasSelection: contextTags.some((tag) => tag.type === 'selection'),
+    hasEditableSelection: Boolean(getVersionedEditSelection(contextTags)),
     hasContextTags: contextTags.length > 0,
   }
 }
@@ -43,13 +53,13 @@ export function buildEditTargetsContext(editTargets: AgentEditTarget[]): string 
   if (editTargets.length === 0) {
     return [
       '【本轮可编辑目标】',
-      '无。本轮没有新的 selection 或 file 标签；如用户要求修改文本，只能提示重新添加目标标签。',
+      '无。本轮没有新的 selection 或 file 标签；用户明确要求修改文档时，请提示重新添加目标标签。',
     ].join('\n')
   }
 
   return [
     '【本轮可编辑目标】',
-    '以下 targetId 由系统根据本轮新增标签生成，是本轮唯一可用于文本修改确认卡的写授权。需要修改时调用 replace_current_tab_text，并优先传 targetId。',
+    '以下 targetId 由系统根据本轮新增标签生成，限定本轮可编辑范围。需要生成修改提案时调用 replace_current_tab_text，并优先传 targetId。',
     ...editTargets.map((target) => [
       `- targetId: ${target.id}`,
       `  type: ${target.type}`,
@@ -87,9 +97,7 @@ export function buildAgentRunRequest(options: {
   const content = options.content.trim()
   const contextTags = options.contextTags || []
   const editTargets = buildEditTargets(contextTags)
-  const currentEditTargetCount = contextTags.filter(
-    (tag) => tag.type === 'selection' || tag.type === 'file'
-  ).length
+  const currentEditTargetCount = editTargets.length
   const editTargetsContext = buildEditTargetsContext(editTargets)
   const memorySources = options.prefetchedMemory?.sources || []
   const memoryContext = annotateMemoryContext(options.memoryContext, memorySources, createSourceReferenceRegistry(memorySources))
@@ -109,6 +117,7 @@ export function buildAgentRunRequest(options: {
       query,
       chatHistory: options.modelHistory || prepareChatHistoryForModel(options.messages),
       rawQuery: normalizedUserIntent,
+      currentUserQuery: content,
       hasRecentEditContext: options.hasRecentEditContext,
       hasCurrentEditTarget: currentEditTargetCount > 0,
       currentEditTargetCount,

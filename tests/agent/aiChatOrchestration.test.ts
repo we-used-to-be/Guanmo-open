@@ -117,6 +117,7 @@ describe('AI chat orchestration helpers', () => {
       hasFolderAttachment: false,
       fileEvidenceComplete: false,
       hasSelection: true,
+      hasEditableSelection: false,
       hasContextTags: true,
     })
     expect(buildEditTargets([selectionTag])).toEqual([{
@@ -127,6 +128,24 @@ describe('AI chat orchestration helpers', () => {
       selectionFrom: 10,
       selectionTo: 14,
     }])
+  })
+
+  it('qualifies only a single versioned document selection with a valid range for optional rewriting', () => {
+    const versionedSelection = { ...selectionTag, selectionDocumentVersion: 'anonymous-version' }
+    expect(buildRoutingAppContext([versionedSelection], false).hasEditableSelection).toBe(true)
+    expect(buildRoutingAppContext([versionedSelection, { ...versionedSelection, id: 'selection-2' }], false)
+      .hasEditableSelection).toBe(false)
+
+    for (const selection of [
+      { ...versionedSelection, filePath: undefined },
+      { ...versionedSelection, selectionFrom: undefined },
+      { ...versionedSelection, selectionTo: 14.5 },
+      { ...versionedSelection, selectionFrom: -1 },
+      { ...versionedSelection, selectionTo: versionedSelection.selectionFrom },
+      { ...versionedSelection, selectionTo: 9 },
+    ]) {
+      expect(buildRoutingAppContext([selection], false).hasEditableSelection).toBe(false)
+    }
   })
 
   it('builds one AgentRunRequest from the routing decision without re-routing', () => {

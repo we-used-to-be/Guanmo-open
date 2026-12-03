@@ -3,6 +3,7 @@ import type { ChatRequest, StreamChunk } from '@/services/ai/types'
 import { getAgentScopeContext, setAgentScopeContext } from '@/services/aiScope'
 import { currentToolEligibilityContext } from '@/services/agent/toolEligibilityContext'
 import { useSettingsStore } from '@/stores/settingsStore'
+import { useEditorStore } from '@/stores/editorStore'
 import * as executor from '@/services/agent/executor'
 import { registerTool } from '@/services/agent/toolRegistry'
 import { buildSelectionContextWindow, serializeSelectionContextWindow } from '@/services/agent/selectionContext'
@@ -42,6 +43,55 @@ describe('Router V2 execution boundary', () => {
     useSettingsStore.setState(state => ({ ai: { ...state.ai, webSearchEnabled: true } }))
   })
   afterEach(() => setAgentScopeContext(null))
+
+  it('preserves the edit protocol example when optional rewriting is unavailable', async () => {
+    const payload = JSON.stringify({ tool: 'replace_current_tab_text', args: { targetId: 'example', newText: '示例稿' } })
+    const example = `\`\`\`guanmo-edit\n${payload}\n\`\`\``
+    chat.mockResolvedValueOnce({ id: 'anonymous', content: example, role: 'assistant' })
+    const result = await executor.runAgent({ query: '给我一个改写协议的 JSON 示例', candidateToolNames: ['get_current_time'], streamEnabled: false })
+    expect(result.answer).toBe(example)
+    expect(result.inlineSelectionEdit).toBeUndefined()
+  })
+
+  it.each(['native', 'native with action', 'native incomplete', 'text', 'text with explanation', 'example', 'conflict', 'stale selection'] as const)(
+    'applies the optional rewrite protocol to %s without editing the document', async (mode) => {
+      const filePath = 'C:/Temp/anonymous-rewrite.md'
+      const original = mode === 'stale selection' ? '新增前缀原文后缀' : '前缀原文后缀'
+      const draft = '新「稿件」\n第二行'
+      const tab = { id: 'rewrite-tab', title: 'anonymous', filePath, content: original, savedContent: original, originalContent: original, modified: false }
+      useEditorStore.getState().openTab(tab)
+      setAgentScopeContext({
+        contextTags: [{ id: 's', type: 'selection', title: tab.title, filePath, content: '原文', preview: '原文',
+          selectionFrom: 2, selectionTo: 4, selectionDocumentVersion: 'version' }],
+        editTargets: [{ id: 'target', type: 'selection', title: tab.title, filePath, selectionFrom: 2, selectionTo: 4 }],
+      })
+      const args = { targetId: 'target', newText: draft }
+      const json = JSON.stringify({ tool: 'replace_current_tab_text', args })
+      const answer = mode === 'text' || mode === 'text with explanation'
+        ? `${mode === 'text' ? draft : `润色为「${draft}」，保留了原意。`}\n\n\`\`\`guanmo-edit\n${json}\n\`\`\``
+        : mode === 'example' ? `\`\`\`json\n${json}\n\`\`\`` : mode === 'conflict' ? '另一份答案'
+          : mode === 'native with action' ? '把选区润色成一句完整中文，生成替换确认卡片。' : ''
+      chat.mockResolvedValueOnce({ id: 'anonymous', content: answer, role: 'assistant',
+        ...(mode === 'native incomplete' ? { incomplete: true } : {}),
+        ...(mode === 'native' || mode === 'native with action' || mode === 'conflict' || mode === 'native incomplete' || mode === 'stale selection'
+          ? { toolCalls: [{ name: 'replace_current_tab_text', id: 'draft', args }] } : {}),
+      })
+      try {
+        const result = await executor.runAgent({ query: '把选区总结成两行', candidateToolNames: ['replace_current_tab_text'],
+          streamEnabled: false, hasCurrentEditTarget: true, currentEditTargetCount: 1 })
+        if (mode === 'native' || mode === 'native with action' || mode === 'text' || mode === 'text with explanation') {
+          expect(result.answer).toBe(draft)
+          expect(result.inlineSelectionEdit).toMatchObject({ filePath, newText: draft, oldText: '原文', replaceFrom: 2, replaceTo: 4 })
+        } else {
+          if (answer) expect(result.answer).toBe(answer)
+          expect(result.inlineSelectionEdit).toBeUndefined()
+        }
+        expect(useEditorStore.getState().tabs.find(item => item.id === tab.id)?.content).toBe(original)
+      } finally {
+        useEditorStore.getState().closeTab(tab.id)
+      }
+    },
+  )
 
   it('only treats a precise current selection range bound to its target as readable', () => {
     const scope = {

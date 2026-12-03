@@ -135,7 +135,13 @@ export interface EditConfirmation {
   changeSummary?: string
   selectionFrom?: number
   selectionTo?: number
+  appliedInline?: true
   status: 'pending' | 'applied' | 'rejected'
+}
+
+export interface InlineSelectionEdit extends Omit<EditConfirmation, 'id' | 'messageId' | 'status'> {
+  documentVersion: string
+  filePath: string
 }
 
 export type ActionProposalKind =
@@ -190,6 +196,7 @@ export interface ChatMessage {
   referencedSourceIds?: SourceReferenceId[]
   artifactReferences?: ReadingArtifactMessageReference[]
   editConfirmation?: EditConfirmation
+  inlineSelectionEdit?: InlineSelectionEdit
   actionProposal?: ActionProposal
   hidden?: boolean
   sessionId?: string

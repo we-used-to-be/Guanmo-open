@@ -1,4 +1,4 @@
-import type { ChatMessage, ChatMessageSource, ModelMessage, ReadingArtifactMessageReference, ReadingScope } from '@/services/ai/types'
+import type { ChatMessage, ChatMessageSource, InlineSelectionEdit, ModelMessage, ReadingArtifactMessageReference, ReadingScope } from '@/services/ai/types'
 import type { SourceReferenceId, SourceReferenceRegistry } from '@/services/ai/sourceReferences'
 import type { AgentScopeContext } from '@/services/aiScope'
 import type { Capability, IntentScore, SelectionRequestKind } from './intentDetector'
@@ -64,6 +64,8 @@ export type AgentResultReason = 'completed' | 'max_steps' | 'max_tool_calls' | '
 
 export interface AgentResult {
   answer: string
+  answerIsDecoded?: boolean
+  inlineSelectionEdit?: InlineSelectionEdit
   steps: AgentStep[]
   toolCalls: number
   reason: AgentResultReason
@@ -97,6 +99,7 @@ export interface AgentRunRequest {
   chatHistory?: ChatMessage[]
   config?: Partial<AgentConfig>
   rawQuery?: string
+  currentUserQuery?: string
   hasRecentEditContext?: boolean
   hasCurrentEditTarget?: boolean
   currentEditTargetCount?: number

@@ -7,6 +7,7 @@ import { toast } from '@/services/toast'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { AiShortcutMenuItems } from './AiShortcutMenuItems'
 import { isAiShortcutAvailable } from '@/services/aiShortcutActions'
+import { flushEditorInput } from '@/services/editorInputBuffer'
 
 interface MenuState {
   x: number
@@ -114,44 +115,41 @@ export function EditorContextMenu({ viewRef }: EditorContextMenuProps) {
     setMenu(null)
   }, [viewRef])
 
-  const handleAddSelectionToAi = useCallback(() => {
+  const handleAiAction = useCallback((prompt?: string) => {
     const view = viewRef.current
     if (!view || !activeTab) return
-    const sel = view.state.selection.main
-    const text = view.state.sliceDoc(sel.from, sel.to)
+    const { state } = view
+    const sel = state.selection.main
+    let text = state.sliceDoc(sel.from, sel.to)
     if (!text.trim()) return
-    const startLine = view.state.doc.lineAt(sel.from).number
-    const endLine = view.state.doc.lineAt(sel.to).number
+    flushEditorInput(activeTab.id)
+    const source = useEditorStore.getState().tabs.find(tab => tab.id === activeTab.id)?.content
+    let selectionFrom: number | undefined = sel.from
+    let selectionTo: number | undefined = sel.to
+    if (source?.includes('\r')) {
+      if (source.replace(/\r\n?/g, '\n') === state.doc.toString()) {
+        // CodeMirror counts each line break as one position. The tag uses source offsets.
+        for (const match of source.matchAll(/\r\n/g)) {
+          if (match.index >= selectionTo) break
+          if (match.index < selectionFrom) selectionFrom++
+          selectionTo++
+        }
+        text = source.slice(selectionFrom, selectionTo)
+      } else {
+        selectionFrom = undefined
+        selectionTo = undefined
+      }
+    }
     addSelectionContextTag({
       title: activeTab.title,
       filePath: activeTab.filePath,
       text,
-      startLine,
-      endLine,
-      selectionFrom: sel.from,
-      selectionTo: sel.to,
+      startLine: state.doc.lineAt(sel.from).number,
+      endLine: state.doc.lineAt(sel.to).number,
+      selectionFrom,
+      selectionTo,
     })
-    setMenu(null)
-  }, [activeTab, viewRef])
-
-  const handleAiAction = useCallback((prompt: string) => {
-    const view = viewRef.current
-    if (!view || !activeTab) return
-    const sel = view.state.selection.main
-    const text = view.state.sliceDoc(sel.from, sel.to)
-    if (!text.trim()) return
-    const startLine = view.state.doc.lineAt(sel.from).number
-    const endLine = view.state.doc.lineAt(sel.to).number
-    addSelectionContextTag({
-      title: activeTab.title,
-      filePath: activeTab.filePath,
-      text,
-      startLine,
-      endLine,
-      selectionFrom: sel.from,
-      selectionTo: sel.to,
-    })
-    setAiShortcutPrompt(prompt)
+    if (prompt !== undefined) setAiShortcutPrompt(prompt)
     setMenu(null)
   }, [activeTab, viewRef])
 
@@ -164,7 +162,7 @@ export function EditorContextMenu({ viewRef }: EditorContextMenuProps) {
         <>
           <ContextMenuGroupTitle>基础操作</ContextMenuGroupTitle>
           <ContextMenuItem onClick={handleCopy}>复制</ContextMenuItem>
-          <ContextMenuItem onClick={handleAddSelectionToAi}>添加到 AI 上下文</ContextMenuItem>
+          <ContextMenuItem onClick={() => handleAiAction()}>添加到 AI 上下文</ContextMenuItem>
           {hasEnabledAiShortcut && (
             <>
               <ContextMenuSeparator />

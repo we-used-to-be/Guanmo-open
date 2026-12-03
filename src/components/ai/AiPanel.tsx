@@ -46,7 +46,7 @@ import {
   reportAiPanelView,
   type AiPanelView,
 } from '@/services/aiPanelNavigation'
-import { applyPendingEditCommand } from '@/services/pendingEditCommand'
+import { applyInlineSelectionEditCommand, applyPendingEditCommand } from '@/services/pendingEditCommand'
 import { saveAssistantMessageAsMarkdown } from '@/services/assistantMessageExport'
 import { ReadingArtifactCenter } from '@/components/reading-artifacts/ReadingArtifactCenter'
 import { resolveRelinkedAiAnchor, type ReadingArtifactDocumentRef, type ReadingArtifactLocation } from '@/services/readingArtifactCenter'
@@ -1616,6 +1616,8 @@ export function AiPanel({ fullscreenDragHandleProps, productTourActive = false }
                   retrying={retryingMessageId === msg.id}
                   onRetry={databaseEnabled && !streaming && i === visibleMessages.length - 1 && msg.id
                     && canRetrySelectionAnswer(msg, parentMessage) ? () => void retrySelectionAnswer(msg.id!) : undefined}
+                  onReplaceSelection={msg.id && msg.inlineSelectionEdit && !msg.editConfirmation
+                    ? () => void applyInlineSelectionEditCommand(msg.id!) : undefined}
                   streamingAnimationEnabled={sendMessageAnimationEnabled}
                   visualId={assistantVisualId}
                   sources={msg.sources}
@@ -2392,6 +2394,7 @@ export const ChatBubble = memo(function ChatBubble({
   onSaveAsMarkdown,
   onSaveAsArtifact,
   onRetry,
+  onReplaceSelection,
   retrying = false,
   suppressEntranceAnimation,
   hideForSendAnimation,
@@ -2414,6 +2417,7 @@ export const ChatBubble = memo(function ChatBubble({
   onSaveAsMarkdown?: () => void
   onSaveAsArtifact?: (type: ReadingArtifactType) => void
   onRetry?: () => void
+  onReplaceSelection?: () => void
   retrying?: boolean
   suppressEntranceAnimation?: boolean
   hideForSendAnimation?: boolean
@@ -2514,12 +2518,16 @@ export const ChatBubble = memo(function ChatBubble({
             </div>}
           </div>
         </div>
-        {!isUser && (messageSources.length > 0 || canSave || onRetry) && (
-          <MessageSources sources={messageSources} onOpenSource={onOpenSource} action={(canSave || onRetry) ? (
-          <div className="flex items-center">
+        {!isUser && (messageSources.length > 0 || canSave || onRetry || onReplaceSelection) && (
+          <MessageSources sources={messageSources} onOpenSource={onOpenSource} action={(canSave || onRetry || onReplaceSelection) ? (
+          <div className="flex min-w-0 flex-wrap items-center justify-end gap-x-1">
           {onRetry && <button type="button" onClick={onRetry} title="读取邻文后重答" aria-label="读取邻文后重答"
             className="flex h-7 w-7 items-center justify-center rounded-md text-gm-text-secondary opacity-0 pointer-events-none transition-opacity group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto hover:bg-gm-surface-hover focus-visible:opacity-100 focus-visible:pointer-events-auto focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-gm-primary">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M20 11a8 8 0 1 1-2.3-5.7L20 8" /><path d="M20 3v5h-5" /></svg>
+          </button>}
+          {onReplaceSelection && <button type="button" onClick={onReplaceSelection} disabled={streaming || retrying}
+            className="min-h-7 rounded-md px-2 text-caption text-gm-primary hover:bg-gm-surface-hover disabled:opacity-50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-gm-primary">
+            替换选区
           </button>}
           {canSave && (
           <div
@@ -2932,7 +2940,7 @@ function PendingEditCard({ edit, actionable }: { edit: PendingEdit; actionable: 
         {edit.status === 'applied' ? (
           <div className="space-y-2">
             <div className="rounded-lg bg-gm-surface-elevated border border-gm-border px-3 py-1.5 text-caption text-gm-text-secondary">
-              已确认应用
+              {edit.appliedInline ? '已替换' : '已确认应用'}
             </div>
             <button
               onClick={() => createUndoPendingEdit(edit.id)}

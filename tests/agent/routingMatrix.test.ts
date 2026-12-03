@@ -37,6 +37,63 @@ import { routingCategoryMetadata } from '@/services/agent/semanticRouter'
 import type { RoutingReasonCode } from '@/services/agent/types'
 
 describe('解释性追问', () => {
+  it('HTTP/2 压缩术语出现在待解释的正文时继续普通问答', () => {
+    const query = 'HTTP/2 与 HTTP/3 下收益消失：\n这两个协议在单连接上支持多路复用，同一域名就能并发传输，多域名反而拆散了连接复用、降低压缩效率（如 HPACK 头压缩按连接生效）。\n\n这个是指同域名下多个请求可以复用连接吗'
+    const decision = makeRoutingDecision(query, {})
+    expect(decision.mode).toBe('direct')
+    expect(decision.candidateTools).not.toContain('replace_current_tab_text')
+    expect(decision.requiresEditConfirmation).toBe(false)
+  })
+
+  it('区分选区稿件与明确写回', () => {
+    const context = { hasSelection: true, hasContextTags: true }
+    const draft = makeRoutingDecision('把选区总结成三行', context)
+    expect(draft.candidateTools).toContain('replace_current_tab_text')
+    expect(draft.requiresEditConfirmation).toBe(false)
+    const write = makeRoutingDecision('把选区总结成三行并替换原文', context)
+    expect(write.requiresEditConfirmation).toBe(true)
+    expect(makeRoutingDecision('把这段压缩到一百字', {}).mode).toBe('direct')
+  })
+
+  it.each(['把选区翻译成英文并替换选区', '请把选中文本翻译后写回', '把选区替换为下面这段', '用精简后的文字替换选区'])('明确写回 %s 要求确认', (query) => {
+    const decision = makeRoutingDecision(query, { hasSelection: true, hasEditableSelection: true, hasContextTags: true })
+    expect(decision.mode).toBe('agent')
+    expect(decision.candidateTools).toContain('replace_current_tab_text')
+    expect(decision.requiresEditConfirmation).toBe(true)
+  })
+
+  it.each([
+    '把选区总结成三行，然后写回',
+    '把选区总结成三行，然后写回吧',
+    '把选区总结成三行，然后写回，谢谢。',
+    '把选区总结成三行。写回吧，谢谢。',
+    '润色这段，润色后替换原文',
+    '把选区改成「新标题」',
+  ])('明确的选区操作 %s 进入确认卡', (query) => {
+    const context = { hasSelection: true, hasEditableSelection: true, hasContextTags: true }
+    const decision = makeRoutingDecision(query, context)
+    expect(decision.mode).toBe('agent')
+    expect(decision.candidateTools).toContain('replace_current_tab_text')
+    expect(decision.requiresEditConfirmation).toBe(true)
+  })
+
+  it.each([
+    '把选区改成什么样的标题更好？',
+    '把选区改成纯文本会丢失格式吗？',
+    '然后写回是指覆盖原文吗？',
+  ])('带选区的修改咨询 %s 保持只读问答', (query) => {
+    const context = { hasSelection: true, hasEditableSelection: true, hasContextTags: true }
+    const decision = makeRoutingDecision(query, context)
+    expect(decision.requiresEditConfirmation).toBe(false)
+    expect(decision.candidateTools).not.toContain('replace_current_tab_text')
+  })
+
+  it.each(['如何写回文档？', '如何替换原文？', '请问写回原文会保留格式吗？'])('写回操作的问答 %s 不要求目标标签', (query) => {
+    const decision = makeRoutingDecision(query, {})
+    expect(decision.isDocumentRewrite).toBe(false)
+    expect(decision.candidateTools).not.toContain('replace_current_tab_text')
+  })
+
   it('不把表达式变化误认为文档修改', () => {
     const query = '为什么在前面加个“+”就能把字符相加改为数字相加'
     const decision = makeRoutingDecision(query, {}, {})
@@ -1439,12 +1496,13 @@ describe('makeRoutingDecision 路由决策服务', () => {
     expect(decision.explicitMemoryWriteIntent).toBe(true)
   })
 
-  it('selection 总结应返回 direct', () => {
+  it('selection 总结允许 Agent 提议替换，但不要求确认卡', () => {
     const decision = makeRoutingDecision('总结这段内容', {
       hasSelection: true,
       hasContextTags: true,
     })
-    expect(decision.mode).toBe('direct')
+    expect(decision.mode).toBe('agent')
+    expect(decision.requiresEditConfirmation).toBe(false)
     expect(decision.selectionRequestKind).toBe('fast')
   })
 

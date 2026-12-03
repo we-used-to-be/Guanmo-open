@@ -5,7 +5,7 @@ import { webSearch, updateSearchConfig, type SearchResponse } from '@/services/w
 import { useEditorStore, type Tab } from '@/stores/editorStore'
 import { useChatStore } from '@/stores/chatStore'
 import { getAgentScopeContext } from '@/services/aiScope'
-import type { ContextTag } from '@/types/contextTag'
+import { matchesSelectionText, type ContextTag } from '@/types/contextTag'
 import type { ChatMessage, ChatMessageTag } from '@/services/ai/types'
 import { searchMemories, buildMemoryContextWithSources, loadMemorySourceContext } from '@/services/memory/memoryService'
 import { decodeMemoryEvidence } from '@/services/memory/memoryEvidence'
@@ -294,25 +294,6 @@ function getLatestEditForTab(tabId: string) {
 function getSelectionRange(tag: ContextTag): TextRange | undefined {
   if (typeof tag.selectionFrom !== 'number' || typeof tag.selectionTo !== 'number') return undefined
   return { from: tag.selectionFrom, to: tag.selectionTo }
-}
-
-function isValidRange(content: string, range?: TextRange): range is TextRange {
-  return Boolean(
-    range
-    && range.from >= 0
-    && range.to >= range.from
-    && range.to <= content.length
-  )
-}
-
-function getCurrentSelectionTargetRange(
-  content: string,
-  initialRange: TextRange,
-  latestAppliedRange?: TextRange
-): TextRange | null {
-  if (isValidRange(content, latestAppliedRange)) return latestAppliedRange
-  if (isValidRange(content, initialRange)) return initialRange
-  return null
 }
 
 function getLatestAppliedRangeForSelection(tabId: string, tag: ContextTag): TextRange | undefined {
@@ -1087,12 +1068,10 @@ export function registerBuiltinTools() {
       let oldText = replaceWholeDocument ? tab.content : args.oldText as string
       let replaceRange: TextRange
       if (!replaceWholeDocument && targetedSelection && selectionRange) {
-        const latestAppliedRange = getLatestAppliedRangeForSelection(tab.id, targetedSelection)
-        const anchoredRange = getCurrentSelectionTargetRange(tab.content, selectionRange, latestAppliedRange)
-        if (!anchoredRange) {
+        if (!matchesSelectionText(targetedSelection, tab.content)) {
           return '替换失败：授权选区范围已失效。请重新框选目标文本后再次发起修改。'
         }
-        replaceRange = anchoredRange
+        replaceRange = selectionRange
         oldText = tab.content.slice(replaceRange.from, replaceRange.to)
       } else {
         const index = tab.content.indexOf(oldText)

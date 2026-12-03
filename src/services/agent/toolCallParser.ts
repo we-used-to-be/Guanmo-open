@@ -116,6 +116,39 @@ export function parseToolCall(text: string): ParsedToolCall | null {
   return null
 }
 
+/** Optional edits use a dedicated final block so ordinary JSON examples remain prose. */
+export function parseInlineSelectionEditBlock(text: string, streaming = false): { answer: string; call?: ParsedToolCall } {
+  const lines = text.split(/\r?\n/)
+  let fence: string | undefined
+  for (const [index, line] of lines.entries()) {
+    const match = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line)
+    if (!match) continue
+    const [, delimiter, info] = match
+    if (fence) {
+      if (fence[0] === delimiter[0] && delimiter.length >= fence.length && !info.trim()) fence = undefined
+      continue
+    }
+    if (delimiter !== '```' || info.trim() !== 'guanmo-edit') {
+      fence = delimiter
+      continue
+    }
+    const answer = lines.slice(0, index).join('\n').trim()
+    if (streaming) return { answer }
+    const block = lines.slice(index + 1).join('\n').trimEnd()
+    if (!block.endsWith('\n```')) return { answer: text }
+    const rawJson = block.slice(0, -4).trim()
+    try {
+      const parsed: unknown = JSON.parse(rawJson)
+      if (!isRecord(parsed) || parsed.tool !== 'replace_current_tab_text' || !isRecord(parsed.args)
+        || typeof parsed.args.newText !== 'string' || !parsed.args.newText.trim()) return { answer: text }
+      return { answer, call: { name: parsed.tool, args: parsed.args, rawJson } }
+    } catch {
+      return { answer: text }
+    }
+  }
+  return { answer: text }
+}
+
 export function stripToolCallJson(text: string): string {
   let clean = text
 

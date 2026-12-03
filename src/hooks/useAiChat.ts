@@ -13,7 +13,7 @@ import { executeTool, prepareAgentToolResultForModel } from '@/services/agent/ex
 import { useReadingArtifactsStore } from '@/stores/readingArtifactsStore'
 import { createAgentTaskContext, decodeAgentStepEvent, decodeKnowledgeSearchOutcome } from '@/services/agent/session'
 import { createActionProposal } from '@/services/agent/actionProposal'
-import type { ContextTag } from '@/types/contextTag'
+import { matchesSelectionText, type ContextTag } from '@/types/contextTag'
 import type { ChatMessage } from '@/services/ai/types'
 import { readMarkdownFileForOpen, readRememberedMarkdownFileForOpen } from '@/services/markdownFileOpenPolicy'
 import { isSameFilePath } from '@/services/pathIdentity'
@@ -23,7 +23,7 @@ import { resolveDirectRagSources, searchScopedKnowledge, shouldTriggerScopedRag,
 import { buildAgentFinalAnswerMessages, buildChatMessageTags, buildMessagesForModel, buildSupplementalAiContext, countRagSourcesInContext, createContextMeta, createUserChatMessage, resolveAiAnswerMode } from '@/services/aiChatMessages'
 import { prepareCompressedChatHistory } from '@/services/aiChatSummary'
 import { captureDocumentAnchors } from '@/services/aiChatDocumentAnchors'
-import { hideLikelyToolJsonPrefix, stripToolCallJson } from '@/services/agent/toolCallParser'
+import { hideLikelyToolJsonPrefix, parseInlineSelectionEditBlock, stripToolCallJson } from '@/services/agent/toolCallParser'
 import { buildMemoryContextWithSources, isPersonalizedRewriteMemoryIntent, loadMemorySourceContext, searchMemories } from '@/services/memory/memoryService'
 import { scheduleGlobalWindowExtraction, setWindowSchedulerForegroundBusy } from '@/services/memory/memoryWindowScheduler'
 import { persistGlobalMemoryMessage } from '@/services/memory/memoryIntake'
@@ -452,7 +452,7 @@ export function useAiChat() {
       }
       const sources = registry.entries.map(entry => entry.source)
       const references = resolveDirectRagSources(answerText, registry, sources).referencedIds
-      const replacement: ChatMessage = { ...answer, content: answerText, displayContent: undefined,
+      const replacement: ChatMessage = { ...answer, content: answerText, displayContent: undefined, inlineSelectionEdit: undefined,
         selectionContextAttempted: true, sources, referencedSourceIds: references,
         contextMeta: createContextMeta({ tagCount: 1, ragSourceCount: sources.length, webSearchUsed: false }),
         artifactReferences: undefined }
@@ -490,7 +490,7 @@ export function useAiChat() {
         const tab = requestTabs.find(candidate => isSameFilePath(candidate.filePath, tag.filePath))
         try {
           const source = tab?.content ?? await readRememberedMarkdownFileForOpen(tag.filePath)
-          if ((tag.selectionTo as number) > source.length) return { ...tag, selectionDocumentVersion: undefined }
+          if (!matchesSelectionText(tag, source)) return { ...tag, selectionDocumentVersion: undefined }
           return { ...tag, selectionDocumentVersion: await createExactContentHash(source) }
         } catch {
           return { ...tag, selectionDocumentVersion: undefined }
@@ -870,7 +870,7 @@ export function useAiChat() {
               type: 'web_search_done',
               label: event.toolName ? `${getAgentToolLabel(event.toolName)}已完成` : '工具结果已返回',
             })
-            if (event.pendingEdit) {
+            if (event.pendingEdit && routingDecision.requiresEditConfirmation) {
               const targetMessageId = pendingEditCount === 0
                 ? assistantMessageId
                 : `assistant-${requestId}-edit-${pendingEditCount}`
@@ -920,7 +920,10 @@ export function useAiChat() {
             onStep: handleAgentStep,
             onStreamContent: (streamedContent) => {
               if (!isCurrentRequest()) return
-              const visibleContent = hideLikelyToolJsonPrefix(streamedContent)
+              const visibleContent = routingDecision.isDocumentRewrite && !routingDecision.requiresEditConfirmation
+                && routingDecision.candidateTools.includes('replace_current_tab_text')
+                ? parseInlineSelectionEditBlock(streamedContent, true).answer
+                : hideLikelyToolJsonPrefix(streamedContent)
               if (!visibleContent) return
               hasVisibleStreamContent = true
               updateRequestMessage(visibleContent)
@@ -1022,6 +1025,12 @@ export function useAiChat() {
           } else {
             updateRequestMessage(presentation.answer)
             updateAgentSourceMetadata()
+            const selectionContextAttempted = result.steps.some(step =>
+              step.type === 'action' && step.toolName === 'read_selection_context')
+            useChatStore.getState().updateMessage(assistantMessageId, {
+              selectionContextAttempted,
+              inlineSelectionEdit: result.inlineSelectionEdit,
+            })
           }
           addTimelineItem({ type: 'done', label: '生成回答完成' })
           // 异步提取候选记忆（Agent 模式）

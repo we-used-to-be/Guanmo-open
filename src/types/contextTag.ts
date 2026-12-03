@@ -13,6 +13,8 @@ export interface ContextTag {
   folderPath?: string
   /** selection 类型存储截断后的选中文本；file/folder 类型为 null（发送时再读取） */
   content: string | null
+  /** Full selection used for live verification when the model-facing content is truncated. */
+  selectionOriginalText?: string
   /** 截断预览，用于 hover tooltip */
   preview: string
   /** 选区起始行号 */
@@ -25,6 +27,13 @@ export interface ContextTag {
   selectionTo?: number
   /** Exact hash of the whole document captured when the chat request was sent. */
   selectionDocumentVersion?: string
+}
+
+export function matchesSelectionText(tag: ContextTag, document: string): boolean {
+  const { selectionFrom: from, selectionTo: to } = tag
+  const original = tag.selectionOriginalText ?? tag.content
+  return typeof from === 'number' && typeof to === 'number' && Number.isInteger(from) && Number.isInteger(to)
+    && from >= 0 && to > from && to <= document.length && document.slice(from, to) === original
 }
 
 /** selection 类型内容截断上限 */

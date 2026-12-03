@@ -51,6 +51,7 @@ export function addSelectionContextTag(args: {
     title: fileName,
     filePath: args.filePath ?? null,
     content: truncated,
+    ...(truncated !== text ? { selectionOriginalText: text } : {}),
     preview: text.slice(0, PREVIEW_LENGTH),
     startLine: args.startLine,
     endLine: args.endLine,
