@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="src-tauri/icons/icon.png" alt="GuanMo logo" width="128" />
+  <img src="docs/images/guanmo-readme-icon.png" alt="GuanMo logo" width="128" />
 </p>
 
 <h1 align="center">GuanMo · 观墨</h1>
@@ -35,7 +35,7 @@ Microsoft Store updates may arrive later than GitHub releases. The online demo m
 ## Screenshots
 
 <p align="center">
-  <img src="docs/images/guanmo-screenshot.png" alt="GuanMo workspace with file sidebar, Markdown preview, outline, and AI assistant" width="100%" />
+  <img src="docs/images/guanmo-readme-hero.png" alt="GuanMo workspace with Markdown reading and the AI assistant" width="100%" />
 </p>
 
 <table align="center">
@@ -44,8 +44,8 @@ Microsoft Store updates may arrive later than GitHub releases. The online demo m
     <td align="center"><b>Fullscreen reading</b></td>
   </tr>
   <tr>
-    <td width="50%"><img src="docs/images/guanmo-theme.png" alt="Theme settings" width="100%" /></td>
-    <td width="50%"><img src="docs/images/guanmo-fullscreen.png" alt="Fullscreen reading with the top control bar" width="100%" /></td>
+    <td width="50%"><img src="docs/images/guanmo-readme-themes.png" alt="Theme settings" width="100%" /></td>
+    <td width="50%"><img src="docs/images/guanmo-readme-fullscreen.png" alt="Fullscreen reading with the top control bar" width="100%" /></td>
   </tr>
 </table>
 
@@ -54,19 +54,19 @@ Microsoft Store updates may arrive later than GitHub releases. The online demo m
 
 ### Reading backgrounds
 
-![Fullscreen reading with an image background](docs/images/guanmo-fullscreen-background.png)
+![Fullscreen reading with an image background](docs/images/guanmo-readme-background.png)
 
 ### Floating AI assistant
 
-![AI assistant in a floating window during fullscreen reading](docs/images/guanmo-fullscreen-ai.png)
+![AI assistant in a floating window during fullscreen reading](docs/images/guanmo-readme-floating-ai.png)
 
 ### Highlights and annotations
 
-![Text selection with highlight colors and annotation controls](docs/images/guanmo-annotations.png)
+![Text selection with highlight colors and annotation controls](docs/images/guanmo-readme-annotations.png)
 
 ### Reading notes
 
-<img src="docs/images/guanmo-reading-artifacts.png" alt="Reading notes panel with personal annotations and AI-generated notes" width="380" />
+<img src="docs/images/guanmo-readme-artifacts.png" alt="Reading notes panel" width="100%" />
 
 </details>
 
