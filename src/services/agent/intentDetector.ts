@@ -79,9 +79,9 @@ const KEYWORD_CONFIG: Record<Capability, { weak: string[]; strong: string[] }> =
     strong: ['修改文件', '改写文档', '替换内容', 'replace_current_tab_text', '编辑文件'],
   },
   action: {
-    weak: ['阅读成果', '阅读笔记', '提醒'],
+    weak: ['阅读成果', '提醒'],
     strong: [
-      '保存为阅读成果', '保存阅读成果', '新建 Markdown 阅读笔记',
+      '保存为阅读成果', '保存阅读成果',
       '创建阅读提醒', '设置阅读提醒', '创建提醒', '设置提醒', '添加提醒', '提醒我',
     ],
   },
@@ -131,7 +131,6 @@ const REGEX_PATTERNS: Record<Capability, RegExp[]> = {
   ],
   action: [
     /(保存|存为|添加).*(阅读成果|摘要|问题集|批注)/i,
-    /(新建|创建|保存).*(Markdown|markdown).*(阅读笔记|笔记)/i,
     /(?:创建|设置|添加)(?:一个|一条)?(?:阅读)?提醒|提醒我/i,
   ],
   web: [
@@ -150,6 +149,19 @@ const REGEX_PATTERNS: Record<Capability, RegExp[]> = {
     /(星期|周).*(几|几号)/,
     /(时间|日期|几点).*(现在|当前|今天)/,
   ],
+}
+
+const NOTE_CREATION_COMMAND = /(?:^|[，,；;。！？!?\n])\s*(?:(?:请问|请|可以|可否|能(?:不能|否)?|[你您]|帮(?:我|忙)|麻烦|再|然后|提议|先|直接)\s*)*(?:在(?:观墨|当前工作区)(?:中|里)?\s*)?(?:(?:把|将)[^，,；;。！？!?\n]{1,40}?)?(?:新建|创建|建|保存(?:为|成)?|另存为|存成)\s*/g
+const NOTE_CREATION_TARGET = /^(?:(?:一[份篇条个]\s*)?(?:(?:名为|叫(?:作)?)\s*[「『“"][^」』”"\r\n]{1,60}[」』”"]\s*的\s*)?(?:Markdown\s*)?(?:阅读|读书)?|[^，,；;。！？!?\n]*?\bMarkdown\b[^，,；;。！？!?\n]*?)笔记(?!本|软件|应用|网站)/i
+const NOTE_CREATION_EXPLANATION = /^\s*(?:的|(?:[，,]\s*)?(?:怎么|怎样|如何|为什么|是否|会不会|是什么|有什么|有哪些|(?:步骤|方法|流程)(?:是|有|怎么|如何)))/
+
+function isNoteCreationIntent(query: string): boolean {
+  for (const command of query.matchAll(NOTE_CREATION_COMMAND)) {
+    const object = query.slice(command.index + command[0].length)
+    const target = NOTE_CREATION_TARGET.exec(object)
+    if (target && !NOTE_CREATION_EXPLANATION.test(object.slice(target[0].length))) return true
+  }
+  return false
 }
 
 const REMINDER_CREATION_PATTERN = /(?:创建|设置|添加)(?:一个|一条)?(?:阅读)?提醒|提醒我/i
@@ -331,6 +343,10 @@ function scoreCapability(
     }
   }
 
+  if (capability === 'action' && isNoteCreationIntent(query)) {
+    score = Math.max(score, 4)
+    signals.push('classifier:note_creation')
+  }
   if (capability === 'action' && isReminderCreationIntent(query)) {
     score = Math.max(score, 4)
     signals.push('classifier:reminder_creation')

@@ -1389,6 +1389,45 @@ describe('buildCandidateTools 工具映射', () => {
     expect(reminderDecision.candidateTools).toContain('propose_create_reading_reminder')
   })
 
+  it.each([
+    '新建一条名为「青鹭草稿」的笔记。',
+    '查清榆木阅读会的交换时间，再提议建一份 Markdown 笔记。',
+    '把这份总结保存为 Markdown 阅读笔记。',
+    '可以帮我新建一份 Markdown 笔记吗？',
+    '请你帮我创建一份 Markdown 笔记。',
+    '你能帮我创建一份 Markdown 笔记吗？',
+    '能帮我创建一份 Markdown 笔记吗？',
+    '请创建一份关于读书方法的 Markdown 笔记。',
+    '请创建一份 Markdown 格式的笔记。',
+    '新建一份 Markdown 笔记记录这些结论。',
+    '创建一个新的 Markdown 笔记。',
+    '请创建一份 Markdown 学习笔记。',
+    '帮我新建一份 Markdown 会议笔记。',
+    '请新建一份 Markdown 笔记来记录这些结论。',
+    '请创建一份 Markdown 笔记供我复习。',
+    '请帮我在观墨里创建一份 Markdown 课程笔记。',
+    '创建一份名为「甲，乙」的 Markdown 笔记。',
+  ])('为明确的新建笔记请求提供确认型提案工具：%s', (query) => {
+    const decision = makeRoutingDecision(query, {})
+    expect(decision.mode).toBe('agent')
+    expect(decision.candidateTools).toContain('propose_create_markdown_note')
+  })
+
+  it.each([
+    '怎么新建 Markdown 笔记？',
+    '为什么要新建 Markdown 阅读笔记？',
+    '新建 Markdown 笔记的步骤有哪些？',
+    '新建 Markdown 学习笔记有什么好处？',
+    '创建 Markdown 会议笔记，步骤是什么？',
+    '请创建一份介绍如何写 Markdown 笔记的指南。',
+    '帮我写一份 Markdown 笔记的创建指南。',
+    '帮我新建一个笔记本清单。',
+    '帮我创建一个笔记软件。',
+    '请帮我创建一个笔记网站。',
+  ])('无需新建笔记的请求不提供提案工具：%s', (query) => {
+    expect(makeRoutingDecision(query, {}).candidateTools).not.toContain('propose_create_markdown_note')
+  })
+
   it('自然提醒表达稳定分配提醒提案与电脑时间工具', () => {
     for (const query of [
       '提醒我明天下午三点继续阅读',
