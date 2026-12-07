@@ -71,6 +71,7 @@ import { runManualUpdateCheck, type ManualUpdateCheckFeedback } from '@/services
 import { useUpdateStore } from '@/stores/updateStore'
 import { listAuthorizedApiOrigins, revokeApiOrigin, type AuthorizedApiOrigin } from '@/services/externalHttp'
 import { LegacyMigrationEntry } from '@/components/legacy/LegacyMigrationEntry'
+import { LegacyMarkMigrationEntry } from '@/components/legacy/LegacyMarkMigrationEntry'
 import { KnowledgeBaseManager } from '@/features/settings/KnowledgeBaseManager'
 import { AiShortcutSettings } from '@/features/settings/AiShortcutSettings'
 import { UsageActivity } from '@/features/settings/UsageActivity'
@@ -1784,6 +1785,7 @@ function GeneralSettings() {
           <SettingField label="旧版数据迁移" description="网页版不支持数据库迁移。"><span /></SettingField>
         )}
       </div>
+      {isTauri() && databaseEnabled && <LegacyMarkMigrationEntry />}
       <div>
         <SettingField label="清理数据" description="清空候选记忆或已保存会话。">
           <div className="flex flex-wrap justify-end gap-2">

@@ -15,29 +15,30 @@ afterEach(() => {
 })
 
 describe('MarkdownPreview 代码块复制', () => {
-  it.each(['js', 'jsx'])('识别代码块前独立的 %s 语言标记并保持源码映射', (language) => {
+  it.each(['c++', 'c#', 'text', 'http'])('显示标准围栏 %s 的完整语言名并复制内容', (language) => {
     const writeText = vi.fn().mockResolvedValue(undefined)
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
-    const content = `${language}\n\n\`\`\`\nconst target = 1\n\`\`\``
-    const { container } = render(<MarkdownPreview content={content} />)
-    expect(container.querySelector('p')).toBeNull()
+    const content = `\`\`\`${language}\nexample\n\`\`\``
+    render(<MarkdownPreview content={content} />)
     fireEvent.click(screen.getByTitle(`复制 ${language} 代码`))
-    expect(writeText).toHaveBeenCalledWith('const target = 1')
-    expect(container.querySelector('code .hljs-keyword')).toHaveTextContent('const')
-    const spans = Array.from(container.querySelectorAll('code [data-gm-src-from]'))
-    expect(spans.map((span) => span.textContent).join('')).toBe('const target = 1')
-    const model = createMarkdownPreviewModel(content)
-    expect(model.rawContent).toBe(content)
-    expect(model.blocks).toHaveLength(1)
-    expect(model.blocks[0].rawSource).toBe(content)
-    expect(model.blocks[0].textSegments.map((segment) => segment.text).join('')).toBe('const target = 1')
+    expect(writeText).toHaveBeenCalledWith('example')
   })
-  it('整篇 HTML 兼容渲染时隐藏前置语言标记', () => {
+  it.each(['Patch', 'js', 'text', 'http'])('保留围栏外的 %s 正文和独立源码映射', (label) => {
+    const fence = '```\nexample content\n```'
+    const content = `${label}\n\n${fence}`
+    render(<MarkdownPreview content={content} />)
+    expect(screen.getByText(label).closest('p')).not.toBeNull()
+    expect(screen.getByTitle('复制代码')).toBeInTheDocument()
+    const model = createMarkdownPreviewModel(content)
+    expect(model.blocks.map((block) => block.rawSource)).toEqual([label, fence])
+    expect(model.blocks.map((block) => block.textSegments.map((segment) => segment.text).join(''))).toEqual([label, 'example content'])
+  })
+  it('整篇 HTML 兼容渲染时保留围栏外正文', () => {
     const content = '<div>\n\njs\n\n```\nconst target = 1\n```\n\n</div>'
     const { container } = render(<MarkdownPreview content={content} />)
     expect(container.querySelector('[data-md-render-mode]')).toHaveAttribute('data-md-render-mode', 'whole')
-    expect(screen.getByTitle('复制 js 代码')).toBeInTheDocument()
-    expect(container.querySelector('p')).toBeNull()
+    expect(screen.getByText('js').closest('p')).not.toBeNull()
+    expect(screen.getByTitle('复制代码')).toBeInTheDocument()
   })
   it('被代码块分开的有序列表保留起始序号', () => {
     const content = '1. 第一项\n\njs\n\n```\nconst a = 1\n```\n\n2. 第二项\n\njs\n\n```\nconst b = 2\n```'

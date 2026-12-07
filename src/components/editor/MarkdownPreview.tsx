@@ -1,5 +1,4 @@
 import ReactMarkdown, { type Components, type Options } from 'react-markdown'
-import type { Root } from 'mdast'
 import 'katex/dist/katex.min.css'
 import remarkGfm from 'remark-gfm'
 import remarkMath from 'remark-math'
@@ -348,7 +347,6 @@ interface StableMarkdownContentProps {
   renderFootnoteSection?: boolean
   footnoteRenderContext?: FootnoteRenderContext
   readingMarkRanges?: Array<{ id: string; from: number; to: number }>
-  codeLanguages?: ReadonlyMap<number, string>
 }
 
 const StableMarkdownContent = memo(function StableMarkdownContent({
@@ -359,30 +357,14 @@ const StableMarkdownContent = memo(function StableMarkdownContent({
   baseLine,
   renderFootnoteSection = true,
   footnoteRenderContext,
-  codeLanguages,
 }: StableMarkdownContentProps) {
-  const remarkPlugins = useMemo<Options['remarkPlugins']>(() => [
-    ...MARKDOWN_REMARK_PLUGINS,
-    () => (tree: Root) => {
-      tree.children = tree.children.filter((node, index, children) => {
-        if (node.type !== 'paragraph') return true
-        const next = children[index + 1]
-        return !(next?.type === 'code' && next.position && codeLanguages?.has(baseLine + next.position.start.line))
-      })
-      for (const node of tree.children) {
-        if (node.type !== 'code' || node.lang || !node.position) continue
-        const language = codeLanguages?.get(baseLine + node.position.start.line)
-        if (language) node.lang = language
-      }
-    },
-  ], [baseLine, codeLanguages])
   return (
     <BlockLineBaseContext.Provider value={baseLine}>
       <FootnoteSectionContext.Provider value={renderFootnoteSection}>
         <FootnoteRenderContextProvider.Provider value={footnoteRenderContext ?? null}>
           <ReactMarkdown
             skipHtml={skipHtml}
-            remarkPlugins={remarkPlugins}
+            remarkPlugins={MARKDOWN_REMARK_PLUGINS}
             rehypePlugins={rehypePlugins}
             components={components}
           >
@@ -501,16 +483,6 @@ export const MarkdownPreview = memo(forwardRef(function MarkdownPreview({
   }
   const initialScrollTarget = initialScrollTargetRef.current.top
   const normalizedContent = model.normalizedContent
-  const codeLanguages = useMemo(() => {
-    const languages = new Map<number, string>()
-    for (const block of model.blocks) {
-      if (block.type !== 'code' || !block.codeMeta?.lang) continue
-      if (/^[^\r\n]+\r?\n\r?\n(?: {0,3})(?:`{3,}|~{3,})[ \t]*(?:\r?\n|$)/.test(block.rawSource)) {
-        languages.set(block.startLine + 2, block.codeMeta.lang)
-      }
-    }
-    return languages
-  }, [model])
   const referenceDefinitionSource = useMemo(
     () => model.definitions.map((definition) => definition.rawSource).join('\n'),
     [model.definitions],
@@ -2914,7 +2886,7 @@ export const MarkdownPreview = memo(forwardRef(function MarkdownPreview({
             // eslint-disable-next-line react-hooks/rules-of-hooks
             const base = useBlockLineBase()
             const code = node ? getCodeNodeText(node) : String(children)
-            const language = className?.match(/language-([\w-]+)/)?.[1]
+            const language = className?.match(/(?:^|\s)language-([^\s]+)/)?.[1]
             const isBlock = Boolean(language) || code.endsWith('\n')
             if (isBlock && language === 'mermaid') {
               return <MermaidBlock code={code.replace(/\n$/, '')} startLine={getNodeStartLine(node, base)} endLine={getNodeEndLine(node, base)} />
@@ -3114,7 +3086,6 @@ export const MarkdownPreview = memo(forwardRef(function MarkdownPreview({
           <StableMarkdownContent
             baseLine={0}
             markdown={normalizedContent}
-            codeLanguages={codeLanguages}
             footnoteRenderContext={wholeDocumentFootnoteRenderContext}
             readingMarkRanges={readingMarkHitRanges}
           skipHtml={skipHtml || (hasEmbeddedHtml && !htmlRehypePlugins)}
@@ -3150,7 +3121,6 @@ export const MarkdownPreview = memo(forwardRef(function MarkdownPreview({
                 renderFootnoteSection={false}
                 footnoteRenderContext={blockReferences.length ? { idPrefix: footnoteIdPrefix, referencesByOffset, sectionReferences: false } : undefined}
                 markdown={markdown}
-                codeLanguages={codeLanguages}
                 skipHtml={skipHtml || (hasEmbeddedHtml && !htmlRehypePlugins)}
                 rehypePlugins={rehypePlugins}
                 components={components}

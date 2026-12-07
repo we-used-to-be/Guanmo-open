@@ -309,12 +309,13 @@ describe('MarkdownPreview 预览内源码编辑', () => {
     await waitFor(() => expect(document.querySelector('.cm-editor')).toBeInTheDocument())
   })
 
-  it('前置语言标记随代码块进入源码编辑', { timeout: 15000 }, async () => {
+  it('围栏外正文不随代码块进入源码编辑', { timeout: 15000 }, async () => {
     const content = 'js\n\n```\nconst value = 1\n```'
     renderPreview({ content })
-    altClick(screen.getByRole('button', { name: '复制 js 代码' }))
-    await waitFor(() => expect(document.querySelector('.cm-content')).toHaveTextContent('js'), { timeout: 10000 })
-    expect(document.querySelector('.cm-content')).toHaveTextContent('const value = 1')
+    altClick(screen.getByRole('button', { name: '复制代码' }))
+    await waitFor(() => expect(document.querySelector('.cm-content')).toHaveTextContent('const value = 1'), { timeout: 10000 })
+    expect(document.querySelector('.cm-content')).not.toHaveTextContent('js')
+    expect(screen.getByText('js')).toBeInTheDocument()
   })
 
   it('Alt+点击代码块按钮进入完整代码块编辑', async () => {

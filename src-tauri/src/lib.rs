@@ -1258,6 +1258,16 @@ fn inspect_reading_relink_candidate(
     open_relink_candidate(&app, &path).map(|(candidate, _guard)| candidate)
 }
 
+#[tauri::command]
+fn inspect_legacy_mark_candidate(
+    app: tauri::AppHandle,
+    path: String,
+) -> Result<(RelinkCandidate, String), String> {
+    let (candidate, guard) = open_relink_candidate(&app, &path)?;
+    let identity = workspace_file_identity(&guard).ok_or("无法获取文件身份，请重新选择")?;
+    Ok((candidate, identity))
+}
+
 fn open_workspace_relink_candidate(
     app: &tauri::AppHandle,
     root: &str,
@@ -2236,10 +2246,12 @@ pub fn run() {
             database_transactions::load_reading_marks_page,
             database_transactions::delete_reading_mark,
             inspect_reading_relink_candidate,
+            inspect_legacy_mark_candidate,
             inspect_workspace_relink_candidate,
             database_transactions::read_relink_snapshot,
             database_transactions::commit_reading_relink,
             database_transactions::commit_reading_relink_batch,
+            database_transactions::commit_legacy_mark_migration,
             database_transactions::commit_workspace_relink,
             database_transactions::set_reading_artifact_organization,
             database_transactions::save_reading_artifact_category,
