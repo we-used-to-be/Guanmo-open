@@ -22,6 +22,12 @@ vi.mock('@/services/toast', () => ({
 vi.mock('@/services/database/readingReminders', () => ({
   loadReadingReminderById: vi.fn(async (id: string) => repository.reminders.get(id)),
   loadReadingReminders: vi.fn(async () => [...repository.reminders.values()]),
+  tryFireReadingReminder: vi.fn(async (id: string, dueAtUtc: number) => {
+    const current = repository.reminders.get(id)
+    if (!current || current.dueAtUtc !== dueAtUtc || !['pending', 'scheduled'].includes(current.status)) return false
+    repository.reminders.set(id, { ...current, status: 'fired', errorCode: null, updatedAt: Date.now() })
+    return true
+  }),
   persistReadingReminder: vi.fn(async (input: Omit<ReadingReminder, 'createdAt' | 'updatedAt'>) => {
     const now = Date.now()
     repository.reminders.set(input.id, {

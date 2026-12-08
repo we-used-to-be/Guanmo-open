@@ -49,6 +49,8 @@ const REMINDER_STATUSES: readonly ReadingReminderStatus[] = [
   'failed',
 ]
 
+const MILLISECOND_TIMESTAMP_THRESHOLD = 1_000_000_000_000
+
 function requiredString(value: unknown, field: string): string {
   if (typeof value !== 'string' || !value.trim()) {
     throw new Error(`reading_reminders.${field} 缺失或无效`)
@@ -58,7 +60,7 @@ function requiredString(value: unknown, field: string): string {
 
 function decodeTimestamp(value: number): number {
   if (!Number.isFinite(value) || value <= 0) throw new Error('reading_reminders 时间戳无效')
-  return value < 1_000_000_000_000 ? value * 1000 : value
+  return value < MILLISECOND_TIMESTAMP_THRESHOLD ? value * 1000 : value
 }
 
 export function decodeReadingReminder(row: ReadingReminderRow): ReadingReminder {
@@ -159,6 +161,19 @@ export async function loadReadingReminderById(id: string): Promise<ReadingRemind
 export async function deleteReadingReminderRow(id: string): Promise<void> {
   if (!isDatabaseReady()) return
   await getDatabase().execute('DELETE FROM reading_reminders WHERE id = $1', [id])
+}
+
+export async function tryFireReadingReminder(id: string, dueAtUtc: number): Promise<boolean> {
+  if (!isDatabaseReady()) throw new Error('数据库尚未就绪')
+  const result = await getDatabase().execute(
+    `UPDATE reading_reminders
+     SET status = 'fired', error_code = NULL, updated_at = $3
+     WHERE id = $1 AND status IN ('pending', 'scheduled')
+       AND CASE WHEN due_at_utc < ${MILLISECOND_TIMESTAMP_THRESHOLD}
+         THEN due_at_utc * 1000 ELSE due_at_utc END = $2`,
+    [id, dueAtUtc, Math.floor(Date.now() / 1000)],
+  )
+  return result.rowsAffected === 1
 }
 
 export async function updateReadingReminderState(
