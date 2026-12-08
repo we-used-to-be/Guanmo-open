@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="src-tauri/icons/icon.png" alt="观墨 Logo" width="128" />
+  <img src="docs/images/guanmo-readme-icon.png" alt="观墨 Logo" width="128" />
 </p>
 
 <h1 align="center">观墨 · GuanMo</h1>
@@ -37,7 +37,7 @@
 ## 软件截图
 
 <p align="center">
-  <img src="docs/images/guanmo-screenshot.png" alt="观墨主界面：文件侧边栏、Markdown 预览、目录与 AI 助手" width="100%" />
+  <img src="docs/images/guanmo-readme-hero.png" alt="观墨主界面：Markdown 阅读与 AI 助手" width="100%" />
 </p>
 
 <table align="center">
@@ -46,8 +46,8 @@
     <td align="center"><b>全屏阅读</b></td>
   </tr>
   <tr>
-    <td width="50%"><img src="docs/images/guanmo-theme.png" alt="设置中的主题管理界面" width="100%" /></td>
-    <td width="50%"><img src="docs/images/guanmo-fullscreen.png" alt="全屏阅读与顶部控制条" width="100%" /></td>
+    <td width="50%"><img src="docs/images/guanmo-readme-themes.png" alt="设置中的主题管理界面" width="100%" /></td>
+    <td width="50%"><img src="docs/images/guanmo-readme-fullscreen.png" alt="全屏阅读与顶部控制条" width="100%" /></td>
   </tr>
 </table>
 
@@ -56,19 +56,19 @@
 
 ### 阅读背景
 
-![启用图片背景后的全屏阅读效果](docs/images/guanmo-fullscreen-background.png)
+![启用图片背景后的全屏阅读效果](docs/images/guanmo-readme-background.png)
 
 ### 全屏 AI 小窗
 
-![全屏阅读中的 AI 助手小窗](docs/images/guanmo-fullscreen-ai.png)
+![全屏阅读中的 AI 助手小窗](docs/images/guanmo-readme-floating-ai.png)
 
 ### 高亮与批注
 
-![原文选区与高亮颜色、文字批注工具条](docs/images/guanmo-annotations.png)
+![原文选区与高亮颜色、文字批注工具条](docs/images/guanmo-readme-annotations.png)
 
 ### 阅读成果
 
-<img src="docs/images/guanmo-reading-artifacts.png" alt="阅读成果面板中的手动批注与 AI 阅读笔记" width="380" />
+<img src="docs/images/guanmo-readme-artifacts.png" alt="阅读成果面板" width="100%" />
 
 </details>
 
