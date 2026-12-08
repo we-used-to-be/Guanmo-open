@@ -35,9 +35,11 @@ url = "2"
 sqlx = { version = "0.8.6", default-features = false, features = ["runtime-tokio", "sqlite"] }
 sha2 = "0.10.9"
 tauri-plugin-notification = "2.3.3"
+# 2.5.x 要求 tauri 2.12+，会连带升级 Tauri 框架；补丁版本固定在 2.4.x。
+tauri-plugin-window-state = "~2.4.1"
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.61.3", features = ["Data_Xml_Dom", "Foundation", "Foundation_Collections", "UI_Notifications", "Win32_Graphics_Dwm"] }
+windows = { version = "0.61.3", features = ["Data_Xml_Dom", "Foundation", "Foundation_Collections", "UI_Notifications", "Win32_Graphics_Dwm", "Win32_UI_WindowsAndMessaging"] }
 windows-registry = "0.6.1"
 
 [lib]
