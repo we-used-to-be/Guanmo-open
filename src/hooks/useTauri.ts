@@ -73,6 +73,34 @@ export async function inspectReadingRelinkCandidate(path: string): Promise<Readi
   return invoke('inspect_reading_relink_candidate', { path: toNativeFilePath(path) })
 }
 
+export async function inspectLegacyMarkCandidate(path: string): Promise<[ReadingRelinkCandidate, string]> {
+  if (!isTauri()) {
+    const { UnsupportedCapabilityError } = await import('@/services/externalHttp')
+    throw new UnsupportedCapabilityError('文件相关能力')
+  }
+  await waitForFileAccessRestore()
+  const { invoke } = await import('@tauri-apps/api/core')
+  return invoke('inspect_legacy_mark_candidate', { path: toNativeFilePath(path) })
+}
+
+export async function commitLegacyMarkMigration(
+  path: string,
+  candidate: ReadingRelinkCandidate,
+  fileIdentity: string,
+  requests: Array<{ id: string; expectedSnapshot: string; anchor: import('@/services/readingMarks').ReadingMarkAnchor }>,
+  expectedMarkSnapshots: string[],
+): Promise<number> {
+  if (!isTauri()) {
+    const { UnsupportedCapabilityError } = await import('@/services/externalHttp')
+    throw new UnsupportedCapabilityError('文件相关能力')
+  }
+  await waitForFileAccessRestore()
+  const { invoke } = await import('@tauri-apps/api/core')
+  return invoke('commit_legacy_mark_migration', {
+    path: toNativeFilePath(path), canonicalPath: candidate.canonicalPath, contentHash: candidate.contentHash, fileIdentity, requests, expectedMarkSnapshots,
+  })
+}
+
 export async function inspectWorkspaceRelinkCandidate(root: string, relativePath: string): Promise<ReadingRelinkCandidate> {
   if (!isTauri()) {
     const { UnsupportedCapabilityError } = await import('@/services/externalHttp')

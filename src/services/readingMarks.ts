@@ -327,11 +327,12 @@ function collectReadingMarkQuoteIndices(model: MarkdownPreviewModel, marks: Read
   return matches
 }
 
-function findReliableReadingMarkQuote(model: MarkdownPreviewModel, mark: ReadingMark, indices?: number[] | null): { from: number; to: number } | null {
-  if (!mark.anchor.quote) return null
+type ReadingMarkQuoteRange = { from: number; to: number }
+
+function findReadingMarkQuoteCandidates(model: MarkdownPreviewModel, quote: string, indices?: number[] | null): ReadingMarkQuoteRange[] | null {
+  if (!quote) return null
   const projection = getVisibleTextProjection(model)
   const visible = projection.text
-  const quote = mark.anchor.quote
   const sourceOffset = (index: number, end: boolean): number | null => {
     let low = 0
     let high = projection.parts.length
@@ -345,7 +346,7 @@ function findReliableReadingMarkQuote(model: MarkdownPreviewModel, mark: Reading
     const offset = index - part.projFrom + (end ? 1 : 0)
     return part.sourceBoundaries?.[offset] ?? part.srcFrom + offset
   }
-  const candidates: { from: number; to: number }[] = []
+  const candidates: ReadingMarkQuoteRange[] = []
   const positions = indices ?? (() => {
     const found: number[] = []
     for (let index = visible.indexOf(quote); index !== -1; index = visible.indexOf(quote, index + 1)) found.push(index)
@@ -357,14 +358,50 @@ function findReliableReadingMarkQuote(model: MarkdownPreviewModel, mark: Reading
     if (from === null || to === null || getMarkVisibleText(model, from, to) !== quote) return null
     candidates.push({ from, to })
   }
-  if (candidates.length === 1) return candidates[0]
-  const contextual = candidates.filter(({ from, to }) => {
+  return candidates
+}
+
+function matchReadingMarkQuoteCandidates(
+  model: MarkdownPreviewModel,
+  candidates: ReadingMarkQuoteRange[] | null,
+  anchors: ReadingMarkAnchor[],
+): Array<ReadingMarkQuoteRange | null> {
+  if (!candidates || candidates.length < 2) return anchors.map(() => candidates?.[0] ?? null)
+  // undefined means no match yet; null means more than one match.
+  const matches: Array<ReadingMarkQuoteRange | null | undefined> = Array(anchors.length).fill(undefined)
+  for (const candidate of candidates) {
+    const { from, to } = candidate
     const before = getMarkVisibleText(model, Math.max(0, from - 512), from)
     const after = getMarkVisibleText(model, to, Math.min(model.rawContent.length, to + 512))
-    return before.endsWith(mark.anchor.contextBefore) && after.startsWith(mark.anchor.contextAfter)
+    anchors.forEach(({ contextBefore, contextAfter }, index) => {
+      if (matches[index] !== null && before.endsWith(contextBefore) && after.startsWith(contextAfter)) {
+        matches[index] = matches[index] === undefined ? candidate : null
+      }
+    })
+  }
+  return matches.map((match) => match ?? null)
+}
+
+function findReliableReadingMarkQuote(model: MarkdownPreviewModel, mark: ReadingMark, indices?: number[] | null): ReadingMarkQuoteRange | null {
+  const candidates = findReadingMarkQuoteCandidates(model, mark.anchor.quote, indices)
+  return matchReadingMarkQuoteCandidates(model, candidates, [mark.anchor])[0]
+}
+
+/** Resolve in input order, sharing candidate and context extraction for identical quotes. */
+export function resolveReadingMarkAnchors(model: MarkdownPreviewModel, anchors: ReadingMarkAnchor[]): Array<ReadingMarkQuoteRange | null> {
+  const indicesByQuote = new Map<string, number[]>()
+  anchors.forEach(({ quote }, index) => {
+    const indices = indicesByQuote.get(quote)
+    if (indices) indices.push(index)
+    else indicesByQuote.set(quote, [index])
   })
-  const candidate = candidates.length === 1 ? candidates[0] : contextual.length === 1 ? contextual[0] : null
-  return candidate ? { from: candidate.from, to: candidate.to } : null
+  const results: Array<ReadingMarkQuoteRange | null> = Array(anchors.length).fill(null)
+  for (const [quote, indices] of indicesByQuote) {
+    const candidates = findReadingMarkQuoteCandidates(model, quote)
+    const matches = matchReadingMarkQuoteCandidates(model, candidates, indices.map((index) => anchors[index]))
+    indices.forEach((index, offset) => { results[index] = matches[offset] })
+  }
+  return results
 }
 
 export function resolveReadingMarkAnchor(model: MarkdownPreviewModel, mark: ReadingMark): { from: number; to: number } | null {

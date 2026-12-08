@@ -283,19 +283,6 @@ interface MdastPositioned {
 
 const remarkParser = remark().use(remarkGfm, MARKDOWN_GFM_OPTIONS).use(remarkMath)
 
-function precedingCodeLanguage(previous: MdastPositioned | undefined, node: MdastPositioned | undefined, source: string): string | undefined {
-  if (previous?.type !== 'paragraph' || node?.type !== 'code' || node.lang) return undefined
-  const start = previous.position?.start?.offset
-  const end = previous.position?.end?.offset
-  const codeStart = node.position?.start?.offset
-  if (start == null || end == null || codeStart == null) return undefined
-  const language = source.slice(start, end).trim()
-  if (!/^(?:js|javascript|jsx|ts|typescript|tsx|html|xml|css|scss|json|bash|shell|sh|python|py|java|c|cpp|csharp|cs|go|rust|sql|yaml|yml|markdown|md|php|ruby|swift|kotlin|dockerfile)$/i.test(language)) return undefined
-  if (!/^(?:\r?\n){2}$/.test(source.slice(end, codeStart))) return undefined
-  if (!/^(?: {0,3})(?:`{3,}|~{3,})[ \t]*(?:\r?\n|$)/.test(source.slice(codeStart))) return undefined
-  return language.toLowerCase()
-}
-
 const HTML_VOID_TAGS = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr'])
 
 interface HtmlTagToken {
@@ -442,14 +429,10 @@ export function createMarkdownPreviewModel(rawContent: string): MarkdownPreviewM
 
   let blockIndex = blocks.length
   const children = root.children ?? []
-  for (let childIndex = 0; childIndex < children.length; childIndex += 1) {
-    const node = children[childIndex]
-    if (precedingCodeLanguage(node, children[childIndex + 1], normalizedContent)) continue
-    const previous = children[childIndex - 1]
-    const precedingLanguage = precedingCodeLanguage(previous, node, normalizedContent)
-    const startOffset = precedingLanguage ? previous.position?.start?.offset : node.position?.start?.offset
+  for (const node of children) {
+    const startOffset = node.position?.start?.offset
     const endOffset = node.position?.end?.offset
-    const startLine = precedingLanguage ? previous.position?.start?.line : node.position?.start?.line
+    const startLine = node.position?.start?.line
     const endLine = node.position?.end?.line
     if (
       typeof startOffset !== 'number'
@@ -494,7 +477,7 @@ export function createMarkdownPreviewModel(rawContent: string): MarkdownPreviewM
     const rawStart = startOffset
     const rawEnd = endOffset
     const rawSource = rawContent.slice(rawStart, rawEnd)
-    const leadingColumns = ((precedingLanguage ? previous.position?.start?.column : node.position?.start?.column) ?? 1) - 1
+    const leadingColumns = (node.position?.start?.column ?? 1) - 1
     // Preserve parse-significant indentation without changing persisted block coordinates.
     const renderStart = leadingColumns > 0 && leadingColumns <= 3
       && /^ +$/.test(normalizedContent.slice(rawStart - leadingColumns, rawStart))
@@ -543,7 +526,7 @@ export function createMarkdownPreviewModel(rawContent: string): MarkdownPreviewM
     } else if (type === 'code' || type === 'mermaid' || type === 'echarts') {
       const value = node.value ?? normalizedContent.slice(startOffset, endOffset)
       block.codeMeta = {
-        lang: type === 'mermaid' || type === 'echarts' ? type : node.lang ?? precedingLanguage,
+        lang: type === 'mermaid' || type === 'echarts' ? type : node.lang ?? undefined,
         lines: countLines(value),
       }
     } else if (type === 'table') {

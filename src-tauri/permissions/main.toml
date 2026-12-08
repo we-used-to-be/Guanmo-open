@@ -63,6 +63,8 @@ commands.allow = [
   "read_relink_snapshot",
   "commit_reading_relink",
   "commit_reading_relink_batch",
+  "commit_legacy_mark_migration",
+  "inspect_legacy_mark_candidate",
   "commit_workspace_relink",
   "set_reading_artifact_organization",
   "save_reading_artifact_category",

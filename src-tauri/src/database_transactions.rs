@@ -2526,6 +2526,137 @@ pub struct RelinkRequest {
     projection: Option<serde_json::Value>,
 }
 
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LegacyMarkMigrationRequest {
+    id: String,
+    expected_snapshot: String,
+    anchor: ReadingMarkAnchorInput,
+}
+
+#[tauri::command]
+pub async fn commit_legacy_mark_migration(
+    app: AppHandle,
+    path: String,
+    canonical_path: String,
+    content_hash: String,
+    file_identity: String,
+    requests: Vec<LegacyMarkMigrationRequest>,
+    expected_mark_snapshots: Vec<String>,
+) -> Result<usize, String> {
+    if requests.is_empty() {
+        return Err("没有可迁移的批注".into());
+    }
+    let (candidate, guard) = crate::open_relink_candidate(&app, &path)?;
+    if candidate.canonical_path != canonical_path
+        || candidate.content_hash != content_hash
+        || crate::workspace_file_identity(&guard).as_deref() != Some(file_identity.as_str())
+    {
+        return Err("文件已变化，请重新核对".into());
+    }
+    let pool = open_write_pool(database_path(&app)?).await?;
+    let result =
+        run_legacy_mark_migration(&pool, &candidate, requests, expected_mark_snapshots).await;
+    drop(guard);
+    result
+}
+
+async fn run_legacy_mark_migration(
+    pool: &SqlitePool,
+    candidate: &crate::RelinkCandidate,
+    requests: Vec<LegacyMarkMigrationRequest>,
+    expected_mark_snapshots: Vec<String>,
+) -> Result<usize, String> {
+    if requests.is_empty() {
+        return Err("没有可迁移的批注".into());
+    }
+    let mut transaction = pool.begin().await.map_err(|error| error.to_string())?;
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM reading_marks WHERE document_id = ?")
+        .bind(relink_document_id(&candidate.display_path))
+        .fetch_one(&mut *transaction)
+        .await
+        .map_err(|error| error.to_string())?;
+    if count as usize != expected_mark_snapshots.len() {
+        return Err("文件批注已变化，请重新核对".into());
+    }
+    let mut expected_ids = std::collections::HashSet::new();
+    for expected in &expected_mark_snapshots {
+        let row: serde_json::Value =
+            serde_json::from_str(expected).map_err(|error| error.to_string())?;
+        let id = row
+            .get("id")
+            .and_then(|value| value.as_str())
+            .ok_or("批注快照无效")?;
+        if !expected_ids.insert(id.to_owned()) {
+            return Err("批注快照重复".into());
+        }
+        let current: Option<String> = sqlx::query_scalar(RELINK_MARK_SNAPSHOT)
+            .bind(id)
+            .fetch_optional(&mut *transaction)
+            .await
+            .map_err(|error| error.to_string())?;
+        if current.as_deref() != Some(expected.as_str())
+            || row.get("document_id").and_then(|value| value.as_str())
+                != Some(relink_document_id(&candidate.display_path).as_str())
+        {
+            return Err("文件批注已变化，请重新核对".into());
+        }
+    }
+    let mut ids = std::collections::HashSet::new();
+    for request in &requests {
+        if !expected_ids.contains(&request.id) {
+            return Err("批注快照不完整，请重新核对".into());
+        }
+        if !ids.insert(&request.id) {
+            return Err("批注重复，请重新核对".into());
+        }
+        let snapshot: Option<String> = sqlx::query_scalar(RELINK_MARK_SNAPSHOT)
+            .bind(&request.id)
+            .fetch_optional(&mut *transaction)
+            .await
+            .map_err(|error| error.to_string())?;
+        if snapshot.as_deref() != Some(request.expected_snapshot.as_str()) {
+            return Err("批注已变化，请重新核对".into());
+        }
+        let old: serde_json::Value =
+            serde_json::from_str(&request.expected_snapshot).map_err(|error| error.to_string())?;
+        let anchor = &request.anchor;
+        if old.get("document_id").and_then(|v| v.as_str())
+            != Some(relink_document_id(&candidate.display_path).as_str())
+            || old
+                .get("document_path")
+                .and_then(|v| v.as_str())
+                .map(normalize_relink_path)
+                != Some(normalize_relink_path(&candidate.display_path))
+            || old.get("quote").and_then(|v| v.as_str()) != Some(anchor.quote.as_str())
+            || old.get("start_offset").and_then(|v| v.as_i64()) != Some(anchor.start_offset)
+            || old.get("end_offset").and_then(|v| v.as_i64()) != Some(anchor.end_offset)
+            || anchor.quote.is_empty()
+            || anchor.start_offset < 0
+            || anchor.end_offset <= anchor.start_offset
+            || anchor.end_offset as usize > candidate.content.encode_utf16().count()
+            || anchor.range.start_offset < 0
+            || anchor.range.end_offset < 0
+        {
+            return Err("批注锚点或来源无效".into());
+        }
+    }
+    for request in &requests {
+        let anchor = &request.anchor;
+        sqlx::query("UPDATE reading_marks SET start_block_id=?, start_block_offset=?, end_block_id=?, end_block_offset=?, start_offset=?, end_offset=?, context_before=?, context_after=? WHERE id=?")
+            .bind(&anchor.range.start_block_id).bind(anchor.range.start_offset)
+            .bind(&anchor.range.end_block_id).bind(anchor.range.end_offset)
+            .bind(anchor.start_offset).bind(anchor.end_offset)
+            .bind(&anchor.context_before).bind(&anchor.context_after).bind(&request.id)
+            .execute(&mut *transaction).await.map_err(|error| error.to_string())?;
+    }
+    transaction
+        .commit()
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok(requests.len())
+}
+
 fn normalize_relink_path(path: &str) -> String {
     let mut normalized = path.trim().replace('\\', "/").to_lowercase();
     if let Some(rest) = normalized.strip_prefix("//?/unc/") {
@@ -3378,6 +3509,120 @@ mod tests {
             .fetch_one(&pool).await.unwrap();
         assert_eq!(result, ("new".into(), "archived".into()));
         assert!(run_replace_chat_answer(&pool, request()).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn legacy_mark_migration_rolls_back_when_a_write_fails() {
+        let pool = test_pool().await;
+        for id in ["m1", "m2"] {
+            sqlx::query("INSERT INTO reading_marks VALUES (?, 'path:c:/file.md', 'C:/file.md', 'annotation', 'old', 0, 'old', 2, 0, 2, 'ab', '', '', 'pink', 'note', 123, 456)")
+                .bind(id).execute(&pool).await.unwrap();
+        }
+        let candidate = crate::RelinkCandidate {
+            canonical_path: "C:/file.md".into(),
+            display_path: "C:/file.md".into(),
+            content: "ab".into(),
+            content_hash: "hash".into(),
+        };
+        let mut requests = Vec::new();
+        for id in ["m1", "m2"] {
+            let snapshot: String = sqlx::query_scalar(RELINK_MARK_SNAPSHOT)
+                .bind(id)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+            requests.push(LegacyMarkMigrationRequest {
+                id: id.into(),
+                expected_snapshot: snapshot,
+                anchor: ReadingMarkAnchorInput {
+                    range: ReadingMarkRangeInput {
+                        start_block_id: "new".into(),
+                        start_offset: 0,
+                        end_block_id: "new".into(),
+                        end_offset: 2,
+                    },
+                    start_offset: 0,
+                    end_offset: 2,
+                    quote: "ab".into(),
+                    context_before: String::new(),
+                    context_after: String::new(),
+                },
+            });
+        }
+        let snapshots: Vec<String> = requests
+            .iter()
+            .map(|request| request.expected_snapshot.clone())
+            .collect();
+        sqlx::query("INSERT INTO reading_marks VALUES ('m3', 'path:c:/file.md', 'C:/file.md', 'annotation', 'old', 0, 'old', 2, 0, 2, 'ab', '', '', 'pink', 'note', 123, 456)")
+            .execute(&pool).await.unwrap();
+        assert!(
+            run_legacy_mark_migration(&pool, &candidate, requests.clone(), snapshots.clone())
+                .await
+                .is_err()
+        );
+        let original: String =
+            sqlx::query_scalar("SELECT start_block_id FROM reading_marks WHERE id='m1'")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(original, "old");
+        sqlx::query("DELETE FROM reading_marks WHERE id='m3'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let mut stale = requests.clone();
+        stale[1].expected_snapshot = "{}".into();
+        assert!(
+            run_legacy_mark_migration(&pool, &candidate, stale, snapshots.clone())
+                .await
+                .is_err()
+        );
+        let unchanged: Vec<String> =
+            sqlx::query_scalar("SELECT start_block_id FROM reading_marks ORDER BY id")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        assert_eq!(unchanged, vec!["old", "old"]);
+        sqlx::query("CREATE TRIGGER reject_second BEFORE UPDATE ON reading_marks WHEN NEW.id = 'm2' BEGIN SELECT RAISE(ABORT, 'fail'); END").execute(&pool).await.unwrap();
+        assert!(
+            run_legacy_mark_migration(&pool, &candidate, requests.clone(), snapshots.clone())
+                .await
+                .is_err()
+        );
+        let blocks: Vec<String> =
+            sqlx::query_scalar("SELECT start_block_id FROM reading_marks ORDER BY id")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        assert_eq!(blocks, vec!["old", "old"]);
+        sqlx::query("DROP TRIGGER reject_second")
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(
+            run_legacy_mark_migration(&pool, &candidate, requests.clone(), snapshots.clone())
+                .await
+                .unwrap(),
+            2
+        );
+        let values: Vec<(String, String, i64)> = sqlx::query_as(
+            "SELECT start_block_id, note, updated_at FROM reading_marks ORDER BY id",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            values,
+            vec![
+                ("new".into(), "note".into(), 456),
+                ("new".into(), "note".into(), 456)
+            ]
+        );
+        assert!(
+            run_legacy_mark_migration(&pool, &candidate, requests, snapshots)
+                .await
+                .is_err()
+        );
     }
 
     #[tokio::test]
