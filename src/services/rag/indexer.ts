@@ -11,7 +11,7 @@ import { normalizeFilePath } from '@/services/pathIdentity'
 const MARKDOWN_EXTENSIONS = new Set(['md', 'markdown', 'mdx'])
 const DEFAULT_INDEX_DELAY = 1200
 const AUTO_INDEX_MAX_CONTENT_LENGTH = 100_000
-const pendingIndexTimers = new Map<string, ReturnType<typeof setTimeout>>()
+const pendingIndexTimers = new Map<string, { filePath: string; timer: ReturnType<typeof setTimeout> }>()
 type AutomaticIndexRequest = { filePath: string; title: string; content: string }
 const pendingAutomaticIndexes = new Map<string, { latest: AutomaticIndexRequest | null }>()
 
@@ -173,18 +173,19 @@ export function scheduleMarkdownDocumentIndex(
   const settings = useSettingsStore.getState()
   if (!settings.knowledge.autoIndexEnabled) return false
 
-  const existingTimer = pendingIndexTimers.get(filePath)
-  if (existingTimer) {
-    clearTimeout(existingTimer)
+  const key = normalizeFilePath(filePath)
+  const existing = pendingIndexTimers.get(key)
+  if (existing) {
+    clearTimeout(existing.timer)
   }
 
   const timer = setTimeout(() => {
-    pendingIndexTimers.delete(filePath)
+    pendingIndexTimers.delete(key)
     if (!useSettingsStore.getState().knowledge.autoIndexEnabled) return
     enqueueLatestAutomaticIndex({ filePath, title, content })
   }, Math.max(0, delay))
 
-  pendingIndexTimers.set(filePath, timer)
+  pendingIndexTimers.set(key, { filePath, timer })
   return true
 }
 
@@ -196,11 +197,10 @@ export function cancelPendingIndexTimers(filePaths: string | string[]): void {
   const paths = Array.isArray(filePaths) ? filePaths : [filePaths]
   for (const filePath of paths) {
     const key = normalizeFilePath(filePath)
-    for (const [timerPath, timer] of pendingIndexTimers) {
-      if (normalizeFilePath(timerPath) === key) {
-        clearTimeout(timer)
-        pendingIndexTimers.delete(timerPath)
-      }
+    const pendingTimer = pendingIndexTimers.get(key)
+    if (pendingTimer) {
+      clearTimeout(pendingTimer.timer)
+      pendingIndexTimers.delete(key)
     }
     const automaticIndex = pendingAutomaticIndexes.get(key)
     if (automaticIndex) {
@@ -214,12 +214,12 @@ export function cancelPendingIndexTimers(filePaths: string | string[]): void {
  * 获取所有待执行索引定时器的路径。
  */
 export function getPendingIndexTimerPaths(): string[] {
-  return [...pendingIndexTimers.keys()]
+  return Array.from(pendingIndexTimers.values(), ({ filePath }) => filePath)
 }
 
 useSettingsStore.subscribe((state, previousState) => {
   if (previousState.knowledge.autoIndexEnabled && !state.knowledge.autoIndexEnabled) {
-    cancelPendingIndexTimers([...getPendingIndexTimerPaths(), ...pendingAutomaticIndexes.keys()])
+    cancelPendingIndexTimers([...pendingIndexTimers.keys(), ...pendingAutomaticIndexes.keys()])
   }
 })
 

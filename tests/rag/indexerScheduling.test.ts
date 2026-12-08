@@ -114,6 +114,35 @@ describe('automatic Markdown indexing schedule', () => {
     expect(getPendingIndexTimerPaths()).toEqual([])
   })
 
+  it('同一 Windows 路径的较晚到期旧快照不覆盖新快照', async () => {
+    const latestPath = 'd:/anonymous/alias.md'
+    const otherPath = 'D:/anonymous/other.md'
+    scheduleMarkdownDocumentIndex(String.raw`D:\ANONYMOUS\Alias.md`, 'old', 'old snapshot', 5000)
+    scheduleMarkdownDocumentIndex(otherPath, 'other', 'other snapshot', 2000)
+    scheduleMarkdownDocumentIndex(latestPath, 'latest', 'latest snapshot', 1200)
+
+    await vi.advanceTimersByTimeAsync(5000)
+
+    expect(vi.mocked(ingestDocument).mock.calls).toEqual([
+      [latestPath, 'latest', 'latest snapshot'],
+      [otherPath, 'other', 'other snapshot'],
+    ])
+    expect(getPendingIndexTimerPaths()).toEqual([])
+  })
+
+  it('显示最后调度的原始路径，允许通过同一文件的其他写法取消', async () => {
+    const latestPath = 'D:/anonymous/alias.md'
+    scheduleMarkdownDocumentIndex(String.raw`D:\ANONYMOUS\Alias.md`, 'old', 'old snapshot')
+    scheduleMarkdownDocumentIndex(latestPath, 'latest', 'latest snapshot')
+    expect(getPendingIndexTimerPaths()).toEqual([latestPath])
+
+    cancelPendingIndexTimers('d:/ANONYMOUS/ALIAS.MD')
+    await vi.advanceTimersByTimeAsync(1200)
+
+    expect(ingestDocument).not.toHaveBeenCalled()
+    expect(getPendingIndexTimerPaths()).toEqual([])
+  })
+
   it('运行中的版本完成后只索引最新的待处理自动版本', async () => {
     let finishFirst!: (value: typeof unchanged) => void
     const first = new Promise<typeof unchanged>((resolve) => { finishFirst = resolve })
