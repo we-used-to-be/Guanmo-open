@@ -72,7 +72,7 @@ export function LegacyMarkMigrationEntry() {
   return (
     <div className="py-2 space-y-2">
       <div className="flex items-center justify-between gap-4">
-        <div><p className="text-body text-gm-text">迁移 v1.13.0 批注</p><p className="text-caption text-gm-text-tertiary">选择 Markdown 文件，核对受影响的旧批注。</p></div>
+        <div><p className="text-body text-gm-text">迁移 v1.13.0 批注</p><p className="text-caption text-gm-text-tertiary">选择 Markdown 文件，核对受影响的旧批注。正常情况下无需理会。</p></div>
         <Button type="default" size="small" loading={busy} onClick={selectFile}>选择文件</Button>
       </div>
       {preview && <div className="text-caption text-gm-text-secondary space-y-2">
