@@ -95,7 +95,7 @@ pub(crate) fn inner_size(target_outer: PhysicalRect, frame: FrameInsets) -> (u32
     )
 }
 
-/// 在启动恢复后调用一次：主窗口未最大化且未最小化时，把它约束到所在显示器的工作区。
+/// 在启动恢复后调用一次，把主窗口约束到所在显示器的工作区。
 ///
 /// 任何一步失败都保持窗口现状，不影响启动。
 pub(crate) fn ensure_main_window_within_work_area<R: Runtime>(window: &WebviewWindow<R>) {
@@ -104,7 +104,14 @@ pub(crate) fn ensure_main_window_within_work_area<R: Runtime>(window: &WebviewWi
     }
 
     let result = (|| -> tauri::Result<bool> {
-        if window.is_maximized()? || window.is_minimized()? {
+        if window.is_minimized()? {
+            return Ok(false);
+        }
+        if window.is_maximized()? {
+            #[cfg(windows)]
+            if let Err(err) = fit_maximized_restore_rect(window) {
+                eprintln!("failed to adjust maximized window restore rectangle: {err}");
+            }
             return Ok(false);
         }
         let Some(monitor) = window.current_monitor()? else {
@@ -132,6 +139,61 @@ pub(crate) fn ensure_main_window_within_work_area<R: Runtime>(window: &WebviewWi
         Ok(false) => {}
         Err(err) => eprintln!("failed to keep the main window inside the monitor work area: {err}"),
     }
+}
+
+#[cfg(windows)]
+fn fit_maximized_restore_rect<R: Runtime>(window: &WebviewWindow<R>) -> Result<(), String> {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetWindowPlacement, SetWindowPlacement, SW_HIDE, WINDOWPLACEMENT,
+    };
+
+    let monitor = window.current_monitor().map_err(|err| err.to_string())?;
+    let Some(monitor) = monitor else {
+        return Ok(());
+    };
+    let hwnd = window.hwnd().map_err(|err| err.to_string())?;
+    let mut placement = WINDOWPLACEMENT {
+        length: std::mem::size_of::<WINDOWPLACEMENT>() as u32,
+        ..Default::default()
+    };
+    unsafe { GetWindowPlacement(hwnd, &mut placement) }.map_err(|err| err.to_string())?;
+
+    // WINDOWPLACEMENT 使用工作区坐标，换算到当前显示器的物理屏幕坐标。
+    let work = monitor.work_area();
+    let offset_x = i64::from(work.position.x) - i64::from(monitor.position().x);
+    let offset_y = i64::from(work.position.y) - i64::from(monitor.position().y);
+    let normal = placement.rcNormalPosition;
+    let x = i32::try_from(i64::from(normal.left) + offset_x).map_err(|err| err.to_string())?;
+    let y = i32::try_from(i64::from(normal.top) + offset_y).map_err(|err| err.to_string())?;
+    let width = u32::try_from(i64::from(normal.right) - i64::from(normal.left))
+        .map_err(|err| err.to_string())?;
+    let height = u32::try_from(i64::from(normal.bottom) - i64::from(normal.top))
+        .map_err(|err| err.to_string())?;
+    let Some(target) = fit_into_work_area(
+        PhysicalRect {
+            x,
+            y,
+            width,
+            height,
+        },
+        rect(work.position, work.size),
+    ) else {
+        return Ok(());
+    };
+    placement.rcNormalPosition.left =
+        i32::try_from(i64::from(target.x) - offset_x).map_err(|err| err.to_string())?;
+    placement.rcNormalPosition.top =
+        i32::try_from(i64::from(target.y) - offset_y).map_err(|err| err.to_string())?;
+    placement.rcNormalPosition.right =
+        i32::try_from(i64::from(placement.rcNormalPosition.left) + i64::from(target.width))
+            .map_err(|err| err.to_string())?;
+    placement.rcNormalPosition.bottom =
+        i32::try_from(i64::from(placement.rcNormalPosition.top) + i64::from(target.height))
+            .map_err(|err| err.to_string())?;
+    // 保持隐藏，SW_HIDE 不会清除已经最大化的窗口状态。
+    placement.showCmd = SW_HIDE.0 as u32;
+    unsafe { SetWindowPlacement(hwnd, &placement) }.map_err(|err| err.to_string())?;
+    Ok(())
 }
 
 fn rect(position: PhysicalPosition<i32>, size: PhysicalSize<u32>) -> PhysicalRect {
