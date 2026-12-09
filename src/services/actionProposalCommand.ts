@@ -94,6 +94,7 @@ export async function executeActionProposalCommand(proposal: ActionProposal): Pr
   if (proposal.version !== 1) throw new Error('行动提案版本不受支持')
   if (proposal.status !== 'executing') throw new Error('行动提案不在可执行状态')
   if (Date.now() > proposal.expiresAt) throw new Error('行动提案已过期')
+  if (proposal.kind === 'create_markdown_note' || proposal.kind === 'save_reading_artifact') throw new Error('旧保存提案已停用，请使用回复下方的保存按钮。')
   const executor = actionExecutors.get(proposal.kind)
   if (!executor) throw new Error('行动执行器尚未注册')
   return executor(proposal, findSourceMessage(proposal))

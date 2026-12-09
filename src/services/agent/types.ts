@@ -106,7 +106,7 @@ export interface AgentRunRequest {
   candidateToolNames?: readonly string[]
   hasPrefetchedMemoryLookup?: boolean
   prefetchedMemory?: { query: string; result: string; topK: number; categories?: readonly string[]; sources?: ChatMessageSource[] }
-  hasFileReadingEvidence?: boolean
+  fullFileReceipts?: readonly import('@/services/contextBuilder').AttachedFileReceipt[]
   preferFileEvidence?: boolean
   signal?: AbortSignal
   temperature?: number
@@ -115,6 +115,7 @@ export interface AgentRunRequest {
   requiredCapabilities?: readonly Capability[]
   untrustedContext?: string
   customPreferencePrompt?: string
+  reasoningMode?: 'off' | 'on'
   streamEnabled?: boolean
   routingDecision?: RoutingDecision
   /** 开发模式诊断关联 ID，生产环境为空且不影响执行。 */
@@ -149,7 +150,7 @@ export type RoutingReasonCode =
  * 统一路由决策对象。
  *
  * 一次用户请求只产生一个 RoutingDecision，由 useAiChat 提供 AppContext
- * 后调用 makeRoutingDecision 生成，executor 直接消费，不再重复执行意图检测。
+ * 后调用 buildChatTurn 生成，executor 消费本轮快照并在执行时复核，历史分流字段仅为读取旧记录兼容。
  */
 export interface RoutingDecision {
   /** Reuse this turn's rule evidence; never score a semantic result again. */

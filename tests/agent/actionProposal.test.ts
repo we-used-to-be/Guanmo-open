@@ -36,15 +36,16 @@ vi.mock('@/services/database/persistence', async (importOriginal) => {
 
 function makeProposal(now = Date.now()): ActionProposal {
   const pending = decodePendingAction(JSON.parse(buildPendingActionResult(
-    'create_markdown_note',
-    { title: '阅读笔记', content: '正文' },
-    { title: '新建 Markdown 阅读笔记', target: '由系统保存对话框选择', preview: '阅读笔记\n正文' },
+    'create_reading_reminder',
+    { title: '阅读笔记', dueAt: '2099-08-11T07:00:00Z', timezone:'Asia/Shanghai' },
+    { title: '创建阅读提醒', target: '2099', preview: '阅读笔记' },
   )))!
   return createActionProposal(pending, { id: 'action-1', messageId: 'assistant-1', now })
 }
 
 describe('Agent 行动安全底座', () => {
   beforeEach(() => {
+    saveMemory.mockClear()
     registerBuiltinTools()
     executeActionProposalCommand.mockReset()
     executeReadingReminderCommand.mockReset()
@@ -95,16 +96,11 @@ describe('Agent 行动安全底座', () => {
   })
 
   it('高层工具只返回待确认提案，不直接执行副作用', async () => {
-    const raw = await getTool('propose_save_reading_artifact')!.execute({
-      artifactType: 'summary',
-      title: '匿名摘要',
-      content: '摘要正文',
-    })
-    expect(decodePendingAction(JSON.parse(raw))).toMatchObject({
-      kind: 'save_reading_artifact',
-      effect: 'write_local',
-      payload: { artifactType: 'summary', title: '匿名摘要', content: '摘要正文' },
-    })
+    expect(getTool('propose_save_reading_artifact')).toBeUndefined()
+    expect(getTool('propose_create_markdown_note')).toBeUndefined()
+    const raw = await getTool('save_memory')!.execute({ content:'喜欢短文', category:'preference' })
+    expect(decodePendingAction(JSON.parse(raw))?.kind).toBe('save_memory')
+    expect(saveMemory).not.toHaveBeenCalled()
   })
 
   it('提醒工具返回需要确认的行动提案', async () => {
@@ -112,12 +108,12 @@ describe('Agent 行动安全底座', () => {
     expect(tool.parameters.find((parameter) => parameter.name === 'timezone')?.required).toBe(false)
     const raw = await tool.execute({
       title: '继续阅读',
-      dueAt: '2099-08-11T15:00:00',
+      dueAt: '2099-08-11T15:00:00+08:00',
     })
     expect(decodePendingAction(JSON.parse(raw))).toMatchObject({
       kind: 'create_reading_reminder',
       effect: 'schedule',
-      payload: { title: '继续阅读', dueAt: new Date('2099-08-11T15:00:00').toISOString() },
+      payload: { title: '继续阅读', dueAt: new Date('2099-08-11T15:00:00+08:00').toISOString() },
     })
   })
 
@@ -192,13 +188,13 @@ describe('Agent 行动安全底座', () => {
     useChatStore.setState({
       messages: [{ id: 'assistant-1', role: 'assistant', content: '确认', actionProposal: proposal }],
     })
-    executeActionProposalCommand.mockResolvedValue({ status: 'completed' })
+    executeReadingReminderCommand.mockResolvedValue({ status: 'completed' })
 
     const { confirmActionProposalCommand } = await import('@/services/actionProposalCommand')
     await confirmActionProposalCommand(proposal.id)
     await confirmActionProposalCommand(proposal.id)
 
-    expect(executeActionProposalCommand).toHaveBeenCalledTimes(1)
+    expect(executeReadingReminderCommand).toHaveBeenCalledTimes(1)
     expect(useChatStore.getState().messages[0].actionProposal?.status).toBe('completed')
   })
 
@@ -211,7 +207,7 @@ describe('Agent 行动安全底座', () => {
     const { confirmActionProposalCommand } = await import('@/services/actionProposalCommand')
     await confirmActionProposalCommand(proposal.id)
 
-    expect(executeActionProposalCommand).not.toHaveBeenCalled()
+    expect(executeReadingReminderCommand).not.toHaveBeenCalled()
     expect(useChatStore.getState().messages[0].actionProposal).toMatchObject({
       status: 'expired',
       errorCategory: 'expired',
@@ -223,7 +219,7 @@ describe('Agent 行动安全底座', () => {
     useChatStore.setState({
       messages: [{ id: 'assistant-1', role: 'assistant', content: '确认', actionProposal: proposal }],
     })
-    executeActionProposalCommand.mockRejectedValue(new Error('来源消息已变化'))
+    executeReadingReminderCommand.mockRejectedValue(new Error('来源消息已变化'))
 
     const { confirmActionProposalCommand } = await import('@/services/actionProposalCommand')
     await confirmActionProposalCommand(proposal.id)

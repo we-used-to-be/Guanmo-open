@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { buildAgentFinalAnswerMessages } from '@/services/aiChatMessages'
-import { makeRoutingDecision } from '@/services/agent/routingService'
+import { makeRoutingDecision } from '../fixtures/legacy-router/routingService'
 import {
   buildAgentRunRequest,
   buildEditTargets,

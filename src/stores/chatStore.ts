@@ -403,7 +403,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
   createUndoPendingEdit: (editId) => set((s) => {
     const targetMessage = s.messages.find((msg) => msg.editConfirmation?.id === editId)
     const edit = targetMessage?.editConfirmation
-    if (!edit || edit.status !== 'applied') return s
+    if (!edit || edit.status !== 'applied' || !edit.appliedInline) return s
 
     const undoId = `undo-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
     const undoMessageId = `assistant-${undoId}`
@@ -414,6 +414,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       oldText: edit.newText,
       newText: edit.oldText,
       replaceWholeDocument: edit.replaceWholeDocument,
+      undoOf: edit.id,
       appliedInline: undefined,
       changeSummary: `撤销修改：将恢复 ${edit.oldText.length} 字符的原文`,
       status: 'pending',

@@ -37,7 +37,7 @@
         "build:desktop": "tsc -b && vite build --mode desktop && node scripts/bundle-budget-check.mjs --mode desktop",
         "build:desktop:debug-bridge": "tsc -b && vite build --mode desktop-debug-bridge && node scripts/bundle-budget-check.mjs --mode desktop-debug-bridge",
         "test:agent-parser": "node scripts/run-agent-parser-check.mjs",
-        "test:routing-matrix": "vitest run tests/agent/routingMatrix.test.ts",
+        "test:routing-matrix": "vitest run tests/agent/unifiedChatCatalog.test.ts tests/agent/routerV2.chat.test.tsx tests/agent/routingMatrix.test.ts",
         "test:reading-quality": "vitest run tests/agent/readingQuality.test.tsx",
         "test:assistant-export": "vitest run tests/agent/assistantMessageExport.test.ts",
         "test:reading-artifacts": "vitest run tests/agent/readingArtifacts.test.ts",

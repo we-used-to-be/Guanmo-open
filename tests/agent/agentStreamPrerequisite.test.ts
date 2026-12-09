@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import type { AiProvider, ChatRequest, ChatResponse, StreamChunk } from '@/services/ai/types'
-import { makeRoutingDecision } from '@/services/agent/routingService'
+import { buildChatTurn } from '@/services/agent/chatTurn'
+import { currentToolEligibilityContext } from '@/services/agent/toolEligibilityContext'
 import { setAgentScopeContext } from '@/services/aiScope'
 import { initAgent, runAgent } from '@/services/agent/executor'
 import { registerTool } from '@/services/agent/toolRegistry'
@@ -33,8 +34,6 @@ afterEach(() => setAgentScopeContext(null))
 it('补读必需选区上下文前不流出模型的临时答复', async () => {
   initAgent()
   const query = '结合前后文检索知识库相关内容'
-  const decision = makeRoutingDecision(query, { hasSelection: true, hasContextTags: true })
-  expect(decision.required).toEqual(expect.arrayContaining(['knowledge', 'selection_context']))
 
   registerTool({
     name: 'search_knowledge', description: '匿名知识库检索',
@@ -55,9 +54,11 @@ it('补读必需选区上下文前不流出模型的临时答复', async () => {
     ] }),
   })
   setAgentScopeContext({
-    contextTags: [{ id: 'selection-1', type: 'selection', title: '匿名选区', filePath: 'C:\\Temp\\anonymous.md', content: '选区', preview: '选区', selectionFrom: 0, selectionTo: 2 }],
+    contextTags: [{ id: 'selection-1', type: 'selection', title: '匿名选区', filePath: 'C:\\Temp\\anonymous.md', content: '选区', preview: '选区', selectionDocumentVersion: 'fixture-v1', selectionFrom: 0, selectionTo: 2 }],
     editTargets: [{ id: 'edit-target-1', type: 'selection', title: '匿名选区', filePath: 'C:\\Temp\\anonymous.md', selectionFrom: 0, selectionTo: 2 }],
   })
+  const decision = buildChatTurn(query,currentToolEligibilityContext(query),[],'selection')
+  expect(decision.required).toEqual(expect.arrayContaining(['knowledge', 'selection_context']))
   responses.push(
     [{ content: '', done: true, toolCallDeltas: [{ index: 0, name: 'search_knowledge', arguments: '{"query":"匿名"}' }] }],
     [{ content: '临时答复', done: false }, { content: '，尚未读取选区', done: true }],
@@ -69,7 +70,7 @@ it('补读必需选区上下文前不流出模型的临时答复', async () => {
     onStreamContent: content => visible.push(content),
   })
 
-  expect(result.reason).toBe('completed')
+  expect(result.reason,JSON.stringify(result.steps)).toBe('completed')
   expect(result.answer).toBe('最终答复')
   expect(result.steps.some(step => step.type === 'action' && step.content === '补调工具: read_selection_context')).toBe(true)
   expect(visible).toEqual(['最终答复'])

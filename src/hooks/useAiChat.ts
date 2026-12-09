@@ -1,13 +1,16 @@
+import { createSourceReferenceRegistry } from '@/services/ai/sourceReferences'
+import { streamDirectChat as streamReadOnlyRetry } from '@/services/agent/directChat'
+import { buildChatTurn } from '@/services/agent/chatTurn'
+import { resolveNamedFolderFiles } from '@/services/agent/chatCatalog'
 import { hasApiCredential } from '@/services/apiConnection'
 import { useCallback, useRef } from 'react'
 import { useChatStore } from '@/stores/chatStore'
 import { useEditorStore } from '@/stores/editorStore'
 import { useSettingsStore } from '@/stores/settingsStore'
-import { getAiClient, getEmbeddingClient, getEmbeddingConfig, initAiClient, initEmbeddingClient, isAiReady, isEmbeddingReady, isLocalApi } from '@/services/ai/aiClient'
+import { getAiClient, getEmbeddingConfig, initAiClient, initEmbeddingClient, isAiReady, isEmbeddingReady, isLocalApi } from '@/services/ai/aiClient'
 import { SYSTEM_TEMPERATURE } from '@/services/ai/types'
 import { initAgent, runAgent } from '@/services/agent'
 import type { AgentRunRequest, AgentStep, AgentTaskContext } from '@/services/agent/types'
-import { annotateMemoryContext, registerSourceReferences, createSourceReferenceRegistry, type SourceReferenceRegistry } from '@/services/ai/sourceReferences'
 import { invoke } from '@tauri-apps/api/core'
 import { executeTool, prepareAgentToolResultForModel } from '@/services/agent/executor'
 import { useReadingArtifactsStore } from '@/stores/readingArtifactsStore'
@@ -17,14 +20,12 @@ import { matchesSelectionText, type ContextTag } from '@/types/contextTag'
 import type { ChatMessage } from '@/services/ai/types'
 import { readMarkdownFileForOpen, readRememberedMarkdownFileForOpen } from '@/services/markdownFileOpenPolicy'
 import { isSameFilePath } from '@/services/pathIdentity'
-import { setAgentScopeContext } from '@/services/aiScope'
-import { isExplicitFullFileReadIntent } from '@/services/agent/intentDetector'
-import { resolveDirectRagSources, searchScopedKnowledge, shouldTriggerScopedRag, streamFinalAnswer } from '@/services/aiChatFlow'
-import { buildAgentFinalAnswerMessages, buildChatMessageTags, buildMessagesForModel, buildSupplementalAiContext, countRagSourcesInContext, createContextMeta, createUserChatMessage, resolveAiAnswerMode } from '@/services/aiChatMessages'
+import { getAgentScopeContext, setAgentScopeContext } from '@/services/aiScope'
+import { resolveDirectRagSources, streamFinalAnswer } from '@/services/aiChatFlow'
+import { buildAgentFinalAnswerMessages, buildChatMessageTags, buildMessagesForModel, createContextMeta, createUserChatMessage } from '@/services/aiChatMessages'
 import { prepareCompressedChatHistory } from '@/services/aiChatSummary'
 import { captureDocumentAnchors } from '@/services/aiChatDocumentAnchors'
 import { hideLikelyToolJsonPrefix, parseInlineSelectionEditBlock, stripToolCallJson } from '@/services/agent/toolCallParser'
-import { buildMemoryContextWithSources, isPersonalizedRewriteMemoryIntent, loadMemorySourceContext, searchMemories } from '@/services/memory/memoryService'
 import { scheduleGlobalWindowExtraction, setWindowSchedulerForegroundBusy } from '@/services/memory/memoryWindowScheduler'
 import { persistGlobalMemoryMessage } from '@/services/memory/memoryIntake'
 import { loadEarlyChatMessages, persistChatMessage } from '@/services/database/persistence'
@@ -36,15 +37,11 @@ import { isWebRuntime } from '@/services/runtimeCapabilities'
 import { encodeChatMessageMetadata } from '@/stores/chatStore'
 import { singletonManager, SINGLETON_IDS } from '@/services/singletonPromise'
 import { promoteTask } from '@/services/idleScheduler'
-import { prepareConversationContext, prepareConversationRouting } from '@/services/agent/conversationRequest'
-import { buildAgentRunRequest, buildEditTargets, buildRoutingAppContext } from '@/services/agent/requestBuilder'
+import { prepareConversationContext } from '@/services/agent/conversationRequest'
+import { buildAgentRunRequest, buildEditTargets } from '@/services/agent/requestBuilder'
 import { resolveRouterConfig } from '@/services/agent/routerConfig'
-import { resolveSemanticRouting, semanticRoutingTriggers } from '@/services/agent/semanticRouter'
 import { routingModelChat } from '@/services/agent/routingModel'
-import { qualifyAgentCoreReadTools, qualifyCandidates, qualifyTool } from '@/services/agent/toolEligibility'
 import { currentToolEligibilityContext } from '@/services/agent/toolEligibilityContext'
-import { recordRoutingMetric } from '@/services/agent/routingDiagnostics'
-import { recordDirectChatMetric, streamDirectChat } from '@/services/agent/directChat'
 import { createExactContentHash } from '@/services/rag/contentHash'
 import {
   buildScopedAgentResultPresentation,
@@ -84,6 +81,7 @@ export function getAgentProgressText(step: AgentStep, knowledgeActionMessage?: s
   switch (step.toolName) {
     case 'search_knowledge':
       return '正在检索本地知识库索引...'
+    case 'read_reading_artifacts':
     case 'search_reading_artifacts':
       return '正在检索阅读成果...'
     case 'get_reading_artifact':
@@ -97,7 +95,7 @@ export function getAgentProgressText(step: AgentStep, knowledgeActionMessage?: s
     case 'web_search':
       return '正在执行联网搜索...'
     case 'save_memory':
-      return '正在写入长期记忆...'
+      return '正在生成记忆确认卡...'
     case 'read_context_file':
       return `正在${getContextFileReadLabel(step.toolArgs?.mode)}...`
     case 'read_attachment':
@@ -132,6 +130,7 @@ export function getAgentProgressText(step: AgentStep, knowledgeActionMessage?: s
 export function getAgentToolLabel(toolName: string): string {
   return {
     search_knowledge: '本地知识库检索',
+    read_reading_artifacts: '阅读成果读取',
     search_reading_artifacts: '阅读成果检索',
     get_reading_artifact: '阅读成果详情读取',
     search_memory: '长期记忆读取',
@@ -154,13 +153,6 @@ export function getAgentToolLabel(toolName: string): string {
       : '提醒功能状态检查',
     get_current_time: '系统时间读取',
   }[toolName] || `工具 ${toolName}`
-}
-
-function getFullReadSelectionPath(tags: ContextTag[], query: string, isDocumentRewrite: boolean): string | undefined {
-  if (isDocumentRewrite || !isExplicitFullFileReadIntent(query)
-    || tags.some((tag) => tag.type === 'file' || tag.type === 'folder')) return undefined
-  const selections = tags.filter((tag) => tag.type === 'selection' && typeof tag.filePath === 'string')
-  return selections.length === 1 ? selections[0].filePath || undefined : undefined
 }
 
 // The desktop can remount the panel while a request is still streaming.
@@ -420,7 +412,7 @@ export function useAiChat() {
           : '用户选择了读取邻文后重答。请结合已提供的两级上下文回答原问题。' })
       let answerText = ''
       addTimelineItem({ type: 'answer_streaming', label: '生成回答' })
-      await streamDirectChat({ client, messages: modelMessages, query: parent.displayContent || parent.content,
+      await streamReadOnlyRetry({ client, messages: modelMessages, query: parent.displayContent || parent.content,
         enabled: false,
         ...(levelTwoResult === undefined ? { selectionScope, selectionLevelOne: { targetId, direction } } : {}),
         rejectEmptyAnswer: true, sourceRegistry: registry,
@@ -587,10 +579,7 @@ export function useAiChat() {
         }
         return
       }
-      const { tagContext, tagMetadata, fileCoverage } = preparedContext
-      const preferFileEvidence = (fileCoverage === 'document_full' || fileCoverage === 'section_chunks')
-        && !/(知识库|笔记库|文档库|资料库|库里|库中|库里面|本地资料|检索|搜索|查找|对照其他|对比其他)/.test(content)
-        && !manualCapabilities?.includes('knowledge')
+      const { tagContext, tagMetadata, fileCoverage, fullFileReceipts } = preparedContext
       const userMsg = { ...preparedContext.userMessage, id: initialUserMessage.id, timestamp: initialUserMessage.timestamp }
       const persistAndQueueMemory = async () => {
         if (useChatStore.getState().currentSessionId !== memorySourceSessionId) return
@@ -615,149 +604,20 @@ export function useAiChat() {
       }
       updateRequestMessage('正在初始化模型连接...')
 
-      // Agent 自动切换：统一路由决策
-      const latestVisibleAssistant = [...messages].reverse().find(
-        (msg) => msg.role === 'assistant' && !msg.hidden && !msg.sessionId
-      )
-      const hasRecentEditContext = Boolean(latestVisibleAssistant?.editConfirmation)
-
-      // 统一路由决策（一次性生成，消除 useAiChat 与 executor 的重复判断）
-      const routerConfig = resolveRouterConfig(ai.routing)
-      const routingStartedAt = routerConfig.diagnostics ? performance.now() : 0
-      let routingDecision = prepareConversationRouting({
-        content,
-        contextTags,
-        forceAgent,
-        manualCapabilities,
-        agentTaskContext,
-        hasRecentEditContext,
-        messages,
-        fileCoverage,
-      })
-      const selectionContextTags = (contextTags || []).filter(tag => tag.type === 'selection')
-      const selectionContextScope = selectionContextTags.length
-        ? { contextTags: selectionContextTags, editTargets: buildEditTargets(selectionContextTags) }
-        : undefined
-
-      const routingContext = buildRoutingAppContext(contextTags, hasRecentEditContext,
-        fileCoverage === 'document_full' || fileCoverage === 'section_chunks')
-      const triggers = semanticRoutingTriggers(content, routingDecision, routingContext, routerConfig,
-        messages.some(message => !message.hidden && message.role !== 'system'))
-      let semanticStatus: Awaited<ReturnType<typeof resolveSemanticRouting>>['status'] | undefined
-      if (triggers.length > 0) {
-        initAgent() // One-time registration; never initialize on an ordinary Direct request.
-        if (isCurrentRequest()) addTimelineItem({ type: 'local_search_start', label: '模型辅助判断' })
-        const semantic = await resolveSemanticRouting({
-          query: content, original: routingDecision, context: routingContext,
-          config: routerConfig, signal,
-          chat: request => routingModelChat(routerConfig.model, request),
-        })
-        if (!isCurrentRequest()) return
-        routingDecision = semantic.decision
-        semanticStatus = semantic.status
-      }
-      if (routingDecision.mode === 'agent' || routingDecision.shouldLookupMemory) {
-        initAgent()
-        const fullReadSelectionPath = getFullReadSelectionPath(
-          contextTags || [], routingDecision.inheritedOriginalRequest || content, routingDecision.isDocumentRewrite,
-        )
-        const qualificationContext = currentToolEligibilityContext(content, {
-          contextTags: contextTags || [], editTargets: buildEditTargets(contextTags),
-          fullReadSelectionPath,
-        })
-        const qualified = qualifyCandidates([
-          ...routingDecision.candidateTools.filter(name => !preferFileEvidence || name !== 'search_knowledge'),
-          ...(qualifyTool('read_selection_context', qualificationContext) === 'available' ? ['read_selection_context' as const] : []),
-          ...qualifyAgentCoreReadTools(routingDecision, content, qualificationContext).filter(name => !preferFileEvidence || name !== 'search_knowledge'),
-        ], qualificationContext)
-        routingDecision = {
-          ...routingDecision, candidateTools: qualified.available, needsInputTools: qualified.needsInput, blockedTools: qualified.blocked,
-          shouldLookupMemory: routingDecision.shouldLookupMemory
-            && qualifyTool('search_memory', qualificationContext) === 'available',
-        }
-      }
-      if (routerConfig.diagnostics) recordRoutingMetric({
-        source: routingDecision.selectionSource || 'rules', mode: routingDecision.mode,
-        durationMs: performance.now() - routingStartedAt, trigger: triggers,
-        status: semanticStatus, candidateCount: routingDecision.candidateTools.length,
-      })
-
-      const selectionRequestKind = routingDecision.selectionRequestKind
+      initAgent()
+      const hasRecentEditContext = false
+      const turnScope = { contextTags: contextTags || [], editTargets: buildEditTargets(contextTags),
+        namedFolderFiles: resolveNamedFolderFiles(content, contextTags || []), acceptedAt: initialUserMessage.timestamp! }
+      const context = currentToolEligibilityContext(content, turnScope)
+      const heading = contextTags?.find(tag => tag.type === 'selection' && /^\s*#{1,6}\s+\S+[^\n]*$/.test(tag.content || ''))
+      const readingScope = context.hasSelection
+        ? (heading && /(?:标题|章节|本节).{0,10}(?:正文|内容)/.test(content) ? 'section' : 'selection')
+        : context.hasReadableContext ? 'document' : undefined
+      const routingDecision = buildChatTurn(content, context, manualCapabilities, readingScope)
       const candidateToolNames = routingDecision.candidateTools
       const mergedCandidates = routingDecision.candidates
       const mergedRequired = routingDecision.required
-      const useAgentMode = routingDecision.mode === 'agent'
-      if (isCurrentRequest()) addTimelineItem({ type: 'local_search_found',
-        label: useAgentMode ? 'Agent 流程 · 处理复杂任务' : '普通请求 · 快速回答问题' })
-
-      // --- 记忆预检索 ---
-      let memoryContext = ''
-      let memoryLookupAttempted = false
-      let prefetchedMemory: AgentRunRequest['prefetchedMemory']
-      const memoryIntent = routingDecision.memoryIntent
-      const personalizedRewriteMemory = isPersonalizedRewriteMemoryIntent(content.trim())
-      const shouldLookupMemory = routingDecision.shouldLookupMemory
-
       clearAgentSteps()
-
-      if (shouldLookupMemory) {
-        updateRequestMessage('正在检查长期记忆...')
-        addAgentStep({
-          type: 'action',
-          content: memoryIntent === 'strong' ? '按用户明确记忆意图触发强检索' : '按用户弱记忆意图触发轻量检索',
-          toolName: 'search_memory',
-          toolArgs: { query: content.trim(), topK: memoryIntent === 'strong' ? 10 : 3 },
-          timestamp: Date.now(),
-        })
-
-        try {
-          const embeddingClient = isEmbeddingReady() ? getEmbeddingClient() : null
-          const embedding = embeddingClient
-            ? async (text: string, signal?: AbortSignal) => (await embeddingClient.embedding(text, signal)).embedding
-            : undefined
-          const batchEmbedding = embeddingClient
-            ? async (texts: string[], signal?: AbortSignal) => embeddingClient.batchEmbedding(texts, signal)
-            : undefined
-          const memories = await searchMemories(content.trim(), {
-            mode: memoryIntent === 'strong' ? 'strong' : 'light',
-            embedding,
-            batchEmbedding,
-            scopeType: 'global',
-            embeddingModel: getEmbeddingConfig()?.embeddingModel,
-            categories: personalizedRewriteMemory ? ['preference', 'instruction'] : undefined,
-            signal,
-          })
-          if (!isCurrentRequest()) return
-          const sourceDetails = await loadMemorySourceContext(memories, content)
-          if (!isCurrentRequest()) return
-          const memorySnapshot = buildMemoryContextWithSources(memories, sourceDetails ? 600 : 250, sourceDetails)
-          memoryContext = memorySnapshot.context
-          memoryLookupAttempted = true
-          prefetchedMemory = { query: content.trim(), result: memoryContext || '未找到相关记忆。',
-            topK: memoryIntent === 'strong' ? 10 : 3, categories: personalizedRewriteMemory ? ['preference', 'instruction'] : undefined,
-            sources: memorySnapshot.sources }
-          if (memoryIntent === 'strong' && !memoryContext) {
-            memoryContext = '系统已按需检索长期记忆：未找到相关长期记忆。'
-          }
-          addAgentStep({
-            type: 'observation',
-            content: memories.length > 0
-              ? `检索到 ${memories.length} 条长期记忆`
-              : '未检索到相关长期记忆',
-            timestamp: Date.now(),
-          })
-        } catch (err) {
-          console.warn('[Memory] retrieval failed:', err)
-          if (!isCurrentRequest()) return
-          memoryContext = '长期记忆检索失败；这不代表没有相关记忆。仅依据本轮已提供的信息回答，不得编造个人历史。'
-          memoryLookupAttempted = true
-          addAgentStep({
-            type: 'observation',
-            content: '长期记忆检索失败，已降级继续回答',
-            timestamp: Date.now(),
-          })
-        }
-      }
 
       const activeClient = getAiClient()
       const modelHistory = await prepareCompressedChatHistory({
@@ -776,14 +636,12 @@ export function useAiChat() {
       })
       if (!isCurrentRequest()) return
       const diagnosticMetadata = {
-        routeMode: routingDecision.mode,
+        routeMode: 'agent',
         routeReasons: routingDecision.reasonCodes.join(','),
         candidateToolCount: candidateToolNames.length,
         streamEnabled: ai.streamEnabled,
       }
-      const agentDiagnosticRunId = useAgentMode
-        ? startAgentTrace({ mode: 'agent', metadata: diagnosticMetadata })
-        : undefined
+      const agentDiagnosticRunId = startAgentTrace({ mode: 'agent', metadata: diagnosticMetadata })
 
       const executeAgentRequest = async () => {
         let diagnosticStatus: AgentTraceStatus = 'completed'
@@ -792,14 +650,8 @@ export function useAiChat() {
         let diagnosticStepCount = 0
         clearAgentSteps()
         initAgent()
-        const planningText = routingDecision.requiresEditConfirmation
-          ? '正在分析文档修改要求...'
-          : candidateToolNames.some((name) => name === 'read_context_file' || name === 'read_selection_context')
-            ? '正在确定上下文读取范围...'
-            : 'Agent 正在规划工具链路...'
+        const planningText = '正在生成回答...'
         updateRequestMessage(planningText)
-        addTimelineItem({ type: 'local_search_start', label: planningText.replace(/\.\.\.$/, '') })
-        let pendingEditCount = 0
         let pendingActionCount = 0
         let liveAgentStepCount = 0
         let hasVisibleStreamContent = false
@@ -858,7 +710,7 @@ export function useAiChat() {
           } else if (event.type === 'action' && event.toolName === 'search_memory') {
             addTimelineItem({ type: 'local_search_start', label: '读取长期记忆库' })
           } else if (event.type === 'action' && event.toolName === 'save_memory') {
-            addTimelineItem({ type: 'local_search_start', label: '写入长期记忆库' })
+            addTimelineItem({ type: 'local_search_start', label: '准备全局记忆确认卡' })
           } else if (event.type === 'action' && event.toolName === 'list_database_contents') {
             addTimelineItem({ type: 'local_search_start', label: '查看知识库索引概览' })
           } else if (event.type === 'action' && event.toolName === 'list_memories') {
@@ -870,23 +722,8 @@ export function useAiChat() {
               type: 'web_search_done',
               label: event.toolName ? `${getAgentToolLabel(event.toolName)}已完成` : '工具结果已返回',
             })
-            if (event.pendingEdit && routingDecision.requiresEditConfirmation) {
-              const targetMessageId = pendingEditCount === 0
-                ? assistantMessageId
-                : `assistant-${requestId}-edit-${pendingEditCount}`
-              if (pendingEditCount > 0) {
-                addMessage({ id: targetMessageId, parentId: userMsg.id, role: 'assistant', content: '已生成修改确认卡片，请在下方确认。', timestamp: Date.now() })
-              }
-              pendingEditCount++
-              useChatStore.getState().setPendingEdit({
-                id: `edit-${Date.now()}`,
-                messageId: targetMessageId,
-                ...event.pendingEdit,
-                status: 'pending',
-              })
-            }
             if (event.pendingAction) {
-              const targetMessageId = pendingActionCount === 0 && pendingEditCount === 0
+              const targetMessageId = pendingActionCount === 0
                 ? assistantMessageId
                 : `assistant-${requestId}-action-${pendingActionCount}`
               if (targetMessageId !== assistantMessageId) {
@@ -909,19 +746,18 @@ export function useAiChat() {
             modelHistory,
             contextTags,
             tagContext,
-            memoryContext,
+            memoryContext: '',
             routingDecision,
             hasRecentEditContext,
-            hasPrefetchedMemoryLookup: memoryLookupAttempted,
-            prefetchedMemory,
+            hasPrefetchedMemoryLookup: false,
             signal,
-            temperature: SYSTEM_TEMPERATURE.agentPlanning,
+            customPreferencePrompt: ai.customPreferencePrompt,
+            temperature: ai.temperature,
             streamEnabled: ai.streamEnabled,
             onStep: handleAgentStep,
             onStreamContent: (streamedContent) => {
               if (!isCurrentRequest()) return
-              const visibleContent = routingDecision.isDocumentRewrite && !routingDecision.requiresEditConfirmation
-                && routingDecision.candidateTools.includes('replace_current_tab_text')
+              const visibleContent = routingDecision.candidateTools.includes('replace_current_tab_text')
                 ? parseInlineSelectionEditBlock(streamedContent, true).answer
                 : hideLikelyToolJsonPrefix(streamedContent)
               if (!visibleContent) return
@@ -933,14 +769,11 @@ export function useAiChat() {
         const { editTargets, originalRequest: contextOriginalRequest } = agentRequest
 
         try {
-          const fullReadSelectionPath = getFullReadSelectionPath(
-            contextTags || [], routingDecision.inheritedOriginalRequest || content, routingDecision.isDocumentRewrite,
-          )
-          setAgentScopeContext({ contextTags: contextTags || [], editTargets, fullReadSelectionPath })
+          setAgentScopeContext(turnScope)
           const result = await runAgent({
             ...agentRequest.request,
-            hasFileReadingEvidence: fileCoverage === 'document_full' || fileCoverage === 'section_chunks',
-            preferFileEvidence,
+            fullFileReceipts,
+            reasoningMode,
             diagnosticRunId: agentDiagnosticRunId,
           })
           diagnosticReason = result.reason
@@ -1057,6 +890,7 @@ export function useAiChat() {
           setError(`Agent 执行失败：${msg}`)
           addTimelineItem({ type: 'error', label: 'Agent 执行失败', detail: msg })
         } finally {
+          if (getAgentScopeContext() === turnScope) setAgentScopeContext(null)
           finishAgentTrace(
             agentDiagnosticRunId,
             signal.aborted ? 'cancelled' : diagnosticStatus,
@@ -1065,238 +899,7 @@ export function useAiChat() {
         }
       }
 
-      if (useAgentMode) {
-        await executeAgentRequest()
-        return
-      }
-
-      setAgentTaskContext(null)
-      const client = activeClient
-      let ragContext = ''
-      let directRagRegistry: SourceReferenceRegistry = { entries: [] }
-      let directKnowledgeChunks: Array<{ id: string; contentHash?: string | null }> = []
-
-      // --- 轻量 RAG：仅在规则放行时检索已添加的 ContextTag 文件 ---
-      const shouldRag = !preferFileEvidence && (routingDecision.selectionSource === 'semantic'
-        ? routingDecision.shouldLookupKnowledge
-        : shouldTriggerScopedRag(content.trim(), contextTags || []))
-
-      if (shouldRag) {
-        updateRequestMessage('正在检索本地知识库...')
-        addAgentStep({
-          type: 'action',
-          content: '检索已添加文件的知识库',
-          toolName: 'search_knowledge',
-          toolArgs: { query: content.trim(), topK: 3 },
-          timestamp: Date.now(),
-        })
-        addTimelineItem({ type: 'local_search_start', label: '检索本地知识库', detail: content.trim() })
-
-        try {
-          const scopedKnowledge = await searchScopedKnowledge(
-            content.trim(),
-            contextTags || [],
-            signal,
-            (progress) => {
-              if (!isCurrentRequest()) return
-              if (progress === 'initializing') {
-                setRagStatus('initializing')
-                updateRequestMessage('正在初始化索引库…')
-                addTimelineItem({ type: 'index_initializing', label: '正在初始化索引库…' })
-              } else if (progress === 'ready') {
-                setRagStatus('searching')
-                updateRequestMessage('索引库已就绪，正在检索…')
-                addTimelineItem({ type: 'index_ready', label: '索引库已就绪，正在检索…' })
-              } else if (progress === 'fallback') {
-                setRagStatus('fallback')
-                updateRequestMessage('索引库初始化失败，正在使用关键词检索…')
-                addTimelineItem({ type: 'index_fallback', label: '索引库初始化失败，正在使用关键词检索…' })
-              } else {
-                setRagStatus('searching')
-              }
-            },
-          )
-          if (!isCurrentRequest()) return
-          if (scopedKnowledge.status === 'empty' && scopedKnowledge.emptyReason) {
-            setRagStatus('empty')
-            addTimelineItem({
-              type: 'local_search_empty',
-              label: '当前范围没有可检索文件',
-              detail: scopedKnowledge.emptyReason,
-            })
-            addAgentStep({ type: 'observation', content: '当前上下文没有可检索的文件，跳过本地知识库检索', timestamp: Date.now() })
-          } else if (scopedKnowledge.status === 'found') {
-            ragContext = scopedKnowledge.context
-            directRagRegistry = scopedKnowledge.sourceRegistry
-            directKnowledgeChunks = scopedKnowledge.includedChunks || []
-            setRagSources(scopedKnowledge.sources)
-            setRagStatus('found')
-            addTimelineItem({ type: 'local_search_found', label: '命中本地资料', detail: `${scopedKnowledge.sources.length} 个片段` })
-            addAgentStep({ type: 'observation', content: `检索到 ${scopedKnowledge.sources.length} 个本地知识片段`, timestamp: Date.now() })
-          } else {
-            setRagStatus('empty')
-            addTimelineItem({ type: 'local_search_empty', label: '本地资料不足', detail: '继续使用当前对话上下文回答' })
-            addAgentStep({ type: 'observation', content: '本地知识库没有命中，继续使用当前对话上下文回答', timestamp: Date.now() })
-          }
-        } catch (err) {
-          if (!isCurrentRequest()) return
-          const msg = err instanceof Error ? err.message : String(err)
-          console.warn('RAG search failed:', err)
-          setRagStatus('error')
-          addTimelineItem({ type: 'error', label: '本地知识库检索失败', detail: msg })
-          addAgentStep({ type: 'observation', content: `本地知识库检索失败：${msg}`, timestamp: Date.now() })
-        }
-      }
-
-      const ragMessageSources = directRagRegistry.entries.map((entry) => entry.source)
-      const tagMessageSources = routingDecision.readingScope === 'selection'
-        ? toContextTagSources(contextTags || [])
-        : []
-      const messageSources = [...(ragMessageSources.length > 0 ? ragMessageSources : tagMessageSources), ...(prefetchedMemory?.sources || [])]
-      directRagRegistry = registerSourceReferences(directRagRegistry, messageSources)
-
-      // 注入 RAG 上下文和 Memory 上下文，共用消息来源编号。
-      const injectedContext = buildSupplementalAiContext({
-        knowledgeContext: ragContext,
-        memoryContext: annotateMemoryContext(memoryContext, prefetchedMemory?.sources || [], directRagRegistry),
-      })
-      const finalMessages = buildMessagesForModel({
-        history: modelHistory,
-        userMessage: userMsg,
-        supplementalContext: injectedContext,
-        customPreferencePrompt: ai.customPreferencePrompt,
-        answerMode: resolveAiAnswerMode(selectionRequestKind, useAgentMode),
-      })
-
-      const contextMeta = createContextMeta({
-        tagCount: tagMetadata.length,
-        ragSourceCount: countRagSourcesInContext(ragContext),
-        webSearchUsed: false,
-        readingScope: routingDecision.readingScope,
-        sourceCoverage: resolveReadingSourceCoverage(
-          routingDecision.readingScope,
-          [],
-          messageSources.filter(source => source.kind !== 'memory').length,
-          fileCoverage,
-        ),
-      })
-      if (isCurrentRequest()) updateMessageContextMeta(assistantMessageId, contextMeta)
-      if (isCurrentRequest() && messageSources.length > 0) {
-        updateMessageSources(assistantMessageId, messageSources)
-      }
-
-      updateRequestMessage('正在判断处理方式...')
-      addTimelineItem({ type: 'answer_streaming', label: '判断处理方式' })
-
-      const directDiagnosticRunId = startAgentTrace({ mode: 'direct', metadata: diagnosticMetadata })
-      const directAnswerSpanId = startAgentTraceSpan(directDiagnosticRunId, 'final_answer', { streaming: ai.streamEnabled })
-      let directFirstText = false
-      let directDiagnosticStatus: AgentTraceStatus = 'completed'
-      const directToolSteps = new Map<string, AgentStep>()
-      let selectionContextAttempted = false
-      try {
-        updateRequestMessage('正在生成回答...')
-        addTimelineItem({ type: 'answer_streaming', label: '生成回答' })
-        await streamDirectChat({
-          client,
-          messages: finalMessages,
-          query: content.trim(),
-          preferFileEvidence,
-          startedAt: requestStartedAt,
-          enabled: routerConfig.coreToolsEnabled && selectionRequestKind !== 'fast' && selectionRequestKind !== 'context',
-          prefetchedMemory,
-          sourceRegistry: directRagRegistry,
-          includedKnowledgeChunks: directKnowledgeChunks,
-          selectionScope: selectionContextScope,
-          onSelectionAttempt: () => { selectionContextAttempted = true },
-          onStep: step => {
-            if (!isCurrentRequest()) return
-            if (step.toolName === 'read_selection_context' && step.type === 'action') selectionContextAttempted = true
-            addAgentStep(step)
-            const key = JSON.stringify([step.toolName, step.toolArgs])
-            if (step.type === 'action' || step.type === 'progress') directToolSteps.set(key, step)
-            else if (step.type === 'observation') directToolSteps.delete(key)
-            const activeStatuses = [...new Set([...directToolSteps.values()].map(activeStep => getAgentProgressText(activeStep)))]
-            updateRequestMessage(activeStatuses.length ? activeStatuses.join('；')
-              : step.type === 'thought' ? step.content : getAgentProgressText(step))
-            if (step.type === 'progress') {
-              const type = step.progressStage === 'rag_initializing' ? 'index_initializing'
-                : step.progressStage === 'rag_ready' ? 'index_ready'
-                : step.progressStage === 'rag_fallback' ? 'index_fallback' : 'local_search_start'
-              addTimelineItem({ type, label: getAgentProgressText(step) })
-            } else {
-              addTimelineItem({ type: step.type === 'thought' ? 'answer_streaming'
-                : step.type === 'action' ? 'local_search_start' : 'local_search_found',
-              label: step.type === 'thought' ? step.content : getAgentProgressText(step) })
-            }
-          },
-          onSources: registry => {
-            if (!isCurrentRequest()) return
-            directRagRegistry = registry
-            const sources = registry.entries.map(entry => entry.source)
-            if (!sources.length) return
-            updateMessageSources(assistantMessageId, sources)
-            updateMessageContextMeta(assistantMessageId, createContextMeta({
-              tagCount: tagMetadata.length, ragSourceCount: sources.filter(source => source.kind !== 'memory').length, webSearchUsed: false,
-              readingScope: routingDecision.readingScope,
-              sourceCoverage: resolveReadingSourceCoverage(routingDecision.readingScope, [],
-                sources.filter(source => source.kind !== 'memory').length, fileCoverage),
-            }))
-          },
-          onMetric: routerConfig.diagnostics ? recordDirectChatMetric : undefined,
-          streamEnabled: ai.streamEnabled,
-          onUpdate: (answer) => {
-            if (ai.streamEnabled && answer && !directFirstText && isCurrentRequest()) {
-              directFirstText = true
-              finishAgentTraceSpan(directDiagnosticRunId, directAnswerSpanId, 'success')
-            }
-            updateRequestMessage(answer)
-          },
-          isCancelled: () => !isCurrentRequest(),
-          signal,
-          temperature: ai.temperature,
-          reasoningMode,
-        })
-        finishAgentTraceSpan(directDiagnosticRunId, directAnswerSpanId, isCurrentRequest() ? 'skipped' : 'cancelled')
-        if (!isCurrentRequest()) return
-        if (isCurrentRequest()) {
-          if (!(selectionRequestKind === 'fast' && /翻译/.test(content))) {
-            useChatStore.getState().updateMessage(assistantMessageId, { selectionContextAttempted })
-          }
-          addTimelineItem({ type: 'done', label: '生成回答完成' })
-          // 解析正文中的稳定引用，只更新已确认的来源展示；未引用时保留候选来源。
-          const assistantMsg = useChatStore.getState().messages.find((m) => m.id === assistantMessageId)
-          if (assistantMsg && directRagRegistry.entries.length > 0) {
-            const resolved = resolveDirectRagSources(
-              assistantMsg.content,
-              directRagRegistry,
-              messageSources,
-            )
-            updateMessageReferencedSourceIds(assistantMessageId, resolved.referencedIds)
-          }
-        }
-        // 异步提取候选记忆（不阻塞用户）
-        if (isCurrentRequest()) {
-          trackAnswerPersistence(assistantMessageId, persistAndQueueMemory())
-        }
-      } catch (err) {
-        directDiagnosticStatus = 'error'
-        if (!isCurrentRequest()) return
-        const msg = err instanceof Error ? err.message : String(err)
-        setError(`请求失败：${msg}`)
-        addTimelineItem({ type: 'error', label: 'AI 请求失败', detail: msg })
-        const partialContent = useChatStore.getState().messages.find(
-          (message) => message.id === assistantMessageId
-        )?.content.trim()
-        if (!partialContent || partialContent.startsWith('正在')) {
-          removeMessageById(assistantMessageId)
-        }
-      } finally {
-        finishAgentTrace(
-          directDiagnosticRunId,
-          signal.aborted ? 'cancelled' : directDiagnosticStatus,
-        )
-      }
+      await executeAgentRequest()
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [agentMode, ai, ensureClient, agentTaskContext]

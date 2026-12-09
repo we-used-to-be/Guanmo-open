@@ -135,6 +135,7 @@ export interface EditConfirmation {
   changeSummary?: string
   selectionFrom?: number
   selectionTo?: number
+  undoOf?: string
   appliedInline?: true
   status: 'pending' | 'applied' | 'rejected'
 }

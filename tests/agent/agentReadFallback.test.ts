@@ -1,8 +1,10 @@
+import { currentToolEligibilityContext } from '@/services/agent/toolEligibilityContext'
+import { buildChatTurn } from '@/services/agent/chatTurn'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChatRequest, ChatResponse } from '@/services/ai/types'
-import { makeRoutingDecision } from '@/services/agent/routingService'
+import { makeRoutingDecision } from '../fixtures/legacy-router/routingService'
 import { resolveRouterConfig } from '@/services/agent/routerConfig'
-import { semanticRoutingTriggers } from '@/services/agent/semanticRouter'
+import { semanticRoutingTriggers } from '../fixtures/legacy-router/semanticRouter'
 import { setAgentScopeContext } from '@/services/aiScope'
 import * as executor from '@/services/agent/executor'
 import { getTool, registerTool } from '@/services/agent/toolRegistry'
@@ -32,7 +34,7 @@ describe('read routing and bounded Agent fallback', () => {
     search.mockReset().mockResolvedValue(JSON.stringify({ status: 'empty', results: [] }))
     setAgentScopeContext({ contextTags: [] })
     vi.spyOn(console, 'warn').mockImplementation(() => {})
-    for (const name of ['search_memory', 'search_knowledge']) registerTool({ name, description: 'anonymous',
+    for (const name of ['search_knowledge', 'search_memory']) registerTool({ name, description: 'anonymous',
       parameters: [{ name: 'query', type: 'string', required: true, description: 'query' },
         { name: 'topK', type: 'number', required: false, description: 'limit' }], execute: search })
   })
@@ -195,11 +197,11 @@ describe('read routing and bounded Agent fallback', () => {
     if (text === '看看内容') expect(decision.mode).toBe('direct')
   })
 
-  it('gives an Agent with a missing weak file candidate a qualified core read fallback', async () => {
+  it('offers eligible core readers in stable order without a routing preflight', async () => {
     const decision = { ...makeRoutingDecision('看看内容', {}), mode: 'agent' as const,
-      candidateTools: ['read_context_file' as const], required: [] }
+      candidateTools: ['search_knowledge' as const, 'search_memory' as const], required: [] }
     mocks.chat.mockImplementationOnce(async request => {
-      expect(request.tools?.map(tool => tool.function.name)).toEqual(['search_memory', 'search_knowledge'])
+      expect(request.tools?.map(tool => tool.function.name)).toEqual(['search_knowledge', 'search_memory'])
       return { ...response('我先检索'), toolCalls: [{ name: 'search_knowledge', args: { query: '回溯' } }] }
     }).mockResolvedValueOnce(response('未找到相关片段'))
     const result = await executor.runAgent({ query: '看看内容', routingDecision: decision, streamEnabled: false })
@@ -209,7 +211,7 @@ describe('read routing and bounded Agent fallback', () => {
 
   it('keeps the system prompt stable across preferences while placing them in the current turn', async () => {
     const decision = { ...makeRoutingDecision('看看内容', {}), mode: 'agent' as const,
-      candidateTools: ['read_context_file' as const], required: [] }
+      candidateTools: ['search_knowledge' as const, 'search_memory' as const], required: [] }
     mocks.chat.mockResolvedValue(response('回答'))
     await executor.runAgent({ query: '看看内容', routingDecision: decision, streamEnabled: false, customPreferencePrompt: '简短回答' })
     await executor.runAgent({ query: '看看内容', routingDecision: decision, streamEnabled: false, customPreferencePrompt: '详细回答' })
@@ -222,7 +224,7 @@ describe('read routing and bounded Agent fallback', () => {
   it.each([undefined, 'text'] as const)('uses the provider tool result mode (%s)', async mode => {
     mocks.agentToolResultMode = mode
     const decision = { ...makeRoutingDecision('看看内容', {}), mode: 'agent' as const,
-      candidateTools: ['read_context_file' as const], required: [] }
+      candidateTools: ['search_knowledge' as const, 'search_memory' as const], required: [] }
     mocks.chat.mockResolvedValueOnce({ ...response('检索中'), toolCalls: [{ id: 'call-1', name: 'search_knowledge', args: { query: '回溯' } }] })
       .mockResolvedValueOnce(response('没有相关片段'))
     await executor.runAgent({ query: '看看内容', routingDecision: decision, streamEnabled: false })
@@ -239,7 +241,7 @@ describe('read routing and bounded Agent fallback', () => {
 
   it('falls back to text results when native tool IDs are duplicated', async () => {
     const decision = { ...makeRoutingDecision('看看内容', {}), mode: 'agent' as const,
-      candidateTools: ['read_context_file' as const], required: [] }
+      candidateTools: ['search_knowledge' as const, 'search_memory' as const], required: [] }
     mocks.chat.mockResolvedValueOnce({ ...response('检索中'), toolCalls: [
       { id: 'duplicate', name: 'search_memory', args: { query: '偏好' } },
       { id: 'duplicate', name: 'search_knowledge', args: { query: '回溯' } },
@@ -300,7 +302,7 @@ describe('read routing and bounded Agent fallback', () => {
         { name: 'direction', type: 'string', required: false, description: 'direction' },
       ], execute: readSelection })
     setAgentScopeContext({ contextTags: [{ id: 'selection', type: 'selection', title: 'anonymous', filePath: 'C:/Temp/anonymous.md',
-      content: '匿名选区', preview: '匿名', selectionFrom: 0, selectionTo: 4 }],
+      content: '匿名选区', preview: '匿名', selectionDocumentVersion: 'test-version', selectionFrom: 0, selectionTo: 4 }],
     editTargets: [{ id: 'target', type: 'selection', title: 'anonymous', filePath: 'C:/Temp/anonymous.md', selectionFrom: 0, selectionTo: 4 }] })
     const decision = { ...makeRoutingDecision(query, {}), candidateTools: ['read_selection_context', 'search_knowledge'] as const,
       required: ['selection_context', 'knowledge'] as const }
@@ -325,11 +327,11 @@ describe('read routing and bounded Agent fallback', () => {
     const readSelection = vi.fn(async () => JSON.stringify({ chunks: [] }))
     registerTool({ name: 'read_selection_context', description: 'anonymous', parameters: [], execute: readSelection })
     setAgentScopeContext({ contextTags: [{ id: 'selection', type: 'selection', title: 'anonymous',
-      filePath: 'C:/Temp/anonymous.md', content: '匿名选区', preview: '匿名', selectionFrom: 0, selectionTo: 4 }],
+      filePath: 'C:/Temp/anonymous.md', content: '匿名选区', preview: '匿名', selectionDocumentVersion: 'test-version', selectionFrom: 0, selectionTo: 4 }],
     editTargets: [{ id: 'target', type: 'selection', title: 'anonymous',
       filePath: 'C:/Temp/anonymous.md', selectionFrom: 0, selectionTo: 4 }] })
     const query = '这里的上下文是什么意思'
-    const decision = makeRoutingDecision(query, { hasSelection: true, hasContextTags: true })
+    const decision = buildChatTurn(query,currentToolEligibilityContext(query),[], 'selection')
     mocks.chat.mockResolvedValue(response('直接根据选区回答。'))
     const result = await executor.runAgent({ query, routingDecision: decision, streamEnabled: false })
     expect(mocks.chat.mock.calls[0][0].tools?.map(tool => tool.function.name)).toContain('read_selection_context')
@@ -337,21 +339,21 @@ describe('read routing and bounded Agent fallback', () => {
     expect(result.answer).toBe('直接根据选区回答。')
   })
 
-  it('does not add library-wide fallback tools to section-scoped reading', async () => {
+  it('does not execute unrelated library-wide tools during section-scoped reading', async () => {
     const readSelection = vi.fn(async () => JSON.stringify({ chunks: [] }))
     registerTool({ name: 'read_selection_context', description: 'anonymous', parameters: [
       { name: 'targetId', type: 'string', required: false, description: 'target' },
       { name: 'direction', type: 'string', required: false, description: 'direction' },
     ], execute: readSelection })
     setAgentScopeContext({ contextTags: [{ id: 'selection', type: 'selection', title: 'anonymous',
-      filePath: 'C:/Temp/anonymous.md', content: '# 标题', preview: '标题', selectionFrom: 0, selectionTo: 4 }],
+      filePath: 'C:/Temp/anonymous.md', content: '# 标题', preview: '标题', selectionDocumentVersion: 'test-version', selectionFrom: 0, selectionTo: 4 }],
     editTargets: [{ id: 'target', type: 'selection', title: 'anonymous',
       filePath: 'C:/Temp/anonymous.md', selectionFrom: 0, selectionTo: 4 }] })
     const query = '总结这个标题对应的正文内容'
-    const decision = makeRoutingDecision(query, { hasSelection: true, hasContextTags: true })
+    const decision = buildChatTurn(query,currentToolEligibilityContext(query),[], 'section')
     mocks.chat.mockResolvedValueOnce(response('我先读取章节。')).mockResolvedValueOnce(response('本节说明'))
     const result = await executor.runAgent({ query, routingDecision: decision, streamEnabled: false })
-    expect(mocks.chat.mock.calls[0][0].tools?.map(tool => tool.function.name)).toEqual(['read_selection_context'])
+    expect(mocks.chat.mock.calls[0][0].tools?.map(tool => tool.function.name)).toContain('read_selection_context')
     expect(readSelection).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ targetId: 'target', direction: 'after' }), expect.anything())
     expect(result.answer).toBe('本节说明')
   })

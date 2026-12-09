@@ -1,12 +1,4 @@
-/**
- * 工具选择器 - 基于意图的智能工具裁剪
- *
- * 设计原则：
- * 1. 无候选工具不发送 tools
- * 2. 有候选工具只发送相关 tools
- * 3. 禁止每轮发送全量 tools
- */
-
+/** Current evidence obligations; never an intent router. Legacy names stay representable for decoding history, not for tool exposure. */
 import type { Capability } from './intentDetector'
 
 // 工具名称类型
@@ -15,6 +7,7 @@ export type AgentToolName =
   | 'list_memories'
   | 'save_memory'
   | 'search_knowledge'
+  | 'read_reading_artifacts'
   | 'search_reading_artifacts'
   | 'get_reading_artifact'
   | 'list_database_contents'
@@ -30,15 +23,15 @@ export type AgentToolName =
 
 // 能力到工具的映射
 export const CAPABILITY_TOOLS: Readonly<Record<Capability, readonly AgentToolName[]>> = {
-  memory: ['search_memory', 'list_memories'],
-  knowledge: ['search_knowledge', 'list_database_contents'],
-  artifact_read: ['search_reading_artifacts', 'get_reading_artifact'],
+  memory: ['search_memory'],
+  knowledge: ['search_knowledge'],
+  artifact_read: ['read_reading_artifacts'],
   selection_context: ['read_selection_context'],
   file_read: ['read_context_file'],
-  file_write: ['list_current_edit_targets', 'replace_current_tab_text'],
-  action: ['propose_save_reading_artifact', 'propose_create_markdown_note', 'propose_create_reading_reminder'],
+  file_write: ['replace_current_tab_text'],
+  action: ['propose_create_reading_reminder'],
   web: ['web_search'],
-  time: ['get_current_time'],
+  time: [],
 }
 
 const CURRENT_TOOL_NAMES = new Set<AgentToolName>([
@@ -70,6 +63,7 @@ const WRITE_TOOLS: AgentToolName[] = [
 
 // 读取类工具（可以自动执行）
 const READ_TOOLS: AgentToolName[] = [
+  'read_reading_artifacts',
   'search_memory',
   'list_memories',
   'search_knowledge',
@@ -183,6 +177,7 @@ export function getToolTokenBudget(toolName: string): number {
     search_memory: 3000,
     list_memories: 4000,
     search_knowledge: 5000,
+    read_reading_artifacts: 5000,
     search_reading_artifacts: 3000,
     get_reading_artifact: 5000,
     list_database_contents: 5000,

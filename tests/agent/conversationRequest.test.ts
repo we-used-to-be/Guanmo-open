@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { ContextTag } from '@/types/contextTag'
-import { prepareConversationContext, prepareConversationRouting } from '@/services/agent/conversationRequest'
+import { prepareConversationContext } from '@/services/agent/conversationRequest'
 
 const selectionTag: ContextTag = {
   type: 'selection',
@@ -53,19 +53,10 @@ describe('conversation request preparation', () => {
     expect(noTags.tagMetadata).toEqual([])
   })
 
-  it('passes app context and route options through the unified route boundary', () => {
-    const routing = prepareConversationRouting({
-      content: '你好',
-      contextTags: [selectionTag],
-      forceAgent: false,
-      manualCapabilities: [],
-      agentTaskContext: null,
-      hasRecentEditContext: false,
-      messages: [],
-    })
-
-    expect(routing.mode).toBe('direct')
-    expect(routing.selectionRequestKind).toBe('none')
-    expect(routing.reasonCodes).toContain('no_candidates')
+  it('honors a current-turn file refusal before loading an attached file', async () => {
+    const readFile = vi.fn().mockResolvedValue('private sentinel')
+    const r = await prepareConversationContext({ content:'不要读取附件', contextTags:[{id:'f',type:'file',title:'test',filePath:'x.md',content:null,preview:''}], readFile })
+    expect(readFile).not.toHaveBeenCalled()
+    expect(r.tagContext).not.toContain('private sentinel')
   })
 })

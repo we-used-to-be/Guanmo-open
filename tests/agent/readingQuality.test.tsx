@@ -11,7 +11,7 @@ import {
   LOCAL_RESEARCH_ANSWER_PROMPT,
   SECTION_READING_ANSWER_PROMPT,
 } from '@/services/agent/answerInstructions'
-import { makeRoutingDecision } from '@/services/agent/routingService'
+import { makeRoutingDecision } from '../fixtures/legacy-router/routingService'
 import {
   buildScopedAgentResultPresentation,
   toContextTagSources,

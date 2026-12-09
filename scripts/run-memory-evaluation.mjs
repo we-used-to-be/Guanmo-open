@@ -3,6 +3,7 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { execFileSync } from 'node:child_process'
 import path from 'node:path'
 
+console.warn('Routing metrics in this maintenance harness use the archived control; memory policy uses the selected snapshot. Run test:routing-matrix for current chat.')
 const mode = process.argv.includes('--baseline') ? 'baseline' : 'current'
 const baselineRef = '1c84c405f474292195197ba07b6fa443e38eb28d'
 const ruleFiles = new Set(['src/services/memory/memoryPolicy.ts', 'src/services/agent/routingService.ts', 'src/services/agent/intentDetector.ts', 'src/services/agent/semanticRouter.ts'])
@@ -11,8 +12,8 @@ const built = await build({
     contents: `
       import { memoryEvaluationCases } from './scripts/memory-evaluation-cases';
       import { classifyMemoryRetrievalIntent } from './src/services/memory/memoryPolicy';
-      import { makeRoutingDecision } from './src/services/agent/routingService';
-      import { semanticRoutingTriggers } from './src/services/agent/semanticRouter';
+      import { makeRoutingDecision } from './tests/fixtures/legacy-router/routingService';
+      import { semanticRoutingTriggers } from './tests/fixtures/legacy-router/semanticRouter';
       import { resolveRouterConfig } from './src/services/agent/routerConfig';
       export { memoryEvaluationCases, classifyMemoryRetrievalIntent, makeRoutingDecision, semanticRoutingTriggers, resolveRouterConfig };
     `,

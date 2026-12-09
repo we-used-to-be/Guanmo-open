@@ -16,8 +16,8 @@ describe('conversation request boundary', () => {
   it('keeps context and route composition inside the request boundary', () => {
     const source = readSource('src/services/agent/conversationRequest.ts')
     expect(source).toMatch(/@\/services\/contextBuilder/)
-    expect(source).toMatch(/@\/services\/agent\/routingService/)
+    expect(source).not.toMatch(/routingService|resolveSemanticRouting/)
     expect(source).toMatch(/prepareConversationContext/)
-    expect(source).toMatch(/prepareConversationRouting/)
+    expect(readSource('src/hooks/useAiChat.ts')).toMatch(/buildChatTurn/)
   })
 })

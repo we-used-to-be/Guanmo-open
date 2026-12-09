@@ -167,7 +167,7 @@ const fixtureTag = { id: 's', type: 'selection' as const, title: 'test', filePat
   content: '匿名正', preview: '匿名正', selectionFrom: 0, selectionTo: 3 }
 
 describe('聊天请求归属', () => {
-  it.each(['版本准备', 'Direct', 'Agent', '重答'] as const)('切换工作区后继续完成 %s', async phase => {
+  it.each(['版本准备', 'Agent', '重答'] as const)('切换工作区后继续完成 %s', async phase => {
     const { result } = renderHook(() => useAiChat())
     const paused = Promise.withResolvers<void>()
     const resume = Promise.withResolvers<void>()
@@ -179,7 +179,7 @@ describe('聊天请求归属', () => {
     const answer = { id: 'x', role: 'assistant', content: '工作区切换后的回复' }
     act(() => openWorkspace('original'))
     if (phase === '版本准备') mocks.hash.mockImplementationOnce(() => wait('hash'))
-    if (phase === 'Direct' || phase === '重答') mocks.answer.mockImplementationOnce(() => wait(answer))
+    if (phase === '重答') mocks.answer.mockImplementationOnce(() => wait(answer))
     if (phase === 'Agent') mocks.agent.mockImplementationOnce(() => wait({
       reason: 'completed', answer: answer.content, steps: [], toolCalls: 0,
     }))
@@ -209,7 +209,7 @@ describe('聊天请求归属', () => {
     const nextAnswer = Promise.withResolvers<{ id: string; role: string; content: string }>()
     const modelStarted = Promise.withResolvers<void>()
     mocks.hash.mockImplementationOnce(() => oldHash.promise)
-    mocks.answer.mockImplementationOnce(() => { modelStarted.resolve(); return nextAnswer.promise })
+    mocks.agent.mockImplementationOnce(async () => { modelStarted.resolve(); const r = await nextAnswer.promise; return {answer:r.content, steps:[], toolCalls:0, reason:'completed'} })
     let oldRequest!: Promise<void>
     act(() => { oldRequest = result.current.sendMessage('旧请求', false, [fixtureTag]) })
     act(() => {
@@ -227,7 +227,7 @@ describe('聊天请求归属', () => {
     await act(async () => { oldHash.resolve('hash'); await oldRequest })
     expect(useChatStore.getState().streaming).toBe(true)
     expect(mocks.foregroundBusy).toHaveBeenLastCalledWith(true)
-    expect(mocks.answer).toHaveBeenCalledTimes(1)
+    expect(mocks.agent).toHaveBeenCalledTimes(1)
     await act(async () => {
       nextAnswer.resolve({ id: 'x', role: 'assistant', content: '新请求完成' })
       await newRequest
@@ -241,11 +241,9 @@ describe('聊天请求归属', () => {
     await act(async () => { await result.current.sendMessage('查询我的记忆') })
     act(() => openWorkspace('other'))
     await act(async () => { await result.current.sendMessage('查询我的记忆') })
-    expect(mocks.searchMemory).toHaveBeenCalledTimes(2)
-    for (const args of mocks.searchMemory.mock.calls as unknown[][]) {
-      expect(args[1]).toMatchObject({ scopeType: 'global' })
-      expect(args[1]).not.toHaveProperty('scopeKey')
-    }
+    expect(mocks.searchMemory).not.toHaveBeenCalled()
+    expect(mocks.agent).toHaveBeenCalledTimes(2)
+    for (const [request] of mocks.agent.mock.calls) expect(request.requiredCapabilities).toContain('memory')
   })
 
   it('重答事务已开始时换会话，提交仍只归属原会话', async () => {

@@ -4,7 +4,8 @@ import { useSettingsStore } from '@/stores/settingsStore'
 import { useEditorStore } from '@/stores/editorStore'
 import { normalizeFilePath } from '@/services/pathIdentity'
 import { READING_REMINDER_FEATURE_AVAILABLE } from '@/services/readingReminderFeature'
-import { shouldAllowMemoryWrite } from './intentDetector'
+import { hasApiCredential } from '@/services/apiConnection'
+import { resolveNamedFolderFiles } from './chatCatalog'
 import type { ToolEligibilityContext } from './toolEligibility'
 import type { AgentEditTarget } from '@/services/aiScope'
 import type { ContextTag } from '@/types/contextTag'
@@ -14,6 +15,7 @@ import { isDatabaseReady } from '@/services/database/db'
 export function currentToolEligibilityContext(query: string, scope: {
   contextTags: ContextTag[]
   editTargets?: AgentEditTarget[]
+  namedFolderFiles?: readonly string[]
   fullReadSelectionPath?: string
 } | null = getAgentScopeContext()): ToolEligibilityContext {
   const tags = scope?.contextTags || []
@@ -33,21 +35,23 @@ export function currentToolEligibilityContext(query: string, scope: {
       && candidate.selectionFrom === tag.selectionFrom && candidate.selectionTo === tag.selectionTo)
     const tab = tabs.find(candidate => candidate.filePath
       && normalizeFilePath(candidate.filePath) === normalizeFilePath(tag.filePath))
-    return Boolean(target && (!tab || tag.selectionTo <= tab.content.length))
+    return Boolean(tag.selectionDocumentVersion && target && (!tab || tag.selectionTo <= tab.content.length))
   })
+  const selected = tags.filter(t => t.type === 'selection')
+  const search = useSettingsStore.getState().webSearch
+  const localWebReady = search?.provider === 'custom' ? Boolean(search.customUrl?.trim()) : !!search && hasApiCredential(search)
   return {
+    userRequest: query,
     desktop: isTauri(),
     databaseAvailable: isDatabaseReady(),
     readAllowed: true,
     writeAllowed: true, // The existing per-tool scope and confirmation remain mandatory.
     hasSelection,
-    hasReadableContext: tags.some(tag => (tag.type === 'file' && Boolean(tag.filePath))
-      || (tag.type === 'folder' && Boolean(tag.folderPath)))
-      || Boolean(scope?.fullReadSelectionPath),
+    hasReadableContext: tags.some(tag => tag.type === 'file' && Boolean(tag.filePath)) || Boolean((scope?.namedFolderFiles ?? resolveNamedFolderFiles(query, tags)).length),
     hasFileAttachment: tags.some(tag => tag.type === 'file' && Boolean(tag.filePath)),
-    hasEditTarget,
-    memoryWriteRequested: shouldAllowMemoryWrite(query),
-    webEnabled: useSettingsStore.getState().ai.webSearchEnabled,
+    hasEditTarget: selected.length === 1 && hasSelection && hasEditTarget,
+    memoryWriteRequested: false,
+    webEnabled: useSettingsStore.getState().ai.webSearchEnabled && localWebReady,
     reminderEnabled: READING_REMINDER_FEATURE_AVAILABLE,
   }
 }

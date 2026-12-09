@@ -1,9 +1,10 @@
+// Frozen pre-migration control: qualitative regression and offline A/B only; never import in the application.
 import type { ChatRequest, ChatResponse } from '@/services/ai/types'
 import type { AppContext, Capability } from './intentDetector'
-import type { RoutingDecision } from './types'
+import type { RoutingDecision } from '@/services/agent/types'
 import { buildCandidateTools, CAPABILITY_TOOLS } from './toolSelector'
-import { getTool } from './toolRegistry'
-import type { RouterConfig } from './routerConfig'
+import { getTool } from '@/services/agent/toolRegistry'
+import type { RouterConfig } from '@/services/agent/routerConfig'
 
 export type SemanticTrigger = 'conflicting_categories' | 'implicit_lookup' | 'missing_referent' | 'implicit_memory' | 'implicit_attachment'
 export type SemanticRouteStatus = 'selected' | 'no_tool' | 'invalid' | 'failed' | 'timeout' | 'cancelled'

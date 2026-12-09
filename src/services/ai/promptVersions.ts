@@ -22,11 +22,11 @@ import {
   SECTION_READING_ANSWER_PROMPT,
 } from '@/services/agent/answerInstructions'
 
-/** 路由规则版本：修改路由判定逻辑（intentDetector/toolSelector/routingService）时递增。 */
-export const ROUTING_RULES_VERSION = 'v1'
+/** 路由规则版本：修改路由判定逻辑（chatCatalog/chatTurn/toolEligibility）时递增。 */
+export const ROUTING_RULES_VERSION = 'v2'
 
 /** Prompt 版本：修改任何系统 Prompt 或回答指令文本时递增。 */
-export const PROMPT_VERSION = 'v3'
+export const PROMPT_VERSION = 'v4'
 
 /** 无依赖确定性哈希（FNV-1a 32 位，hex 输出），用于内容指纹。 */
 export function hashText(text: string): string {

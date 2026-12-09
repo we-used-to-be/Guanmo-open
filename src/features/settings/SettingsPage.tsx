@@ -598,7 +598,6 @@ function AiSettings({ onOpenKnowledgeManager }: { onOpenKnowledgeManager: () => 
     addCustomChatPreset, removeCustomChatPreset,
     addCustomEmbeddingPreset, removeCustomEmbeddingPreset,
   } = useSettingsStore()
-  const routing = resolveRouterConfig(ai.routing)
   const webRuntimeSecrets = useSyncExternalStore(subscribeWebSecretRuntime, getWebSecretRuntimeState, getWebSecretRuntimeState)
 
   // 测试状态
@@ -1029,19 +1028,6 @@ function AiSettings({ onOpenKnowledgeManager }: { onOpenKnowledgeManager: () => 
       <SettingField label="联网搜索">
         <Switch checked={ai.webSearchEnabled} onChange={(v) => updateAiConfig({ webSearchEnabled: v })} />
       </SettingField>
-      {isTauri() && <>
-        <SettingField label="意图辅助判断" description="意图不明确时使用模型辅助判断。">
-          <Switch checked={routing.enabled} onChange={(enabled) => updateAiConfig({ routing: { ...routing, enabled } })} />
-        </SettingField>
-        {routing.enabled && <div className="ml-2 border-l border-gm-border-subtle pl-4">
-          <SettingField label="辅助判断模型" description="使用与对话模型同一服务商的模型。">
-            <Input aria-label="轻量路由模型" value={routing.model} onChange={(e) => updateAiConfig({ routing: { ...routing, model: e.target.value } })} placeholder="复用对话模型" />
-          </SettingField>
-        </div>}
-        {import.meta.env.DEV && <SettingField label="匿名路由诊断" description="仅在本次运行内保留耗时、触发原因和候选数量，不记录对话或文档内容">
-          <Switch checked={routing.diagnostics} onChange={(diagnostics) => updateAiConfig({ routing: { ...routing, diagnostics } })} />
-        </SettingField>}
-      </>}
       <SettingField label="用户偏好提示词">
         <textarea
           value={ai.customPreferencePrompt}

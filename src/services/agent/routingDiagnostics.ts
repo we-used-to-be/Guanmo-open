@@ -1,4 +1,5 @@
-import type { SemanticRouteStatus, SemanticTrigger } from './semanticRouter'
+type SemanticTrigger = 'conflicting_categories' | 'implicit_lookup' | 'missing_referent' | 'implicit_memory' | 'implicit_attachment'
+type SemanticRouteStatus = 'selected' | 'no_tool' | 'invalid' | 'failed' | 'timeout' | 'cancelled'
 
 interface RoutingMetric {
   source: 'rules' | 'semantic'
