@@ -589,6 +589,121 @@ pub async fn persist_document_transaction(
     run_persist_document(&pool, request).await
 }
 
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PersistPendingEmbeddingsRequest {
+    document_id: String,
+    file_path: String,
+    title: String,
+    content: String,
+    last_modified: i64,
+    chunks: Vec<PendingEmbeddingInput>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PendingEmbeddingInput {
+    id: String,
+    content: String,
+    title_path: Option<Vec<String>>,
+    source_type: Option<String>,
+    updated_at: Option<i64>,
+    embedding: Vec<f64>,
+    embedding_model: String,
+    embedding_preprocess_version: String,
+    embedding_input_hash: String,
+}
+
+async fn run_persist_pending_embeddings(
+    pool: &SqlitePool,
+    request: PersistPendingEmbeddingsRequest,
+) -> Result<Vec<String>, sqlx::Error> {
+    // Hold the writer lock across verification and insertion, including for other SQLite callers.
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let matches: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM documents WHERE id = ? AND file_path = ? \
+         AND last_modified = ? AND title = ? AND content = ?)",
+    )
+    .bind(&request.document_id)
+    .bind(&request.file_path)
+    .bind(request.last_modified)
+    .bind(&request.title)
+    .bind(&request.content)
+    .fetch_one(&mut *tx)
+    .await?;
+    if !matches {
+        tx.rollback().await?;
+        return Ok(Vec::new());
+    }
+
+    let mut written = Vec::new();
+    for chunk in request.chunks {
+        if chunk.embedding.is_empty() || chunk.embedding.iter().any(|value| !value.is_finite()) {
+            return Err(sqlx::Error::Protocol("Invalid backfill embedding".into()));
+        }
+        let row = sqlx::query(
+            "SELECT c.title_path FROM chunks c WHERE c.id = ? AND c.document_id = ? \
+             AND c.content = ? AND COALESCE(c.updated_at, 0) = ? \
+             AND COALESCE(NULLIF(c.source_type, ''), 'markdown') = ? \
+             AND NOT EXISTS (SELECT 1 FROM embeddings e WHERE e.chunk_id = c.id)",
+        )
+        .bind(&chunk.id)
+        .bind(&request.document_id)
+        .bind(&chunk.content)
+        .bind(chunk.updated_at.unwrap_or(0))
+        .bind(chunk.source_type.as_deref().unwrap_or("markdown"))
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some(row) = row else { continue };
+        let title_path: Option<String> = row.try_get("title_path")?;
+        let title_path = title_path.and_then(|value| serde_json::from_str(&value).ok());
+        if chunk.title_path != title_path {
+            continue;
+        }
+
+        let embedding = serde_json::to_string(&chunk.embedding)
+            .map_err(|error| sqlx::Error::Encode(Box::new(error)))?;
+        sqlx::query(
+            "INSERT INTO embeddings (chunk_id, embedding, embedding_model, preprocess_version, input_hash) \
+             VALUES (?, ?, ?, ?, ?)",
+        )
+        .bind(&chunk.id)
+        .bind(embedding)
+        .bind(chunk.embedding_model)
+        .bind(chunk.embedding_preprocess_version)
+        .bind(chunk.embedding_input_hash)
+        .execute(&mut *tx)
+        .await?;
+        written.push(chunk.id);
+    }
+
+    if !written.is_empty() {
+        sqlx::query(
+            "UPDATE embedding_jobs SET status = 'done', error = NULL, updated_at = unixepoch() \
+             WHERE document_id = ? AND file_path = ? AND status != 'done' AND NOT EXISTS (\
+                 SELECT 1 FROM chunks c WHERE c.document_id = embedding_jobs.document_id \
+                 AND NOT EXISTS (SELECT 1 FROM embeddings e WHERE e.chunk_id = c.id))",
+        )
+        .bind(&request.document_id)
+        .bind(&request.file_path)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+    Ok(written)
+}
+
+#[tauri::command]
+pub async fn persist_pending_embeddings_transaction(
+    app: AppHandle,
+    request: PersistPendingEmbeddingsRequest,
+) -> Result<Vec<String>, String> {
+    let pool = open_write_pool(database_path(&app)?).await?;
+    run_persist_pending_embeddings(&pool, request)
+        .await
+        .map_err(|error| error.to_string())
+}
+
 /// Optional v2 intake. The caller computes SHA-256 over the exact source snapshot;
 /// the worker must recheck it before use. The receipt never stores message text.
 #[derive(Clone, Debug, Deserialize)]
@@ -4890,6 +5005,171 @@ mod tests {
             },
             enqueue_embedding_job: Some(true),
         }
+    }
+
+    fn pending_embeddings_fixture(doc: &DocumentInput) -> PersistPendingEmbeddingsRequest {
+        PersistPendingEmbeddingsRequest {
+            document_id: doc.id.clone(),
+            file_path: doc.file_path.clone(),
+            title: doc.title.clone(),
+            content: doc.content.clone(),
+            last_modified: doc.last_modified,
+            chunks: doc
+                .chunks
+                .iter()
+                .map(|chunk| PendingEmbeddingInput {
+                    id: chunk.id.clone(),
+                    content: chunk.content.clone(),
+                    title_path: chunk.title_path.clone(),
+                    source_type: chunk.source_type.clone(),
+                    updated_at: chunk.updated_at,
+                    embedding: vec![1.0, 0.0],
+                    embedding_model: "fixture-model".into(),
+                    embedding_preprocess_version: "fixture-version".into(),
+                    embedding_input_hash: "fixture-input".into(),
+                })
+                .collect(),
+        }
+    }
+
+    #[tokio::test]
+    async fn pending_embeddings_cannot_restore_removed_rewritten_or_rebuilt_documents() {
+        for change in ["remove", "rewrite", "rebuild"] {
+            let pool = test_pool().await;
+            let old = document_with_chunks(&["Original"]);
+            let backfill = pending_embeddings_fixture(&old.document);
+            run_persist_document(&pool, old).await.unwrap();
+
+            let mut latest = document_with_chunks(&["Current"]);
+            latest.document.last_modified = 2;
+            if change == "rebuild" {
+                latest.document.id = "replacement-document".into();
+                latest.document.chunks[0].id = "replacement-chunk".into();
+            }
+            if change != "rewrite" {
+                run_remove_knowledge_document(&pool, latest.document.file_path.clone())
+                    .await
+                    .unwrap();
+            }
+            if change != "remove" {
+                run_persist_document(&pool, latest.clone()).await.unwrap();
+            }
+
+            assert!(run_persist_pending_embeddings(&pool, backfill)
+                .await
+                .unwrap()
+                .is_empty());
+            let docs: Vec<(String, String)> = sqlx::query_as("SELECT id, content FROM documents")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+            let chunks: Vec<(String, String)> = sqlx::query_as("SELECT id, content FROM chunks")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+            let vectors: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM embeddings")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+            assert_eq!(vectors, 0);
+            if change == "remove" {
+                assert!(docs.is_empty());
+                assert!(chunks.is_empty());
+            } else {
+                assert_eq!(docs, vec![(latest.document.id, "Current".into())]);
+                assert_eq!(
+                    chunks,
+                    vec![(latest.document.chunks[0].id.clone(), "Current".into())]
+                );
+            }
+            let jobs: Vec<String> = sqlx::query_scalar("SELECT status FROM embedding_jobs")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+            assert_eq!(
+                jobs,
+                if change == "remove" {
+                    vec![]
+                } else {
+                    vec!["pending".to_string()]
+                }
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn pending_embeddings_only_fill_matching_chunks_and_update_existing_job_atomically() {
+        let pool = test_pool().await;
+        let mut old = document_with_chunks(&["Original", "Retained"]);
+        old.document.content_hash = None;
+        old.document.chunks[1].embedding = Some(vec![0.0, 1.0]);
+        old.document.chunks[1].embedding_model = Some("retained-model".into());
+        let backfill = pending_embeddings_fixture(&old.document);
+        run_persist_document(&pool, old).await.unwrap();
+
+        let mut stale = backfill.clone();
+        stale.chunks[0].title_path = Some(vec!["Stale heading".into()]);
+        assert!(run_persist_pending_embeddings(&pool, stale)
+            .await
+            .unwrap()
+            .is_empty());
+
+        let mut invalid = backfill.clone();
+        invalid.chunks[1].embedding.clear();
+        assert!(run_persist_pending_embeddings(&pool, invalid)
+            .await
+            .is_err());
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM embeddings")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(count, 1);
+        let status: String = sqlx::query_scalar("SELECT status FROM embedding_jobs")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(status, "pending");
+
+        assert_eq!(
+            run_persist_pending_embeddings(&pool, backfill.clone())
+                .await
+                .unwrap(),
+            vec!["chunk-0".to_string()]
+        );
+        assert!(run_persist_pending_embeddings(&pool, backfill)
+            .await
+            .unwrap()
+            .is_empty());
+        let rows: Vec<(String, String, String, Option<String>, Option<String>)> = sqlx::query_as(
+            "SELECT chunk_id, embedding, embedding_model, preprocess_version, input_hash FROM embeddings ORDER BY chunk_id",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            rows,
+            vec![
+                (
+                    "chunk-0".into(),
+                    "[1.0,0.0]".into(),
+                    "fixture-model".into(),
+                    Some("fixture-version".into()),
+                    Some("fixture-input".into())
+                ),
+                (
+                    "chunk-1".into(),
+                    "[0.0,1.0]".into(),
+                    "retained-model".into(),
+                    None,
+                    None
+                ),
+            ]
+        );
+        let status: String = sqlx::query_scalar("SELECT status FROM embedding_jobs")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(status, "done");
     }
 
     fn backup_with_messages(contents: &[&str]) -> BackupPayloadInput {

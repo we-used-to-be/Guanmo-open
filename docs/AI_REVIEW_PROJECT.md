@@ -33,6 +33,12 @@ MEDIUM / HIGH 任务应提供以下简短提示词：
 
 - 只有用户明确指明调用 `ai-code-review` Skill 后，才执行对应风险级别的模型 Review、P0/P1 判断和最多一次 Fix → Re-review；Machine Gate 优先复用已有结果，不为模型 Review 自动补跑复杂命令。
 
+### OpenCodeReview Delegation 试点
+
+- 用户显式调用 `ai-code-review` 后，已授权的 Reviewer 可在同一轮审查中用 `ocr delegate preview --format json` 清点文件，再用相同 Git 基准的 `ocr delegate rule --format json` 读取规则。预览与 `git diff` 按当前任务范围对账。按本项目图谱规则获取调用链，并按 `AGENTS.md` 读取命中的模块契约。
+- 检查 OCR 的排除原因与规则告警。任务内的删除项、契约、测试或其他未覆盖项用 Git 和现有证据补审。OCR 缺失、失败或输出不兼容时，同一 Reviewer 回到原有 Git 审查入口，并记录仍未验证的范围。
+- Reviewer 保持只读，沿用本 Profile 的风险、Machine Gate、证据和验收标准。输出仍由 `ai-code-review` 汇总。
+
 ## Blast Radius Analysis（修改前影响分析）
 
 - 按风险信号按需触发，不按风险级别机械执行：修改涉及下方风险信号（共享状态、生命周期、缓存、异步竞态、文件快速切换、文档模型、DB / 文件系统）时，无论风险级别与代码量，写代码前必须完成简短 Blast Radius 分析；未命中信号的普通局部修改不要求模板输出。

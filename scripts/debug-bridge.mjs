@@ -7,6 +7,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import readline from 'node:readline'
 import { connectPage, createEnvironment, getFreePort } from './measure-cold-start.mjs'
+import { importTestCredential, saveTestCredential } from './debug-bridge-credential.mjs'
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const tauriCli = join(repoRoot, 'node_modules', '@tauri-apps', 'cli', 'tauri.js')
@@ -28,7 +29,9 @@ async function main() {
   const webviewPath = join(runRoot, 'webview2')
   const hostAppDataPath = resolve(process.env.APPDATA || join(process.env.USERPROFILE || tmpdir(), 'AppData', 'Roaming'))
   const expectedConfigDirectory = join(hostAppDataPath, applicationIdentifier)
+  const vaultPath = join(hostAppDataPath, 'com.guanmo.debug-bridge-credentials', 'deepseek.json')
   if (existsSync(expectedConfigDirectory)) throw new Error('Debug Bridge profile already exists')
+  importTestCredential(vaultPath, expectedConfigDirectory)
   mkdirSync(appDataPath, { recursive: true })
   writeFileSync(fixturePath, '# Debug Bridge fixture\n\nInitial value: GLASS-417\n\nA private note stays in this temporary file.\n', 'utf8')
 
@@ -125,6 +128,9 @@ async function main() {
       return { ...status, configDirectory }
     }, connectionTimeoutMs)
 
+    const model = await invoke(cdp, 'ai.configureDeepSeek', {}, undefined, sessionId)
+    if (model.status !== 'ok') throw new Error('DeepSeek test configuration failed')
+
     process.stdout.write(`${JSON.stringify({
       event: 'ready',
       protocolVersion: ready.protocolVersion,
@@ -137,13 +143,14 @@ async function main() {
       releaseTestPackagePath,
       releaseTestPackageSha256,
       cdpPort: port,
+      deepseekConfigured: model.result.configured,
       configDirectory: ready.configDirectory,
       webviewProfile: webviewPath,
       fixturePath,
       note: 'Temporary files are retained for inspection.',
     })}\n`)
 
-    await runJsonLineCommands(cdp, child, fixturePath, sessionId, runRoot)
+    await runJsonLineCommands(cdp, child, fixturePath, sessionId, runRoot, expectedConfigDirectory, vaultPath)
   } finally {
     cdp?.close()
     await stopProcessTree(child)
@@ -178,7 +185,7 @@ function hashFile(path) {
   })
 }
 
-async function runJsonLineCommands(cdp, child, fixturePath, sessionId, runRoot) {
+async function runJsonLineCommands(cdp, child, fixturePath, sessionId, runRoot, configDirectory, vaultPath) {
   const input = readline.createInterface({ input: process.stdin, crlfDelay: Infinity })
   const requestIds = new Set()
   for await (const line of input) {
@@ -198,6 +205,14 @@ async function runJsonLineCommands(cdp, child, fixturePath, sessionId, runRoot) 
         continue
       }
       requestIds.add(request.requestId)
+      if (request.name === 'credential.saveDeepSeek') {
+        await assertSession(cdp, sessionId)
+        const status = await invoke(cdp, 'ai.configureDeepSeek', {}, undefined, sessionId)
+        if (status.status !== 'ok' || !status.result?.configured) throw new Error('DeepSeek test credential is not configured')
+        saveTestCredential(configDirectory, vaultPath)
+        writeResponse({ requestId: request.requestId, status: 'ok', result: { saved: true } })
+        continue
+      }
       if (request.name === 'bridge.close') {
         input.close()
         try {

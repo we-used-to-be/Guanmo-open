@@ -1,4 +1,6 @@
 import { isDebugBridgeEnabled } from './debugBridgeAvailability'
+import { AI_CHAT_PRESETS, type ChatProtocol } from './ai/types'
+import { syncDesktopCredential, useSettingsStore } from '@/stores/settingsStore'
 
 type DebugCommand = (args: unknown) => unknown | Promise<unknown>
 
@@ -27,6 +29,7 @@ const allowedCommands = new Set([
   'document.setMode',
   'document.save',
   'ai.open',
+  'ai.configureDeepSeek',
   'ai.context.selection',
   'ai.context.file',
   'ai.context.remove',
@@ -82,10 +85,18 @@ export function installDebugBridge(): (() => void) | null {
         return { requestId, status: 'error', error: { code: 'debug_record_not_owned', message: 'Only a reading mark created in this Bridge session can be changed' } }
       }
       const command = commands.get(name)
-      if (!command) return { requestId, status: 'error', error: { code: 'command_not_ready', message: 'command is not registered' } }
+      if (!command && name !== 'ai.configureDeepSeek') return { requestId, status: 'error', error: { code: 'command_not_ready', message: 'command is not registered' } }
 
       try {
-        const result = await command(args)
+        if (name === 'ai.configureDeepSeek') {
+          const preset = AI_CHAT_PRESETS.find((item) => item.key === 'deepseek')
+          if (!preset) throw new Error('deepseek_preset_missing')
+          useSettingsStore.getState().updateAiConfig({ protocol: preset.protocol as ChatProtocol, provider: preset.provider, baseUrl: preset.baseUrl, chatModel: preset.chatModel ?? '' })
+          const synced = await syncDesktopCredential('chat')
+          if (!synced) throw new Error('deepseek_configuration_failed')
+          return { requestId, status: 'ok', result: { configured: useSettingsStore.getState().ai.apiKeyConfigured === true } }
+        }
+        const result = await command!(args)
         if (window.__GUANMO_DEBUG_BRIDGE__ !== bridge) return closedResponse(requestId)
         if (name === 'reading.artifacts.save' && isRecord(result) && typeof result.id === 'string') createdArtifactIds.add(result.id)
         if (name === 'reading.marks.create' && isRecord(result) && typeof result.id === 'string') createdMarkIds.add(result.id)

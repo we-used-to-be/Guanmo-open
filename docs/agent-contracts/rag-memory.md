@@ -24,6 +24,7 @@
 
 - RAG 文档使用精确 SHA-256 `documents.content_hash` 跳过未变化内容；Embedding 缓存只允许按 `embedding_model/preprocess_version/input_hash` 完整匹配复用。
 - RAG 更新必须在事务内增量写入文档、语义块、向量和队列任务；未变化块沿用旧 ID 与向量，已消失块及其向量必须删除，失败时保留旧索引。
+- 历史分块补齐在路径锁外生成向量，提交前按同路径串行并复核 Embedding 配置。Rust 在 SQLite 写事务内匹配文档与分块快照，只填仍缺失的向量；已有向量、正文和分块保持原值。仅实际写入后刷新原生检索索引，向量齐全时同步完成已有队列任务。
 - `chunks_fts` 是 `chunks` 的可重建 FTS5 派生索引；schema 升级回填旧分块，增删改由 SQLite 触发器同步。双字中文与 FTS 查询失败时沿用原关键词匹配，不得丢失已有分块召回。
 - RAG 增量索引回归检查使用 `npm run test:rag-index`。
 

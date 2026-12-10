@@ -149,6 +149,32 @@ export async function persistDocument(
   })
 }
 
+export async function persistPendingEmbeddings(doc: Document, pending: Chunk[]): Promise<string[]> {
+  if (!isDatabaseReady()) return []
+  const chunks = pending.flatMap((chunk) => chunk.embedding ? [{
+    id: chunk.id,
+    content: chunk.content,
+    titlePath: chunk.titlePath,
+    sourceType: chunk.sourceType,
+    updatedAt: chunk.updatedAt,
+    embedding: chunk.embedding,
+    embeddingModel: chunk.embeddingModel,
+    embeddingPreprocessVersion: chunk.embeddingPreprocessVersion,
+    embeddingInputHash: chunk.embeddingInputHash,
+  }] : [])
+  if (chunks.length === 0) return []
+  return invoke<string[]>('persist_pending_embeddings_transaction', {
+    request: {
+      documentId: doc.id,
+      filePath: doc.filePath,
+      title: doc.title,
+      content: doc.content,
+      lastModified: doc.lastModified,
+      chunks,
+    },
+  })
+}
+
 /**
  * Remove a document and all related data from the database.
  */

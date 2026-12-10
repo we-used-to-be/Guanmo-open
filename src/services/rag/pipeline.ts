@@ -19,6 +19,7 @@ import {
   loadKnowledgeDocumentSummaries,
   loadRagStatsAggregate,
   listEmbeddingJobs,
+  persistPendingEmbeddings,
   removeEmbeddingJobByPath,
   retryFailedEmbeddingJobsInDatabase,
   updateEmbeddingJobStatus,
@@ -452,23 +453,31 @@ export async function embedPendingChunks(): Promise<EmbedResult> {
     throw new Error('Embedding client not initialized. Configure embedding API first.')
   }
 
+  const embeddingConfig = getEmbeddingConfig()
   const summaries = await loadKnowledgeDocumentSummaries()
   const total: EmbedResult = { embedded: 0, failed: 0, errors: [] }
 
   for (const summary of summaries) {
     if (summary.embeddedChunks >= summary.totalChunks) continue
-    const doc = await loadDocumentById(summary.id)
-    if (!doc) continue
+    const doc = await runSerializedDocumentOperation(summary.filePath, () => loadDocumentById(summary.id))
+    if (!doc || doc.filePath !== summary.filePath) continue
+    if (getEmbeddingConfig() !== embeddingConfig) break
     const pending = doc.chunks.filter((c) => !c.embedding)
     if (pending.length === 0) continue
 
     const result = await embedChunks(pending, doc.title)
-    total.embedded += result.embedded
-    total.failed += result.failed
-    total.errors.push(...result.errors)
-    vectorStore.addDocument(doc)
-    await vectorStore.flushPersistence()
-    await refreshNativeRagIndexDocument(doc.filePath)
+    await runSerializedDocumentOperation(doc.filePath, async () => {
+      if (getEmbeddingConfig() !== embeddingConfig) return
+      total.failed += result.failed
+      total.errors.push(...result.errors)
+      if (result.embedded === 0) return
+
+      const written = await persistPendingEmbeddings(doc, pending)
+      if (written.length === 0) return
+      total.embedded += written.length
+      vectorStore.removeByFilePathFromMemory(doc.filePath)
+      await refreshNativeRagIndexDocument(doc.filePath)
+    })
   }
 
   return total

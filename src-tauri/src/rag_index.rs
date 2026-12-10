@@ -646,7 +646,8 @@ where
                     let mut index = index
                         .write()
                         .map_err(|_| "RAG index poisoned".to_string())?;
-                    let dimension = index.vector_dimension;
+                    let dimension = index.vector_dimension.or(fresh.vector_dimension);
+                    index.vector_dimension = dimension;
                     index.documents.extend(fresh.documents);
                     index
                         .chunks
@@ -826,7 +827,8 @@ async fn refresh_ready_index(
     if let Some((document, chunks)) = raw {
         let (fresh, _) = build_index(vec![document], chunks);
         index.documents.extend(fresh.documents);
-        let vector_dimension = index.vector_dimension;
+        let vector_dimension = index.vector_dimension.or(fresh.vector_dimension);
+        index.vector_dimension = vector_dimension;
         index
             .chunks
             .extend(fresh.chunks.into_iter().map(|mut chunk| {
@@ -1887,6 +1889,70 @@ mod tests {
         let index = control.index.as_ref().unwrap().read().unwrap();
         assert_eq!(index.chunks.len(), 1);
         assert_eq!(index.chunks[0].content, "updated anonymous content");
+    }
+
+    #[tokio::test]
+    async fn pending_embeddings_first_vectors_are_searchable_after_refresh() {
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        for statement in [
+            "CREATE TABLE documents (id TEXT PRIMARY KEY, file_path TEXT, title TEXT, last_modified INTEGER)",
+            "CREATE TABLE chunks (id TEXT PRIMARY KEY, document_id TEXT, content TEXT, content_hash TEXT, chunk_index INTEGER, start_line INTEGER, end_line INTEGER, title_path TEXT, heading TEXT, source_type TEXT)",
+            "CREATE TABLE embeddings (chunk_id TEXT PRIMARY KEY, embedding TEXT)",
+            "INSERT INTO documents VALUES ('a', 'C:/anonymous-a.md', 'anonymous', 0)",
+            "INSERT INTO chunks VALUES ('c', 'a', 'anonymous content', NULL, 0, 1, 1, NULL, NULL, 'markdown')",
+        ] {
+            pool.execute(statement).await.unwrap();
+        }
+
+        let path = "C:/anonymous-a.md";
+        for initializing in [false, true] {
+            pool.execute("DELETE FROM embeddings").await.unwrap();
+            let (index, _) = load_batched_index(&pool, None, || Ok(())).await.unwrap();
+            assert_eq!(index.vector_dimension, None);
+            let service = RagIndexService::default();
+            {
+                let mut control = service.control.lock().unwrap();
+                control.index = Some(Arc::new(RwLock::new(index)));
+                control.status = if initializing {
+                    control
+                        .pending_changes
+                        .insert(path.into(), PendingChange::Refresh);
+                    IndexStatus::Initializing
+                } else {
+                    IndexStatus::Ready
+                };
+            }
+
+            pool.execute("INSERT INTO embeddings VALUES ('c', '[1,0]')")
+                .await
+                .unwrap();
+            if initializing {
+                apply_pending_changes(&service, &pool, || Ok(()))
+                    .await
+                    .unwrap();
+            } else {
+                refresh_ready_index(&pool, &service, path).await.unwrap();
+            }
+
+            let control = service.control.lock().unwrap();
+            assert_eq!(state_response(&control).valid_vector_count, 1);
+            let index = control.index.as_ref().unwrap().read().unwrap();
+            let results = search_index(
+                &index,
+                &RagSearchRequest {
+                    query_vector: Some(vec![1.0, 0.0]),
+                    keyword_search_enabled: false,
+                    threshold: 0.5,
+                    ..boost_test_request()
+                },
+            );
+            assert_eq!(results.len(), 1);
+            assert_eq!(results[0].retrieval_mode, "vector");
+        }
     }
 
     #[tokio::test]

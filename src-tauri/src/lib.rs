@@ -2259,6 +2259,7 @@ pub fn run() {
             api_http::cancel_external_http_request,
             api_http::acknowledge_external_http_stream,
             database_transactions::persist_document_transaction,
+            database_transactions::persist_pending_embeddings_transaction,
             database_transactions::replace_chat_answer_transaction,
             database_transactions::persist_memory_intake_transaction,
             database_transactions::persist_chat_message_with_memory_intake,

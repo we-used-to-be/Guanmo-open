@@ -43,6 +43,7 @@ commands.allow = [
   "cancel_external_http_request",
   "acknowledge_external_http_stream",
   "persist_document_transaction",
+  "persist_pending_embeddings_transaction",
   "replace_chat_answer_transaction",
   "persist_memory_intake_transaction",
   "persist_chat_message_with_memory_intake",
