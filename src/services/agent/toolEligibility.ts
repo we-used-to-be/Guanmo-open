@@ -59,6 +59,13 @@ export function qualifyTool(name: string, context: ToolEligibilityContext): Tool
 
 export function explicitlyDeniesTool(name: string, text: string): boolean {
   const no = '(?:不要|不用|无需|不必|禁止|别)'
+  const shortNo = '(?:^|[，。！？、：；,;!?\\n])\\s*(?:(?:全程|本轮|此次)\\s*)?不(?:再)?'
+  const shortDenials: Record<string, RegExp> = {
+    search_knowledge: new RegExp(shortNo + '(?:查(?:看|找|询|一下|查)?|读(?:取)?|用|检索|搜索)(?:本地)?(?:知识库|资料库)'),
+    web_search: new RegExp(shortNo + '(?:联网|上网|网络搜索|外发)'),
+    read_context_file: new RegExp(shortNo + '(?:读取|读|打开)(?:任何|我的|这个|该)?(?:附件|文件)'),
+  }
+  if (shortDenials[name]?.test(text.replace(/「[^」]*」|『[^』]*』|“[^”]*”|"(?:\\.|[^"\\])*"|\x60[^\x60]*\x60/g, ' '))) return true
   const denied: Record<string, RegExp> = {
     search_memory: new RegExp(no + '[^，。！？,;；!?]{0,10}(?:查|读|用|检索|回忆)[^，。！？,;；!?]{0,6}(?:记忆|历史)'),
     search_knowledge: new RegExp(no + '[^，。！？,;；!?]{0,10}(?:查|读|用|检索)[^，。！？,;；!?]{0,6}(?:知识库|资料库)'),

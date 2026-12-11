@@ -198,6 +198,20 @@ describe('Agent 行动安全底座', () => {
     expect(useChatStore.getState().messages[0].actionProposal?.status).toBe('completed')
   })
 
+  it('拒绝后即使收到确认也不执行提醒', async () => {
+    const proposal = makeProposal()
+    useChatStore.setState({
+      messages: [{ id: 'assistant-1', role: 'assistant', content: '确认', actionProposal: proposal }],
+    })
+
+    const { confirmActionProposalCommand, rejectActionProposalCommand } = await import('@/services/actionProposalCommand')
+    rejectActionProposalCommand(proposal.id)
+    await confirmActionProposalCommand(proposal.id)
+
+    expect(executeReadingReminderCommand).not.toHaveBeenCalled()
+    expect(useChatStore.getState().messages[0].actionProposal?.status).toBe('rejected')
+  })
+
   it('过期提案不会执行', async () => {
     const proposal = { ...makeProposal(1), expiresAt: 2 }
     useChatStore.setState({

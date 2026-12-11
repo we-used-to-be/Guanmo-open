@@ -152,6 +152,26 @@ describe('Router V2 real chat orchestration', () => {
     expect(useChatStore.getState().messages.at(-1)?.content).toBe('anonymous direct answer')
   })
 
+  it.each(['请阅读全文并总结', '请替换原文为简短版本'])('missing inputs reach the model: %s', async query => {
+    mocks.chunks.push([{content:'请先提供所需的文件或选区。',done:true}])
+    const {result}=renderHook(()=>useAiChat())
+    await act(async()=>{await result.current.sendMessage(query)})
+    expect(mocks.answer).toHaveBeenCalledTimes(1)
+    expect(useChatStore.getState().messages.at(-1)?.content).toContain('请先提供')
+  })
+
+  it.each(['不查知识库', '不查看知识库'])('does not repair a knowledge read explicitly declined in a JSON explanation: %s', async denial => {
+    const example = '{"tool":"search_knowledge","args":{"query":"匿名示例"}}'
+    mocks.chunks.push([{ content: example, done: true }])
+    const { result } = renderHook(() => useAiChat())
+    await act(async () => {
+      await result.current.sendMessage(`只解释这个 JSON，不执行、不联网、${denial}；请把 JSON 原样放在正文，然后一句话解释。${example}`)
+    })
+    expect(mocks.knowledge).not.toHaveBeenCalled()
+    expect(mocks.answer).toHaveBeenCalledTimes(1)
+    expect(useChatStore.getState().messages.at(-1)?.content).toBe(example)
+  })
+
   it.each([true,false])('checks direct attachment A and precisely named folder member B independently (B readable=%s)',async ok=>{
     const tab={id:'mixed-file-a',title:'A.md',filePath:'D:/mix/A.md',content:'A_MEASURE_114',savedContent:'A_MEASURE_114',modified:false}
     const priorRoots=useAppStore.getState().workspaceRoots
@@ -160,7 +180,7 @@ describe('Router V2 real chat orchestration', () => {
     else disk.mockRejectedValue(new Error('fixture unreadable'))
     useAppStore.setState({workspaceRoots:[{id:'mix-root',name:'mix',path:'D:/mix'}]})
     useEditorStore.getState().openTab(tab)
-    mocks.chunks.push([{content:'未经核实的两份全文都读完了',done:true}],[{content:'A 和 B 的结果已核对。',done:true}])
+    mocks.chunks.push([{content:'',done:true,toolCallDeltas:[{index:0,id:'read-b',name:'read_context_file',arguments:JSON.stringify({path:'D:/mix/Docs/B.md',mode:'full'})}]}],[{content:ok?'A 和 B 的结果已核对。':'B 无法读取。',done:true}])
     try{
       const {result}=renderHook(()=>useAiChat())
       await act(async()=>{await result.current.sendMessage('请总结附件全文，并包括目录中的「B.md」',false,[
@@ -179,26 +199,64 @@ describe('Router V2 real chat orchestration', () => {
   })
   it.each(['save_memory','propose_create_reading_reminder'] as const)('does not offer an early %s card before required retrieval',async name=>{
     const args=(payload:string)=>name==='save_memory'?{content:payload,category:'preference'}:{title:payload,afterMinutes:10}
-    const event=(id:string,payload:string)=>[{content:'',done:true,toolCallDeltas:[{index:0,id,name,arguments:JSON.stringify(args(payload))}]}]
+    mocks.knowledge.mockResolvedValue([{chunk:{id:'c',documentId:'d',content:'匿名证据',index:0,startLine:1,endLine:1},score:1,document:{id:'d',filePath:'D:/fixture/test.md',title:'测试',content:'匿名证据',lastModified:1,chunks:[]},retrievalMode:'keyword'}])
+    const event=(id:string,payload:string)=>[{content:'',done:true,toolCallDeltas:[...(id==='premature'?[{index:0,id:'read',name:'search_knowledge',arguments:'{\"query\":\"资料\"}'}]:[]),{index:id==='premature'?1:0,id,name,arguments:JSON.stringify(args(payload))}]}]
     mocks.chunks.push(event('premature','未经检索的错误稿'),event('post-evidence','检索后重新生成的提案'))
     const {result}=renderHook(()=>useAiChat())
     await act(async()=>{await result.current.sendMessage(name==='save_memory'?'先查知识库，再记住查到的结果':'先查知识库，再根据结果创建提醒')})
     const proposals=useChatStore.getState().messages.map(m=>m.actionProposal).filter(Boolean)
     expect(mocks.knowledge).toHaveBeenCalled()
-    expect(mocks.answer.mock.calls[1][0].messages.some((m:{content:string})=>m.content.includes('系统已补调 search_knowledge'))).toBe(true)
+    expect(mocks.answer.mock.calls[1][0].messages.some((m:{content:string})=>m.content.includes('工具返回结果') || m.role === 'tool')).toBe(true)
     expect(proposals).toHaveLength(1)
     expect(JSON.stringify(proposals)).toContain('检索后重新生成的提案')
     expect(JSON.stringify(proposals)).not.toContain('未经检索的错误稿')
   })
   it('does not emit a pending proposal if required retrieval fails',async()=>{
     mocks.knowledge.mockRejectedValue(new Error('fixture retrieval unavailable'))
-    mocks.chunks.push([{content:'',done:true,toolCallDeltas:[{index:0,id:'premature',name:'save_memory',arguments:'{"content":"未经检索"}'}]}],
-      [{content:'已保存（未核验）',done:true}])
+    mocks.chunks.push([{content:'',done:true,toolCallDeltas:[{index:0,id:'read',name:'search_knowledge',arguments:'{"query":"资料"}'},{index:1,id:'premature',name:'save_memory',arguments:'{"content":"未经检索"}'}]}],
+      [{content:'',done:true,toolCallDeltas:[{index:0,id:'again',name:'save_memory',arguments:'{"content":"未核验"}'}]}],[{content:'读取失败。',done:true}])
     const {result}=renderHook(()=>useAiChat())
     await act(async()=>{await result.current.sendMessage('先查知识库，再记住查到的结果')})
     expect(mocks.knowledge).toHaveBeenCalled()
     expect(useChatStore.getState().messages.some(m=>m.actionProposal)).toBe(false)
     expect(useChatStore.getState().messages.at(-1)?.content).not.toContain('已保存')
+  })
+  it('does not offer a proposal after a same-batch empty read', async () => {
+    mocks.knowledge.mockResolvedValue([])
+    mocks.chunks.push(
+      [{content:'',done:true,toolCallDeltas:[{index:0,id:'read',name:'search_knowledge',arguments:'{"query":"资料"}'},{index:1,id:'early',name:'save_memory',arguments:'{"content":"猜测"}'}]}],
+      [{content:'',done:true,toolCallDeltas:[{index:0,id:'again',name:'save_memory',arguments:'{"content":"猜测"}'}]}],
+      [{content:'没有找到资料。',done:true}],
+    )
+    const {result}=renderHook(()=>useAiChat())
+    await act(async()=>{await result.current.sendMessage('先查知识库，再记住结果')})
+    expect(mocks.knowledge).toHaveBeenCalled()
+    expect(useChatStore.getState().messages.some(m=>m.actionProposal)).toBe(false)
+  })
+  it('discards a write generated in the same batch as required retrieval', async () => {
+    const evidence = 'FIXTURE-824'
+    const chunk = { id: 'fixture-chunk', documentId: 'fixture-doc', content: evidence, index: 0, startLine: 1, endLine: 1 }
+    mocks.knowledge.mockResolvedValue([{
+      chunk,
+      score: 1,
+      document: { id: chunk.documentId, filePath: 'D:/fixture/record.md', title: '匿名记录', content: evidence, lastModified: 1, chunks: [chunk] },
+      retrievalMode: 'keyword',
+    }])
+    mocks.chunks.push(
+      [{ content: '', done: true, toolCallDeltas: [
+        { index: 0, id: 'read', name: 'search_knowledge', arguments: '{"query":"代号"}' },
+        { index: 1, id: 'early', name: 'save_memory', arguments: '{"content":"错误草案","category":"preference"}' },
+      ] }],
+      [{ content: '', done: true, toolCallDeltas: [
+        { index: 0, id: 'grounded', name: 'save_memory', arguments: JSON.stringify({ content: evidence, category: 'preference' }) },
+      ] }],
+    )
+    const { result } = renderHook(() => useAiChat())
+    await act(async () => { await result.current.sendMessage('先查知识库，再记住查到的代号') })
+    expect(mocks.knowledge).toHaveBeenCalledTimes(1)
+    expect(mocks.answer.mock.calls[1][0].messages.some((message: { content: string }) => message.content.includes(evidence))).toBe(true)
+    const proposals = useChatStore.getState().messages.flatMap(message => message.actionProposal ? [message.actionProposal] : [])
+    expect(proposals.map(proposal => proposal.payload.content)).toEqual([evidence])
   })
   it('emits proper native tool/result pair and grounds actual memory lookup in UI sources', async () => {
     mocks.chunks.push([{content:'',done:true,toolCallDeltas:[{index:0,id:'anon-m', name:'search_memory',arguments:'{"query":"风格"}'}]}],
@@ -221,6 +279,19 @@ describe('Router V2 real chat orchestration', () => {
     expect(mocks.classify).not.toHaveBeenCalled()
   })
 
+  it('sends the built-in selection context request and reads the authorized surroundings', async () => {
+    const content='匿名上文。选区内容。匿名下文。'
+    const tab={id:'context-selection',filePath:'C:/temp/context.md',title:'context',content,savedContent:content,modified:false}
+    useEditorStore.getState().openTab(tab)
+    mocks.chunks.push([{content:'',done:true,toolCallDeltas:[{index:0,id:'context-read',name:'read_selection_context',arguments:'{"level":1,"direction":"both"}'}]}],[{content:'根据邻文解释。',done:true}])
+    try {
+      const {result}=renderHook(()=>useAiChat())
+      await act(async()=>{await result.current.sendMessage('请结合上下文解释这段内容，优先读取选区附近内容，不要默认阅读全文',false,[{id:'s',type:'selection',filePath:tab.filePath,title:'context',preview:'选区内容',content:'选区内容',selectionFrom:5,selectionTo:9}])})
+      expect(mocks.answer).toHaveBeenCalledTimes(2)
+      expect(mocks.answer.mock.calls[1][0].messages.some((m:{content:string})=>m.content.includes('匿名上文') || m.content.includes('匿名下文'))).toBe(true)
+      expect(useChatStore.getState().messages.at(-1)?.content).toContain('根据邻文解释')
+    } finally { useEditorStore.getState().closeTab(tab.id) }
+  })
   it('current editor selection exposes read and replace without implying either action', async () => {
     const tab={id:'anon-s',filePath:'C:/temp/s.md',title:'s',content:'Hello.',savedContent:'Hello.',modified:false}
     useEditorStore.getState().openTab(tab)

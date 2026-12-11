@@ -53,10 +53,21 @@ describe('conversation request preparation', () => {
     expect(noTags.tagMetadata).toEqual([])
   })
 
-  it('honors a current-turn file refusal before loading an attached file', async () => {
+  it.each(['不要读取附件', '本轮不读取附件，只回答你好', '不读文件'])('honors a current-turn file refusal before loading an attached file: %s', async content => {
     const readFile = vi.fn().mockResolvedValue('private sentinel')
-    const r = await prepareConversationContext({ content:'不要读取附件', contextTags:[{id:'f',type:'file',title:'test',filePath:'x.md',content:null,preview:''}], readFile })
+    const r = await prepareConversationContext({ content, contextTags:[{id:'f',type:'file',title:'test',filePath:'x.md',content:null,preview:''}], readFile })
     expect(readFile).not.toHaveBeenCalled()
     expect(r.tagContext).not.toContain('private sentinel')
+  })
+
+  it('does not treat a quoted file refusal as the current user instruction', async () => {
+    const readFile = vi.fn().mockResolvedValue('anonymous content')
+    const prepared = await prepareConversationContext({
+      content: '解释「不读取附件」这句话，然后阅读附件',
+      contextTags: [{ id: 'f', type: 'file', title: 'test', filePath: 'x.md', content: null, preview: '' }],
+      readFile,
+    })
+    expect(readFile).toHaveBeenCalledOnce()
+    expect(prepared.tagContext).toContain('anonymous content')
   })
 })

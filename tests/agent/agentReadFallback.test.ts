@@ -260,6 +260,111 @@ describe('read routing and bounded Agent fallback', () => {
     expect(result.toolCalls).toBe(1)
   })
 
+  it('accepts a new proposal only after all pages of the same file were read', async () => {
+    const path='C:/Temp/anonymous.md'
+    setAgentScopeContext({contextTags:[{id:'f',type:'file',title:'anonymous',filePath:path,content:null,preview:''}]})
+    registerTool({name:'read_context_file',description:'fixture',parameters:[{name:'path',type:'string',required:true,description:'path'},{name:'mode',type:'string',required:true,description:'mode'},{name:'offset',type:'number',required:false,description:'offset'}],execute:async args=> {
+      const start=args.offset===2?2:0, end=start+2
+      return JSON.stringify({mode:'full',version:'v',startOffset:start,endOffset:end,totalLength:4,content:start?'CD':'AB',source:{mode:'full',filePath:path,version:'v',startOffset:start,endOffset:end,totalLength:4}})
+    }})
+    mocks.chat.mockResolvedValueOnce({...response(''),toolCalls:[{id:'r1',name:'read_context_file',args:{path,mode:'full'}},{id:'w1',name:'save_memory',args:{content:'提前',category:'preference'}}]})
+      .mockResolvedValueOnce({...response(''),toolCalls:[{id:'r2',name:'read_context_file',args:{path,mode:'full',offset:2}}]})
+      .mockResolvedValueOnce({...response(''),toolCalls:[{id:'w2',name:'save_memory',args:{content:'ABCD',category:'preference'}}]})
+    const text='读取文件并记住内容'
+    const decision=buildChatTurn(text,currentToolEligibilityContext(text))
+    const result=await executor.runAgent({query:text,routingDecision:decision,streamEnabled:false})
+    expect(result.steps.some(step=>step.toolName==='save_memory' && step.type==='observation' && step.content.includes('ABCD'))).toBe(true)
+    expect(result.steps.some(step=>step.toolName==='save_memory' && step.type==='observation' && step.content.includes('提前'))).toBe(false)
+  })
+
+  const fixtureWrite = (id: string) => ({ id, name: 'save_memory', args: { content: '未经验证', category: 'preference' } })
+  const assertNoProposal = (result: Awaited<ReturnType<typeof executor.runAgent>>) => {
+    expect(result.steps.some(step => step.toolName === 'save_memory' && step.type === 'action')).toBe(false)
+  }
+
+  it.each(['failed', 'empty'])('Gate D: blocks a write after a separate %s search', async outcome => {
+    if (outcome === 'failed') search.mockRejectedValue(new Error('fixture unavailable'))
+    mocks.chat.mockResolvedValueOnce({ ...response(''), toolCalls: [{ id: 'read', name: 'search_knowledge', args: { query } }] })
+      .mockResolvedValueOnce({ ...response(''), toolCalls: [fixtureWrite('write')] })
+      .mockResolvedValue(response('没有取得可保存的证据。'))
+    const text = '先查知识库，再记住查到的结果'
+    const result = await executor.runAgent({ query: text, streamEnabled: false })
+    expect(search).toHaveBeenCalledOnce()
+    assertNoProposal(result)
+  })
+
+  it.each(['default', 'range'])('Gate D: partial full read stays pending (%s)', async scenario => {
+    const path = 'C:/Temp/anonymous.md'
+    setAgentScopeContext({ contextTags: [{ id: 'f', type: 'file', title: 'anonymous', filePath: path, content: null, preview: '' }] })
+    const read = vi.fn(async (args: Record<string, unknown>) => {
+      const mode = args.mode ?? 'full'
+      const startOffset = mode === 'range' ? 2 : 0
+      const endOffset = startOffset + 2
+      const source = { mode, filePath: path, version: 'v', startOffset, endOffset, totalLength: 4 }
+      return JSON.stringify({ ...source, source, content: startOffset ? 'CD' : 'AB', nextOffset: endOffset < 4 ? endOffset : null })
+    })
+    registerTool({ name: 'read_context_file', description: 'fixture', parameters: [
+      { name: 'path', type: 'string', required: true, description: 'path' },
+      { name: 'mode', type: 'string', required: false, description: 'mode' },
+    ], execute: read })
+    mocks.chat.mockResolvedValueOnce({ ...response(''), toolCalls: [
+      { id: 'read', name: 'read_context_file', args: scenario === 'range' ? { path, mode: 'full' } : { path } },
+      fixtureWrite('early'),
+    ] })
+    if (scenario === 'range') mocks.chat.mockResolvedValueOnce({ ...response(''), toolCalls: [
+      { id: 'range', name: 'read_context_file', args: { path, mode: 'range' } },
+    ] })
+    mocks.chat.mockResolvedValueOnce({ ...response(''), toolCalls: [fixtureWrite('write')] })
+      .mockResolvedValue(response('全文还没有读完。'))
+    const result = await executor.runAgent({ query: '读完文件再记住结果', streamEnabled: false })
+    expect(read).toHaveBeenCalledTimes(scenario === 'range' ? 2 : 1)
+    assertNoProposal(result)
+  })
+
+  it('Gate D: a missing artifact detail does not authorize a new proposal', async () => {
+    const read = vi.fn(async () => JSON.stringify({ kind: 'reading_artifact_detail', key: 'mark:fixture', result: null, notFound: true }))
+    registerTool({ name: 'read_reading_artifacts', description: 'fixture', parameters: [
+      { name: 'key', type: 'string', required: false, description: 'key' },
+    ], execute: read })
+    mocks.chat.mockResolvedValueOnce({ ...response(''), toolCalls: [
+      { id: 'read', name: 'read_reading_artifacts', args: { key: 'mark:fixture' } }, fixtureWrite('early'),
+    ] }).mockResolvedValueOnce({ ...response(''), toolCalls: [fixtureWrite('write')] })
+      .mockResolvedValue(response('找不到该成果。'))
+    const result = await executor.runAgent({ query: '读取阅读成果详情，再记住结果', streamEnabled: false })
+    expect(read).toHaveBeenCalledOnce()
+    assertNoProposal(result)
+  })
+
+  it.each(['outline', 'partial'])('pagination regression: %s', async scenario => {
+    const path = 'C:/Temp/anonymous.md'
+    setAgentScopeContext({contextTags:[{id:'f',type:'file',title:'anonymous',filePath:path,content:null,preview:''}]})
+    registerTool({name:'read_context_file',description:'fixture',parameters:[
+      {name:'path',type:'string',required:true,description:'path'},
+      {name:'mode',type:'string',required:true,description:'mode'},
+    ], execute:async args => {
+      if(args.mode === 'outline') return JSON.stringify({mode:'outline',version:'v',headings:[{line:1,title:'章节'}],nextCursor:null})
+      const source={mode:'section',filePath:path,version:'v',startOffset:0,endOffset:2,totalLength:4}
+      return JSON.stringify({...source,source,content:'AB',rangeStartOffset:0,rangeEndOffset:scenario === 'partial' ? 4 : 2,nextOffset:scenario === 'partial' ? 2 : null})
+    }})
+    if(scenario === 'outline') mocks.chat.mockResolvedValueOnce({...response(''),toolCalls:[{id:'o',name:'read_context_file',args:{path,mode:'outline'}}]})
+    mocks.chat.mockResolvedValueOnce({...response(''),toolCalls:[{id:'s',name:'read_context_file',args:{path,mode:'section'}}]})
+      .mockResolvedValueOnce({...response(''),toolCalls:[fixtureWrite('w')]})
+      .mockResolvedValue(response('未完成。'))
+    const result=await executor.runAgent({query:'读取章节再记住',streamEnabled:false})
+    expect(result.steps.some(step=>step.toolName==='save_memory' && step.type==='action')).toBe(scenario === 'outline')
+  })
+
+  it('enforces host-required evidence even when the model emits only a write', async () => {
+    search.mockRejectedValue(new Error('fixture read failed'))
+    mocks.chat.mockResolvedValueOnce({ ...response(''), toolCalls: [{ id:'early', name:'save_memory', args:{content:'未经验证',category:'preference'} }] })
+    const text = '记住这个结果'
+    const decision = buildChatTurn(text, currentToolEligibilityContext(text), ['knowledge'])
+    const result = await executor.runAgent({query:text, routingDecision:decision, streamEnabled:false})
+    expect(search).toHaveBeenCalledTimes(1)
+    expect(result.steps.some(step => step.toolName === 'save_memory' && step.type === 'observation')).toBe(false)
+    expect(result.reason).toBe('error')
+  })
+
   it('reports an unavailable mandatory read without asking a tool-less model to promise a search', async () => {
     mocks.database = false
     mocks.chat.mockResolvedValue(response('我先在知识库里检索。'))
@@ -350,7 +455,7 @@ describe('read routing and bounded Agent fallback', () => {
     editTargets: [{ id: 'target', type: 'selection', title: 'anonymous',
       filePath: 'C:/Temp/anonymous.md', selectionFrom: 0, selectionTo: 4 }] })
     const query = '总结这个标题对应的正文内容'
-    const decision = buildChatTurn(query,currentToolEligibilityContext(query),[], 'section')
+    const decision = buildChatTurn(query,currentToolEligibilityContext(query),['selection_context'], 'section')
     mocks.chat.mockResolvedValueOnce(response('我先读取章节。')).mockResolvedValueOnce(response('本节说明'))
     const result = await executor.runAgent({ query, routingDecision: decision, streamEnabled: false })
     expect(mocks.chat.mock.calls[0][0].tools?.map(tool => tool.function.name)).toContain('read_selection_context')
