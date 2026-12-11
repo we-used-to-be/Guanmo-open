@@ -18,7 +18,10 @@ export function resolveNamedFolderFiles(query: string, tags: readonly ContextTag
   const tokens = [...query.matchAll(/[\`"“「《]([^\`"”」》\r\n]+?\.md)[\`"”」》]|(?:^|[\s：:（(，,])([^\s，。！？、：；\`“”「」《》]+?\.md)(?=$|[\s，。！？、；,.)）])/gi)]
   const paths = tokens.flatMap(match => {
     const raw = (match[1] || match[2]).trim().replace(/\\/g, '/')
-    if (!raw || raw.split('/').some(s => s === '.' || s === '..') || /[\u0000-\u001f*?]/.test(raw)) return []
+    if (!raw || raw.split('/').some(s => s === '.' || s === '..') || /[*?]/.test(raw)) return []
+    for (let i = 0; i < raw.length; i++) {
+      if (raw.charCodeAt(i) < 0x20) return []
+    }
     const absolute = raw.startsWith('/') || /^[a-z]:\//i.test(raw)
     const candidate = absolute ? normalizeFilePath(raw) : roots.length === 1 ? normalizeFilePath(roots[0] + '/' + raw) : ''
     return roots.some(root => candidate.startsWith(root + '/')) ? [candidate] : []
