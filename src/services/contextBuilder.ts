@@ -110,6 +110,7 @@ export async function buildContextFromTags(options: BuildContextOptions): Promis
   text: string
   fileCoverage?: ReadingSourceCoverage
   fullFileReceipts: AttachedFileReceipt[]
+  partialFileReceipts: AttachedFileReceipt[]
 }> {
   const { tags, readFile, maxChars = 8000, readingQuery } = options
 
@@ -120,6 +121,7 @@ export async function buildContextFromTags(options: BuildContextOptions): Promis
   const fileCount = remainingFiles
   const fileCoverage: ReadingSourceCoverage[] = []
   const fullFileReceipts: AttachedFileReceipt[] = []
+  const partialFileReceipts: AttachedFileReceipt[] = []
 
   for (const { tag } of orderedTags) {
     const remaining = maxChars - usedChars
@@ -156,9 +158,12 @@ export async function buildContextFromTags(options: BuildContextOptions): Promis
     const part = `${header}\n${content}`
 
     parts.push(part)
-    if (evidence?.coverage === 'document_full' && tag.type === 'file' && tag.filePath && resolvedContent !== null) {
+    if (evidence && evidence.coverage !== 'none' && tag.type === 'file' && tag.filePath && resolvedContent !== null) {
       const version = await createExactContentHash(resolvedContent).catch(() => undefined)
-      if (version) fullFileReceipts.push({ path: tag.filePath, version, length: resolvedContent.length })
+      if (version) {
+        const receipts = evidence.coverage === 'document_full' ? fullFileReceipts : partialFileReceipts
+        receipts.push({ path: tag.filePath, version, length: resolvedContent.length })
+      }
     }
     usedChars += part.length + 2
   }
@@ -169,6 +174,7 @@ export async function buildContextFromTags(options: BuildContextOptions): Promis
       : fileCoverage.length ? 'document_partial' : 'none'
   return {
     fullFileReceipts,
+    partialFileReceipts,
     text: parts.length ? `${CONTEXT_BLOCK_PREFIX}\n\n${parts.join('\n\n')}` : '',
     ...(readingQuery && fileCount ? { fileCoverage: coverage } : {}),
   }

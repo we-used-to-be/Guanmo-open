@@ -579,7 +579,7 @@ export function useAiChat() {
         }
         return
       }
-      const { tagContext, tagMetadata, fileCoverage, fullFileReceipts } = preparedContext
+      const { tagContext, tagMetadata, fileCoverage, fullFileReceipts, partialFileReceipts } = preparedContext
       const userMsg = { ...preparedContext.userMessage, id: initialUserMessage.id, timestamp: initialUserMessage.timestamp }
       const persistAndQueueMemory = async () => {
         if (useChatStore.getState().currentSessionId !== memorySourceSessionId) return
@@ -773,6 +773,7 @@ export function useAiChat() {
           const result = await runAgent({
             ...agentRequest.request,
             fullFileReceipts,
+            partialFileReceipts,
             reasoningMode,
             diagnosticRunId: agentDiagnosticRunId,
           })

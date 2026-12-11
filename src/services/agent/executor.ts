@@ -729,12 +729,12 @@ async function executeToolCalls(
   maxNewToolCalls = Number.POSITIVE_INFINITY,
   allowWriteBeyondBudget = false,
   diagnosticRunId?: string,
-): Promise<Array<{ name: string; result: string; rawResult?: string; status?: ToolExecutionResult['status']; executed?: boolean; reused?: boolean }>> {
+): Promise<Array<{ name: string; result: string; rawResult?: string; status?: ToolExecutionResult['status']; executed?: boolean; reused?: boolean; filePath?: string }>> {
   // 分离读取类和写入类工具
   const readCalls = toolCalls.filter(tc => isReadTool(tc.name))
   const writeCalls = toolCalls.filter(tc => isWriteTool(tc.name))
 
-  const results: Array<{ name: string; result: string; rawResult?: string; status?: ToolExecutionResult['status']; executed?: boolean }> = []
+  const results: Array<{ name: string; result: string; rawResult?: string; status?: ToolExecutionResult['status']; executed?: boolean; filePath?: string }> = []
 
   const regularReadCalls = readCalls.filter((call) => call.name !== 'read_selection_context')
   const selectionContextCalls = readCalls.filter((call) => call.name === 'read_selection_context')
@@ -780,9 +780,12 @@ async function executeToolCalls(
       })
     )
 
-    for (const result of readResults) {
+    for (const [index, result] of readResults.entries()) {
+      const call = regularReadCalls[index]
+      const filePath = call.name === 'read_context_file' && typeof call.args.path === 'string'
+        ? normalizeFilePath(call.args.path) : undefined
       if (result.status === 'fulfilled') {
-        results.push(result.value)
+        results.push({ ...result.value, filePath })
       } else {
         results.push({
           name: 'unknown',
@@ -902,6 +905,7 @@ async function runAgentInternal({
   hasPrefetchedMemoryLookup = false,
   prefetchedMemory,
   fullFileReceipts,
+  partialFileReceipts,
   preferFileEvidence,
   signal,
   temperature,
@@ -984,9 +988,28 @@ async function runAgentInternal({
     if (directAttachments.has(key) && /^[0-9a-f]{64}$/.test(receipt.version) && Number.isSafeInteger(receipt.length) && receipt.length >= 0)
       filePages.set(key, {version:receipt.version, spans:[[0,receipt.length]], complete:true})
   }
+  const attachedPartialVersions = new Map<string, string>()
+  for (const receipt of partialFileReceipts || []) {
+    const path = normalizeFilePath(receipt.path)
+    if (directAttachments.has(path) && /^[0-9a-f]{64}$/.test(receipt.version) && Number.isSafeInteger(receipt.length) && receipt.length > 0) {
+      attachedPartialVersions.set(path, receipt.version)
+    }
+  }
   const allRequiredDocumentsRead = () => requiredPaths.size > 0 && [...requiredPaths].every(p=>filePages.get(p)?.complete)
+  const outlineRequirements = new Map<string, string | null>()
   const requestedFullFiles = new Set<string>()
-  const partialRanges = new Map<string, { version: string; start: number; end: number; spans: [number, number][] }>()
+  const partialRanges = new Map<string, { path: string; version: string; start: number; end: number; spans: [number, number][] }>()
+  const invalidateFileEvidence = (path: string, version: string | null) => {
+    if (attachedPartialVersions.get(path) !== version) attachedPartialVersions.delete(path)
+    const full = filePages.get(path)
+    if (full && full.version !== version) {
+      filePages.delete(path)
+      if (full.complete) requestedFullFiles.delete(path)
+    }
+    for (const [key, range] of partialRanges) {
+      if (range.path === path && range.version !== version) partialRanges.delete(key)
+    }
+  }
   const hasReadEvidence = (name: string, result: string) => {
     if (name !== 'read_context_file') return true
     try {
@@ -1009,17 +1032,21 @@ async function runAgentInternal({
         && value.source.startOffset === value.startOffset
         && value.source.endOffset === value.endOffset
         && value.source.totalLength === value.totalLength)) return false
+      const path = normalizeFilePath(value.source.filePath)
+      invalidateFileEvidence(path, value.version)
+      if (outlineRequirements.has(path) && outlineRequirements.get(path) !== value.version) {
+        outlineRequirements.set(path, null)
+      }
       if (value.mode !== 'full') {
         if (typeof value.rangeStartOffset !== 'number' || typeof value.rangeEndOffset !== 'number'
           || value.startOffset < value.rangeStartOffset || value.endOffset > value.rangeEndOffset) return false
-        const key = JSON.stringify([normalizeFilePath(value.source.filePath), value.mode, value.rangeStartOffset, value.rangeEndOffset])
+        const key = JSON.stringify([path, value.mode, value.rangeStartOffset, value.rangeEndOffset])
         const previous = partialRanges.get(key)
         const spans: [number, number][] = previous?.version === value.version ? previous.spans : []
         spans.push([value.startOffset, value.endOffset])
-        partialRanges.set(key, {version: value.version, start:value.rangeStartOffset, end:value.rangeEndOffset, spans})
+        partialRanges.set(key, {path, version: value.version, start:value.rangeStartOffset, end:value.rangeEndOffset, spans})
         return true
       }
-      const path = normalizeFilePath(value.source.filePath)
       requestedFullFiles.add(path)
       const prev = filePages.get(path)
       const spans: [number, number][] = prev?.version === value.version ? prev.spans : []
@@ -1033,13 +1060,21 @@ async function runAgentInternal({
       return true
     } catch { return false }
   }
-  const unmetReadCapabilities = () => checkRequiredCapabilities(requiredReadCapabilities, successfulReadToolNames)
+  const unmetReadCapabilities = () => checkRequiredCapabilities(requiredReadCapabilities,
+    isFileSummary && !allRequiredDocumentsRead()
+      ? successfulReadToolNames.filter(name => name !== 'read_context_file') : successfulReadToolNames)
   let hasInsufficientRead = false
-  const recordReadEvidence = (name: string, result: string, status?: ToolExecutionResult['status']) => {
+  const recordReadEvidence = (name: string, result: string, status?: ToolExecutionResult['status'], filePath?: string) => {
     if (name === 'read_context_file' && status === 'success') {
       try {
         const outline: unknown = JSON.parse(result)
-        if (isPlainObject(outline) && outline.mode === 'outline' && Array.isArray(outline.headings)) return
+        if (isPlainObject(outline) && outline.mode === 'outline' && Array.isArray(outline.headings)) {
+          if (filePath && typeof outline.version === 'string') {
+            invalidateFileEvidence(filePath, outline.version)
+            outlineRequirements.set(filePath, outline.version)
+          }
+          return
+        }
       } catch { /* handled as invalid evidence below */ }
     }
     const valid = status === 'success' && hasReadEvidence(name, result)
@@ -1056,6 +1091,41 @@ async function runAgentInternal({
       }
     } catch { hasInsufficientRead = true }
   }
+  // Reserve one bounded recovery window for default chat after a file version conflict.
+  let maxSteps = mergedConfig.maxSteps
+  let maxToolCalls = mergedConfig.maxToolCalls
+  let versionRecoveryGranted = false
+  const reconcileFileReadBatch = (results: Awaited<ReturnType<typeof executeToolCalls>>) => {
+    const versions = new Map<string, string | null>()
+    for (const { filePath, result, status } of results) {
+      if (!filePath) continue
+      if (/^(?:读取失败：文件已变化|读取失败：文件版本不匹配)/.test(result)) {
+        versions.set(filePath, null)
+      } else if (status === 'success') {
+        try {
+          const value: unknown = JSON.parse(result)
+          if (isPlainObject(value) && typeof value.version === 'string') {
+            const previous = versions.get(filePath)
+            versions.set(filePath, previous === undefined || previous === value.version ? value.version : null)
+          }
+        } catch { /* Invalid evidence is handled by recordReadEvidence. */ }
+      }
+    }
+    const conflicts = new Set<string>()
+    for (const [path, version] of versions) {
+      if (version !== null) continue
+      conflicts.add(path)
+      invalidateFileEvidence(path, null)
+      outlineRequirements.set(path, null)
+    }
+    if (conflicts.size && !versionRecoveryGranted) {
+      versionRecoveryGranted = true
+      if (config?.maxSteps === undefined) maxSteps += 3
+      if (config?.maxToolCalls === undefined) maxToolCalls += 3
+    }
+    return conflicts
+  }
+  const discardedFileResult = '本批文件读取发生版本冲突，结果已丢弃。请重新读取该文件的目录，再从正文范围开头重新读取。'
   let readRepairAttempted = false
   const selectionContextReadLevels = new Map<string, 1 | 2>()
   const selectionContextReadAttempts = new Set<string>()
@@ -1070,7 +1140,22 @@ async function runAgentInternal({
     }
   }
   const remainingDeadlineMs = () => Math.max(0, deadlineAt - Date.now())
+  const currentDocumentCoverage = (): AgentResult['documentCoverage'] => {
+    const paths = new Set([...filePages.keys(), ...outlineRequirements.keys(), ...attachedPartialVersions.keys()])
+    for (const range of partialRanges.values()) paths.add(range.path)
+    if (!paths.size) return undefined
+    for (const path of requiredPaths) paths.add(path)
+    const pathsWithBody = new Set(attachedPartialVersions.keys())
+    for (const range of partialRanges.values()) pathsWithBody.add(range.path)
+    for (const [path, file] of filePages) {
+      if (file.spans.some(([start, end]) => end > start)) pathsWithBody.add(path)
+    }
+    if (!pathsWithBody.size) return 'none'
+    return [...paths].every(path => pathsWithBody.has(path) && filePages.get(path)?.complete)
+      ? 'document_full' : 'document_partial'
+  }
   const sourceMetadata = () => ({
+    documentCoverage: currentDocumentCoverage(),
     sources: sourceRegistry.entries.map((entry) => entry.source),
     sourceRegistry,
     ...(artifactReferences.length ? { artifactReferences } : {}),
@@ -1311,14 +1396,16 @@ async function runAgentInternal({
       selectionContextReadDirections,
       pushToolProgress,
       readResultCache,
-      Math.max(0, mergedConfig.maxToolCalls - toolCalls),
+      Math.max(0, maxToolCalls - toolCalls),
       false,
       diagnosticRunId,
     )
 
-    for (const { name, result, rawResult, executed, status } of repairResults) {
+    const repairConflicts = reconcileFileReadBatch(repairResults)
+    for (const { name, result, rawResult, executed, status, filePath } of repairResults) {
+      const discarded = filePath !== undefined && repairConflicts.has(filePath)
       rememberArtifactReferences(name, result)
-      recordReadEvidence(name, result, status)
+      if (!discarded) recordReadEvidence(name, result, status, filePath)
       if (executed !== false) {
         calledToolNames.push(name)
         toolCalls++
@@ -1329,7 +1416,7 @@ async function runAgentInternal({
         toolName: name,
         timestamp: Date.now(),
       })
-      const modelResult = name === 'read_selection_context'
+      const modelResult = discarded ? discardedFileResult : name === 'read_selection_context'
         ? result
         : truncateToolResultForModel(name, rawResult || result, resolveToolResultMaxChars(name))
       const visibleModelResult = prepareVisibleToolResult(name, modelResult)
@@ -1347,12 +1434,12 @@ async function runAgentInternal({
   }
 
   // 有候选工具，进入 Agent 循环
-  for (let i = 0; i < mergedConfig.maxSteps; i++) {
+  for (let i = 0; i < maxSteps; i++) {
     if (signal?.aborted) {
       if (signal.reason === 'deadline') return deadlineResult()
       return { answer: '已取消本次 Agent 请求。', steps, toolCalls, reason: 'error', ...sourceMetadata() }
     }
-    if (toolCalls >= mergedConfig.maxToolCalls) {
+    if (toolCalls >= maxToolCalls) {
       if (unmetReadCapabilities().length) return incompleteReadResult()
       return {
         answer: '',
@@ -1436,12 +1523,26 @@ async function runAgentInternal({
         }
         return through < range.end
       })
+    const pendingOutlines = [...outlineRequirements].filter(([path, version]) => {
+      if (version === null) return true
+      const full = filePages.get(path)
+      if (full?.version === version && full.complete && full.spans.some(([start, end]) => end > start)) return false
+      return ![...partialRanges.values()].some(range => {
+        if (range.path !== path || range.version !== version || range.end <= range.start) return false
+        let through = range.start
+        for (const [start, end] of [...range.spans].sort((a, b) => a[0] - b[0])) {
+          if (start > through) break
+          through = Math.max(through, end)
+        }
+        return through >= range.end
+      })
+    })
     const hasPrematureProposal = batchHasWrite && (
-      unmetReadCapabilities().length > 0 || batchReads.length > 0 || hasInsufficientRead || hasIncompleteFullRead
+      unmetReadCapabilities().length > 0 || batchReads.length > 0 || hasInsufficientRead || hasIncompleteFullRead || pendingOutlines.length > 0
     )
     if (hasPrematureProposal) {
       parsedToolCalls = parsedToolCalls.filter(tc => !isWriteTool(tc.name))
-      messages.push({role:'user',content:'所需读取尚未完成或证据不足。之前的写入/提醒提案已丢弃；先完成读取，再依据实际结果决定是否重新生成提案。'})
+      messages.push({role:'user',content:`所需读取尚未完成或证据不足。之前的写入/提醒提案已丢弃；先完成读取，再依据实际结果决定是否重新生成提案。${pendingOutlines.length ? `请核对以下文件的最新目录并补读对应版本的正文：${pendingOutlines.map(([path]) => path).join('、')}` : ''}`})
     }
     {
       const editCalls = parsedToolCalls.filter(call => call.name === 'replace_current_tab_text')
@@ -1477,6 +1578,7 @@ async function runAgentInternal({
     }
 
     // 如果没有工具调用
+    if (parsedToolCalls.length === 0 && hasPrematureProposal && pendingOutlines.length > 0) continue
     if (parsedToolCalls.length === 0) {
       const repaired = await repairUnmetReadCapabilities()
       if (repaired) continue
@@ -1543,15 +1645,18 @@ async function runAgentInternal({
       selectionContextReadDirections,
       pushToolProgress,
       readResultCache,
-      Math.max(0, mergedConfig.maxToolCalls - toolCalls),
+      Math.max(0, maxToolCalls - toolCalls),
       false,
       diagnosticRunId,
     )
 
+    const fileConflicts = reconcileFileReadBatch(toolResults)
     // 记录调用的工具
     for (const toolResult of toolResults) {
       const { name } = toolResult
-      if (isReadTool(name) || name === 'unknown') recordReadEvidence(name, toolResult.result, toolResult.status)
+      if ((isReadTool(name) || name === 'unknown') && (!toolResult.filePath || !fileConflicts.has(toolResult.filePath))) {
+        recordReadEvidence(name, toolResult.result, toolResult.status, toolResult.filePath)
+      }
       const executed = toolResult.executed !== false
       if (executed) {
         calledToolNames.push(name)
@@ -1589,7 +1694,8 @@ async function runAgentInternal({
     }
 
     // 添加工具结果到消息
-    for (const { name, result, rawResult, executed, reused, status } of toolResults) {
+    for (const { name, result, rawResult, executed, reused, status, filePath } of toolResults) {
+      const discarded = filePath !== undefined && fileConflicts.has(filePath)
       rememberArtifactReferences(name, result)
       pushStep({
         type: 'observation',
@@ -1599,7 +1705,7 @@ async function runAgentInternal({
         timestamp: Date.now(),
       })
 
-      const modelResult = name === 'read_selection_context'
+      const modelResult = discarded ? discardedFileResult : name === 'read_selection_context'
         ? result
         : truncateToolResultForModel(name, rawResult || result, resolveToolResultMaxChars(name))
       const visibleModelResult = prepareVisibleToolResult(name, modelResult)

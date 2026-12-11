@@ -151,11 +151,13 @@ export function resolveReadingSourceCoverage(
   steps: AgentStep[],
   sourceCount: number,
   fileCoverage?: ReadingSourceCoverage,
+  documentCoverage?: AgentResult['documentCoverage'],
 ): ReadingSourceCoverage | undefined {
-  if (!readingScope) return fileCoverage
+  if (!readingScope) return fileCoverage === undefined ? undefined : documentCoverage ?? fileCoverage
   if (readingScope === 'selection') return sourceCount > 0 ? 'selected_range' : 'none'
   if (readingScope === 'section') return sourceCount > 0 ? 'section_chunks' : 'none'
   if (readingScope === 'workspace') return sourceCount > 0 ? 'workspace_topk' : 'none'
+  if (documentCoverage !== undefined) return documentCoverage
   if (fileCoverage && fileCoverage !== 'none') return fileCoverage
   if (sourceCount === 0) return 'none'
   return hasCompleteDocumentResult(steps) ? 'document_full' : 'document_partial'
@@ -173,7 +175,7 @@ export function buildScopedAgentResultPresentation(
     contextMeta: createContextMeta({
       ...presentation.contextMeta,
       readingScope,
-      sourceCoverage: resolveReadingSourceCoverage(readingScope, result.steps, presentation.sources.filter(source => source.kind !== 'memory').length, fileCoverage),
+      sourceCoverage: resolveReadingSourceCoverage(readingScope, result.steps, presentation.sources.filter(source => source.kind !== 'memory').length, fileCoverage, result.documentCoverage),
     }),
   }
 }

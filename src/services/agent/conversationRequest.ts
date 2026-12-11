@@ -16,6 +16,7 @@ export interface PreparedConversationContext {
   tagMetadata: ReturnType<typeof buildChatMessageTags>
   userMessage: ChatMessage
   fullFileReceipts: AttachedFileReceipt[]
+  partialFileReceipts: AttachedFileReceipt[]
   fileCoverage?: ReadingSourceCoverage
 }
 
@@ -26,7 +27,7 @@ export async function prepareConversationContext(
   const readingQuery = !contextTags.some(tag => tag.type === 'selection') && !isExplicitDocumentWriteIntent(input.content)
     ? input.content
     : undefined
-  const { text: tagContext, fileCoverage, fullFileReceipts } = await buildContextFromTags({
+  const { text: tagContext, fileCoverage, fullFileReceipts, partialFileReceipts } = await buildContextFromTags({
     tags: contextTags,
     readFile: input.readFile,
     readingQuery,
@@ -35,5 +36,5 @@ export async function prepareConversationContext(
   const tagMetadata = buildChatMessageTags(contextTags)
   const userMessage = createUserChatMessage(input.content, tagContext, tagMetadata)
 
-  return { tagContext, tagMetadata, userMessage, fileCoverage, fullFileReceipts }
+  return { tagContext, tagMetadata, userMessage, fileCoverage, fullFileReceipts, partialFileReceipts }
 }

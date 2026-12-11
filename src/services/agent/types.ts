@@ -72,6 +72,7 @@ export interface AgentResult {
   finalMessages?: ModelMessage[]
   sources?: ChatMessageSource[]
   sourceRegistry?: SourceReferenceRegistry
+  documentCoverage?: 'none' | 'document_partial' | 'document_full'
   referencedSourceIds?: SourceReferenceId[]
   artifactReferences?: ReadingArtifactMessageReference[]
 }
@@ -107,6 +108,7 @@ export interface AgentRunRequest {
   hasPrefetchedMemoryLookup?: boolean
   prefetchedMemory?: { query: string; result: string; topK: number; categories?: readonly string[]; sources?: ChatMessageSource[] }
   fullFileReceipts?: readonly import('@/services/contextBuilder').AttachedFileReceipt[]
+  partialFileReceipts?: readonly import('@/services/contextBuilder').AttachedFileReceipt[]
   preferFileEvidence?: boolean
   signal?: AbortSignal
   temperature?: number

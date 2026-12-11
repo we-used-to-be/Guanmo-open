@@ -291,12 +291,24 @@ describe('选区邻文重答', () => {
     const onClick = vi.fn()
     const { rerender } = render(<ChatBubble role="assistant" content="稿件" isLast streaming={false} onRetry={() => {}} onReplaceSelection={onClick} />)
     const retry = screen.getByRole('button', { name: '读取邻文后重答' })
-    const replace = screen.getByRole('button', { name: '替换选区' })
+    const replace = screen.getByRole('button', { name: '替换' })
     expect(retry.compareDocumentPosition(replace) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     rerender(<ChatBubble role="assistant" content="稿件" isLast streaming retrying onReplaceSelection={onClick} />)
     expect(replace).toBeDisabled()
     fireEvent.click(replace)
     expect(onClick).not.toHaveBeenCalled()
+  })
+
+  it('将替换提示放在阅读成果卡片之后', () => {
+    render(<ChatBubble role="assistant" content="稿件" isLast streaming={false}
+      onReplaceSelection={() => {}} onOpenArtifact={() => {}}
+      artifactReferences={[{ key: 'ai:fixture', backing: 'reading_artifact', type: 'summary',
+        title: '匿名阅读成果', preview: '', documentRefs: [] }]} />)
+    const artifact = screen.getByRole('button', { name: /匿名阅读成果/ })
+    const hint = screen.getByText('可以点击下方“替换”按钮替换原文')
+    expect(artifact.compareDocumentPosition(hint) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(hint.compareDocumentPosition(screen.getByRole('button', { name: '替换' }))
+      & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
   it('一键应用精确选区，仅应用一次，并可沿用原确认卡撤销', async () => {

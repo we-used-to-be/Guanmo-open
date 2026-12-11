@@ -1,3 +1,4 @@
+import { buildScopedAgentResultPresentation } from '@/services/agent/sourceMetadata'
 import { currentToolEligibilityContext } from '@/services/agent/toolEligibilityContext'
 import { buildChatTurn } from '@/services/agent/chatTurn'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -333,6 +334,158 @@ describe('read routing and bounded Agent fallback', () => {
     const result = await executor.runAgent({ query: '读取阅读成果详情，再记住结果', streamEnabled: false })
     expect(read).toHaveBeenCalledOnce()
     assertNoProposal(result)
+  })
+
+  it.each([true, false])('blocks a proposal after an outline until its body is read (same batch: %s)', async sameBatch => {
+    const path = 'C:/Temp/anonymous.md'
+    setAgentScopeContext({ contextTags: [{ id: 'f', type: 'file', title: 'anonymous', filePath: path, content: null, preview: '' }] })
+    registerTool({ name: 'read_context_file', description: 'fixture', parameters: [
+      { name: 'path', type: 'string', required: true, description: 'path' },
+      { name: 'mode', type: 'string', required: true, description: 'mode' },
+    ], execute: async () => JSON.stringify({ mode: 'outline', version: 'v', headings: [{ line: 1, title: '章节' }] }) })
+    mocks.chat.mockResolvedValueOnce({ ...response(''), toolCalls: [
+      { id: 'outline', name: 'read_context_file', args: { path, mode: 'outline' } },
+      ...(sameBatch ? [fixtureWrite('early')] : []),
+    ] }).mockResolvedValueOnce({ ...response(''), toolCalls: [fixtureWrite('later')] })
+      .mockResolvedValue(response('正文尚未读取。'))
+    const result = await executor.runAgent({ query: '读取章节并记住', streamEnabled: false })
+    assertNoProposal(result)
+  })
+
+  it.each(['new version', 'version conflict', 'completed full read'])('requires fresh evidence after %s', async scenario => {
+    const path = 'C:/Temp/anonymous.md'
+    setAgentScopeContext({ contextTags: [{ id: 'f', type: 'file', title: 'anonymous', filePath: path, content: null, preview: '' }] })
+    registerTool({ name: 'read_context_file', description: 'fixture', parameters: [
+      { name: 'path', type: 'string', required: true, description: 'path' },
+      { name: 'mode', type: 'string', required: true, description: 'mode' },
+      { name: 'version', type: 'string', required: false, description: 'version' },
+    ], execute: async args => {
+      const { mode, version } = args
+      if (mode === 'outline') return JSON.stringify({ mode, version, headings: [] })
+      if (version === 'stale') return '读取失败：文件版本不匹配，请按原模式重新定位。'
+      const content = mode === 'full' ? 'ABCD' : 'AB'
+      const source = { mode, filePath: path, version, startOffset: 0, endOffset: content.length, totalLength: 4 }
+      return JSON.stringify({ ...source, source, content, rangeStartOffset: 0, rangeEndOffset: content.length })
+    } })
+    const read = (mode: string, version: string) => ({
+      ...response(''), toolCalls: [{ id: `${mode}-${version}`, name: 'read_context_file', args: { path, mode, version } }],
+    })
+    const write = (content: string) => ({
+      ...response(''), toolCalls: [{ ...fixtureWrite(content), args: { content, category: 'preference' } }],
+    })
+    mocks.chat.mockResolvedValueOnce(read('outline', 'v1'))
+      .mockResolvedValueOnce(read(scenario === 'completed full read' ? 'full' : 'section', 'v1'))
+      .mockResolvedValueOnce(read('range', scenario === 'version conflict' ? 'stale' : 'v2'))
+      .mockResolvedValueOnce(write('旧稿'))
+      .mockResolvedValueOnce(read('outline', 'v2'))
+      .mockResolvedValueOnce(read('section', 'v2'))
+      .mockResolvedValueOnce(write('新稿'))
+    const result = await executor.runAgent({ query: '读取章节并记住', streamEnabled: false, config: { maxSteps: 8, maxToolCalls: 8 } })
+    const writes = result.steps.filter(step => step.toolName === 'save_memory' && step.type === 'action')
+    expect(writes).toHaveLength(1)
+    expect(writes[0].toolArgs).toMatchObject({ content: '新稿' })
+  })
+
+  it.each(['mixed versions', 'default pagination'])('recovers from %s without discarding another file', async scenario => {
+    const path = 'C:/Temp/anonymous.md'
+    const otherPath = 'C:/Temp/other.md'
+    setAgentScopeContext({ contextTags: [path, otherPath].map(filePath => ({
+      id: filePath, type: 'file', title: 'anonymous', filePath, content: null, preview: '',
+    })) })
+    const readFile = vi.fn(async (args: Record<string, unknown>) => {
+      const { path: filePath, version, mode, nextOffset } = args
+      if (mode === 'outline') return JSON.stringify({ mode, version, headings: [] })
+      if (version === 'stale') return '读取失败：文件版本不匹配，请按原模式重新定位。'
+      const paged = scenario === 'default pagination' && filePath === path
+      const startOffset = Number(nextOffset ?? 0)
+      const endOffset = paged ? startOffset + 2 : 4
+      const source = { mode, filePath, version, startOffset, endOffset, totalLength: 4 }
+      return JSON.stringify({ ...source, source, content: 'ABCD'.slice(startOffset, endOffset),
+        rangeStartOffset: 0, rangeEndOffset: 4, nextOffset: endOffset < 4 ? endOffset : null })
+    })
+    registerTool({ name: 'read_context_file', description: 'fixture', parameters: [
+      { name: 'path', type: 'string', required: true, description: 'path' },
+      { name: 'mode', type: 'string', required: true, description: 'mode' },
+      { name: 'version', type: 'string', required: true, description: 'version' },
+      { name: 'nextOffset', type: 'number', required: false, description: 'offset' },
+    ], execute: readFile })
+    const read = (filePath: string, mode: string, version: string, nextOffset?: number) => ({
+      id: `${filePath}-${mode}-${version}-${nextOffset ?? 0}`,
+      name: 'read_context_file', args: { path: filePath, mode, version, ...(nextOffset === undefined ? {} : { nextOffset }) },
+    })
+    const reply = (...toolCalls: Array<ReturnType<typeof read> | ReturnType<typeof fixtureWrite>>) => ({
+      ...response(''), toolCalls,
+    })
+    if (scenario === 'mixed versions') {
+      mocks.chat.mockResolvedValueOnce(reply(read(path, 'outline', 'v2'), read(path, 'outline', 'v1'),
+        read(path, 'section', 'v1'), read(otherPath, 'outline', 'other'), read(otherPath, 'section', 'other')))
+        .mockResolvedValueOnce(reply(fixtureWrite('old')))
+    } else {
+      mocks.chat.mockResolvedValueOnce(reply(read(path, 'outline', 'v1'), read(otherPath, 'outline', 'other')))
+        .mockResolvedValueOnce(reply(read(path, 'section', 'v1'), read(otherPath, 'section', 'other')))
+        .mockResolvedValueOnce(reply(read(path, 'section', 'stale', 2)))
+    }
+    mocks.chat.mockResolvedValueOnce(reply(read(path, 'outline', 'v2')))
+      .mockResolvedValueOnce(reply(read(path, 'section', 'v2')))
+    if (scenario === 'default pagination') {
+      mocks.chat.mockResolvedValueOnce(reply(read(path, 'section', 'v2', 2)))
+    }
+    mocks.chat.mockResolvedValueOnce(reply({ ...fixtureWrite('fresh'), args: { content: '新稿', category: 'preference' } }))
+    const result = await executor.runAgent({ query: '读取两个文件并记住结果', streamEnabled: false })
+    const writes = result.steps.filter(step => step.toolName === 'save_memory' && step.type === 'action')
+    expect(writes).toHaveLength(1)
+    expect(writes[0].toolArgs).toMatchObject({ content: '新稿' })
+    expect(readFile.mock.calls.filter(([args]) => args.path === otherPath)).toHaveLength(2)
+    if (scenario === 'mixed versions') {
+      const messagesAfterConflict = mocks.chat.mock.calls[1][0].messages
+      expect(messagesAfterConflict.some(message => message.content.includes('结果已丢弃'))).toBe(true)
+      expect(messagesAfterConflict.some(message => (message.role === 'tool' || message.content.startsWith('工具返回结果'))
+        && /"version"\s*:\s*"v1"/.test(message.content))).toBe(false)
+    }
+  })
+
+  it.each(['mixed versions', 'new version complete', 'unaffected attached excerpt'])('presents coverage from valid file evidence: %s', async scenario => {
+    const path = 'C:/Temp/anonymous.md'
+    const otherPath = 'C:/Temp/other.md'
+    setAgentScopeContext({ contextTags: [path, otherPath].map(filePath => ({
+      id: filePath, type: 'file', title: 'anonymous', filePath, content: null, preview: '',
+    })) })
+    registerTool({ name: 'read_context_file', description: 'fixture', parameters: [
+      { name: 'path', type: 'string', required: true, description: 'path' },
+      { name: 'mode', type: 'string', required: true, description: 'mode' },
+      { name: 'version', type: 'string', required: true, description: 'version' },
+      { name: 'nextOffset', type: 'number', required: false, description: 'offset' },
+    ], execute: async ({ path: filePath, mode, version, nextOffset }) => {
+      if (mode === 'outline') return JSON.stringify({ mode, version, headings: [] })
+      const paged = scenario === 'new version complete' && filePath === path
+      const startOffset = Number(nextOffset ?? 0)
+      const endOffset = paged ? startOffset + 2 : 4
+      const source = { mode, filePath, version, startOffset, endOffset, totalLength: 4, startLine: 1, endLine: 1 }
+      return JSON.stringify({ ...source, source, content: 'ABCD'.slice(startOffset, endOffset),
+        nextOffset: endOffset < 4 ? endOffset : null })
+    } })
+    const read = (filePath: string, mode: string, version: string, nextOffset?: number) => ({
+      id: `${filePath}-${mode}-${version}-${nextOffset ?? 0}`, name: 'read_context_file',
+      args: { path: filePath, mode, version, ...(nextOffset === undefined ? {} : { nextOffset }) },
+    })
+    const reply = (...toolCalls: Array<ReturnType<typeof read>>) => ({ ...response(''), toolCalls })
+    if (scenario !== 'new version complete') {
+      mocks.chat.mockResolvedValueOnce(reply(read(path, 'outline', 'v2'), read(path, 'full', 'v1'),
+        ...(scenario === 'mixed versions' ? [read(otherPath, 'full', 'other')] : [])))
+    } else {
+      mocks.chat.mockResolvedValueOnce(reply(read(path, 'full', 'v1'), read(otherPath, 'full', 'other')))
+        .mockResolvedValueOnce(reply(read(path, 'outline', 'v2')))
+        .mockResolvedValueOnce(reply(read(path, 'full', 'v2')))
+        .mockResolvedValueOnce(reply(read(path, 'full', 'v2', 2)))
+    }
+    mocks.chat.mockResolvedValue(response('读取结果'))
+    const result = await executor.runAgent({ query: '读取两个文件', streamEnabled: false,
+      partialFileReceipts: scenario === 'unaffected attached excerpt'
+        ? [{ path: otherPath, version: 'b'.repeat(64), length: 10 }] : undefined,
+    })
+    const expected = scenario === 'new version complete' ? 'document_full' : 'document_partial'
+    expect(buildScopedAgentResultPresentation(result, 2, 'document').contextMeta.sourceCoverage).toBe(expected)
+    expect(buildScopedAgentResultPresentation(result, 2, 'document', 'document_partial').contextMeta.sourceCoverage).toBe(expected)
   })
 
   it.each(['outline', 'partial'])('pagination regression: %s', async scenario => {
