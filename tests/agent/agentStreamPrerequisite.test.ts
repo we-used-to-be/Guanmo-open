@@ -57,7 +57,7 @@ it('补读必需选区上下文前不流出模型的临时答复', async () => {
     contextTags: [{ id: 'selection-1', type: 'selection', title: '匿名选区', filePath: 'C:\\Temp\\anonymous.md', content: '选区', preview: '选区', selectionDocumentVersion: 'fixture-v1', selectionFrom: 0, selectionTo: 2 }],
     editTargets: [{ id: 'edit-target-1', type: 'selection', title: '匿名选区', filePath: 'C:\\Temp\\anonymous.md', selectionFrom: 0, selectionTo: 2 }],
   })
-  const decision = buildChatTurn(query,currentToolEligibilityContext(query),[],'selection')
+  const decision = buildChatTurn(query, currentToolEligibilityContext(query), ['knowledge', 'selection_context'], 'selection')
   expect(decision.required).toEqual(expect.arrayContaining(['knowledge', 'selection_context']))
   responses.push(
     [{ content: '', done: true, toolCallDeltas: [{ index: 0, name: 'search_knowledge', arguments: '{"query":"匿名"}' }] }],

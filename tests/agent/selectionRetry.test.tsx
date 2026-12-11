@@ -236,14 +236,14 @@ describe('聊天请求归属', () => {
     expect(mocks.foregroundBusy.mock.calls).toEqual([[true], [false], [true], [false]])
   })
 
-  it('工作区存在与否都只查全局记忆', async () => {
+  it('有无工作区，记忆查询都交给 Agent，不预检索也不从措辞推断必读项', async () => {
     const { result } = renderHook(() => useAiChat())
     await act(async () => { await result.current.sendMessage('查询我的记忆') })
     act(() => openWorkspace('other'))
     await act(async () => { await result.current.sendMessage('查询我的记忆') })
     expect(mocks.searchMemory).not.toHaveBeenCalled()
     expect(mocks.agent).toHaveBeenCalledTimes(2)
-    for (const [request] of mocks.agent.mock.calls) expect(request.requiredCapabilities).toContain('memory')
+    for (const [request] of mocks.agent.mock.calls) expect(request.requiredCapabilities).toEqual([])
   })
 
   it('重答事务已开始时换会话，提交仍只归属原会话', async () => {
