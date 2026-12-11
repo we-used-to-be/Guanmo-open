@@ -51,13 +51,13 @@ describe('Agent execution budget', () => {
     const registry = await import('@/services/agent/toolRegistry')
     executor.initAgent()
     registry.registerTool({
-      name: 'get_current_time',
+      name: 'read_reading_artifacts',
       description: '匿名只读工具',
       parameters: [],
       execute: executeAnonymousRead,
     })
     registry.registerTool({
-      name: 'list_memories',
+      name: 'search_memory',
       description: '匿名列表工具',
       parameters: [],
       execute: executeAnonymousList,
@@ -69,7 +69,8 @@ describe('Agent execution budget', () => {
   })
 
   beforeEach(() => {
-    useSettingsStore.setState(state => ({ ai: { ...state.ai, webSearchEnabled: true } }))
+    Object.assign(client, { agentToolResultMode: undefined })
+    useSettingsStore.setState(state => ({ ai: { ...state.ai, webSearchEnabled: true }, webSearch: { ...state.webSearch, provider: 'custom', customUrl: 'https://search.example.invalid' } }))
     useAgentDiagnosticsStore.getState().setEnabled(false)
     clearAgentDiagnostics()
     responseQueue.length = 0
@@ -84,7 +85,7 @@ describe('Agent execution budget', () => {
     vi.useRealTimers()
     vi.restoreAllMocks()
     registerTool({
-      name: 'get_current_time',
+      name: 'read_reading_artifacts',
       description: '匿名只读工具',
       parameters: [],
       execute: executeAnonymousRead,
@@ -98,7 +99,7 @@ describe('Agent execution budget', () => {
       [{
         content: '',
         done: true,
-        toolCallDeltas: [{ index: 0, name: 'get_current_time', arguments: '{}' }],
+        toolCallDeltas: [{ index: 0, name: 'read_reading_artifacts', arguments: '{}' }],
       }],
       [
         { content: '匿名', done: false },
@@ -109,8 +110,8 @@ describe('Agent execution budget', () => {
 
     const result = await runAgent({
       query: '匿名时间请求',
-      candidateToolNames: ['get_current_time'],
-      requiredCapabilities: ['time'],
+      candidateToolNames: ['read_reading_artifacts'],
+      requiredCapabilities: ['artifact_read'],
       streamEnabled: true,
       onStreamContent,
     })
@@ -129,7 +130,7 @@ describe('Agent execution budget', () => {
 
   it('外部请求持有诊断 Trace 时，执行器记录模型阶段但不提前结束请求', async () => {
     responseQueue.push(
-      [{ content: '', done: true, toolCallDeltas: [{ index: 0, name: 'get_current_time', arguments: '{}' }] }],
+      [{ content: '', done: true, toolCallDeltas: [{ index: 0, name: 'read_reading_artifacts', arguments: '{}' }] }],
       [{ content: '匿名回答', done: true }],
     )
     useAgentDiagnosticsStore.getState().setEnabled(true)
@@ -137,8 +138,8 @@ describe('Agent execution budget', () => {
 
     const result = await runAgent({
       query: '匿名请求',
-      candidateToolNames: ['get_current_time'],
-      requiredCapabilities: ['time'],
+      candidateToolNames: ['read_reading_artifacts'],
+      requiredCapabilities: ['artifact_read'],
       diagnosticRunId,
     })
 
@@ -152,15 +153,15 @@ describe('Agent execution budget', () => {
 
   it('外部诊断 ID 为空时，执行器不会在开关重入后另建请求', async () => {
     responseQueue.push(
-      [{ content: '', done: true, toolCallDeltas: [{ index: 0, name: 'get_current_time', arguments: '{}' }] }],
+      [{ content: '', done: true, toolCallDeltas: [{ index: 0, name: 'read_reading_artifacts', arguments: '{}' }] }],
       [{ content: '匿名回答', done: true }],
     )
     useAgentDiagnosticsStore.getState().setEnabled(true)
 
     await runAgent({
       query: '匿名请求',
-      candidateToolNames: ['get_current_time'],
-      requiredCapabilities: ['time'],
+      candidateToolNames: ['read_reading_artifacts'],
+      requiredCapabilities: ['artifact_read'],
       diagnosticRunId: undefined,
     })
 
@@ -170,7 +171,7 @@ describe('Agent execution budget', () => {
   it('工具返回后二次请求重新装箱且工具只执行一次', async () => {
     const executeLongResult = vi.fn(async () => `完整来源内容：${'匿名证据'.repeat(2000)}`)
     registerTool({
-      name: 'get_current_time',
+      name: 'read_reading_artifacts',
       description: '匿名长结果工具',
       parameters: [],
       execute: executeLongResult,
@@ -179,14 +180,14 @@ describe('Agent execution budget', () => {
       [{
         content: '',
         done: true,
-        toolCallDeltas: [{ index: 0, name: 'get_current_time', arguments: '{}' }],
+        toolCallDeltas: [{ index: 0, name: 'read_reading_artifacts', arguments: '{}' }],
       }],
       [{ content: '基于证据的匿名答案', done: true }],
     )
 
     const result = await runAgent({
       query: '匿名长工具请求',
-      candidateToolNames: ['get_current_time'],
+      candidateToolNames: ['read_reading_artifacts'],
       contextWindowTokens: 8192,
       streamEnabled: true,
     })
@@ -194,9 +195,9 @@ describe('Agent execution budget', () => {
     expect(streamChat).toHaveBeenCalledTimes(2)
     expect(executeLongResult).toHaveBeenCalledTimes(1)
     const secondRequest = streamChat.mock.calls[1][0]
-    expect(secondRequest.tools?.some((tool) => tool.function.name === 'get_current_time')).toBe(true)
+    expect(secondRequest.tools?.some((tool) => tool.function.name === 'read_reading_artifacts')).toBe(true)
     expect(secondRequest.messages.some((message) => message.content.includes('工具返回结果'))).toBe(true)
-    expect(secondRequest.messages.slice(1).some((message) => message.content.includes('get_current_time'))).toBe(true)
+    expect(secondRequest.messages.slice(1).some((message) => message.content.includes('read_reading_artifacts'))).toBe(true)
     expect(result.answer).toBe('基于证据的匿名答案')
   })
 
@@ -396,8 +397,8 @@ describe('Agent execution budget', () => {
         content: '',
         done: true,
         toolCallDeltas: [
-          { index: 0, name: 'get_current_time', arguments: '{}' },
-          { index: 1, name: 'list_memories', arguments: '{}' },
+          { index: 0, name: 'read_reading_artifacts', arguments: '{}' },
+          { index: 1, name: 'search_memory', arguments: '{}' },
         ],
       }],
       [{ content: '匿名多工具答案', done: true }],
@@ -406,7 +407,7 @@ describe('Agent execution budget', () => {
 
     const result = await runAgent({
       query: '匿名多工具请求',
-      candidateToolNames: ['get_current_time', 'list_memories'],
+      candidateToolNames: ['read_reading_artifacts', 'search_memory'],
       streamEnabled: true,
       onStep,
     })
@@ -417,7 +418,7 @@ describe('Agent execution budget', () => {
     expect(onStep.mock.calls
       .map(([step]) => step)
       .filter((step) => step.type === 'action')
-      .map((step) => step.toolName)).toEqual(['get_current_time', 'list_memories'])
+      .map((step) => step.toolName)).toEqual(['read_reading_artifacts', 'search_memory'])
   })
 
   it('原生工具调用把同轮文本作为行动说明传给每个 action 事件', async () => {
@@ -426,8 +427,8 @@ describe('Agent execution budget', () => {
         content: '我会先查看当前时间',
         done: true,
         toolCallDeltas: [
-          { index: 0, id: 'time-1', name: 'get_current_time', arguments: '{}' },
-          { index: 1, id: 'memories-1', name: 'list_memories', arguments: '{}' },
+          { index: 0, id: 'time-1', name: 'read_reading_artifacts', arguments: '{}' },
+          { index: 1, id: 'memories-1', name: 'search_memory', arguments: '{}' },
         ],
       }],
       [{ content: '匿名多工具答案', done: true }],
@@ -440,7 +441,7 @@ describe('Agent execution budget', () => {
         { role: 'user', content: '旧问题' },
         { role: 'assistant', content: '旧'.repeat(33_000) },
       ],
-      candidateToolNames: ['get_current_time', 'list_memories'],
+      candidateToolNames: ['read_reading_artifacts', 'search_memory'],
       streamEnabled: true,
       onStep,
     })
@@ -456,31 +457,14 @@ describe('Agent execution budget', () => {
       .map((step) => step.actionMessage)).toEqual(['我会先查看当前时间', '我会先查看当前时间'])
   })
 
-  it('JSON 降级工具调用读取顶层行动说明且不把它放进工具参数', async () => {
-    responseQueue.push(
-      [{
-        content: '{"tool":"get_current_time","args":{},"actionMessage":"我会先查看当前时间"}',
-        done: true,
-      }],
-      [{ content: '匿名工具答案', done: true }],
-    )
-    const onStep = vi.fn()
-
-    await runAgent({
-      query: '匿名 JSON 行动说明',
-      candidateToolNames: ['get_current_time'],
-      streamEnabled: true,
-      onStep,
-    })
-
-    const action = onStep.mock.calls
-      .map(([step]) => step)
-      .find((step) => step.type === 'action')
-    expect(action).toMatchObject({
-      actionMessage: '我会先查看当前时间',
-      toolArgs: {},
-    })
-    expect(action.toolArgs).not.toHaveProperty('actionMessage')
+  it('text-result transport never treats an ordinary JSON example as a tool call',async()=>{
+    Object.assign(client, {agentToolResultMode:'text'})
+    const text='{"tool":"read_reading_artifacts","args":{},"actionMessage":"示例"}'
+    responseQueue.push([{content:text,done:true}])
+    const result=await runAgent({query:'请给一个 JSON 示例',candidateToolNames:['read_reading_artifacts']})
+    expect(result.answer).toBe(text)
+    expect(result.toolCalls).toBe(0)
+    expect(result.steps.some(s=>s.type==='action')).toBe(false)
   })
 
   it('同轮相同只读工具与参数只执行一次', async () => {
@@ -489,8 +473,8 @@ describe('Agent execution budget', () => {
         content: '',
         done: true,
         toolCallDeltas: [
-          { index: 0, name: 'get_current_time', arguments: '{}' },
-          { index: 1, name: 'get_current_time', arguments: '{}' },
+          { index: 0, name: 'read_reading_artifacts', arguments: '{}' },
+          { index: 1, name: 'read_reading_artifacts', arguments: '{}' },
         ],
       }],
       [{ content: '匿名去重答案', done: true }],
@@ -498,7 +482,7 @@ describe('Agent execution budget', () => {
 
     const result = await runAgent({
       query: '匿名重复调用请求',
-      candidateToolNames: ['get_current_time'],
+      candidateToolNames: ['read_reading_artifacts'],
       streamEnabled: true,
     })
 
@@ -511,12 +495,12 @@ describe('Agent execution budget', () => {
     responseQueue.push([{
       content: '',
       done: true,
-      toolCallDeltas: [{ index: 0, name: 'get_current_time', arguments: '{}' }],
+      toolCallDeltas: [{ index: 0, name: 'read_reading_artifacts', arguments: '{}' }],
     }])
 
     const result = await runAgent({
       query: '匿名预算请求',
-      candidateToolNames: ['get_current_time'],
+      candidateToolNames: ['read_reading_artifacts'],
       config: { maxToolCalls: 1 },
       streamEnabled: true,
     })
@@ -527,7 +511,7 @@ describe('Agent execution budget', () => {
     expect(result.finalMessages?.at(-1)?.content).toContain('工具调用上限')
   })
 
-  it('工具预算不会拦截必须生成的修改确认卡片', async () => {
+  it('零预算即使有旧修改请求也不能执行', async () => {
     const path = 'C:/Temp/anonymous.md'
     useEditorStore.setState({ tabs: [{ id: 'anonymous', title: 'anonymous', filePath: path, content: '匿名原文', savedContent: '匿名原文', originalContent: '匿名原文', modified: false }] })
     setAgentScopeContext({
@@ -576,11 +560,11 @@ describe('Agent execution budget', () => {
       streamEnabled: true,
     })
 
-    expect(executePendingEdit).toHaveBeenCalledTimes(1)
+    expect(executePendingEdit).not.toHaveBeenCalled()
     expect(result).toMatchObject({
       answer: '',
-      reason: 'completed',
-      toolCalls: 1,
+      reason: 'max_tool_calls',
+      toolCalls: 0,
     })
   })
 
@@ -590,7 +574,7 @@ describe('Agent execution budget', () => {
 
     const result = await runAgent({
       query: '匿名取消请求',
-      candidateToolNames: ['get_current_time'],
+      candidateToolNames: ['read_reading_artifacts'],
       signal: controller.signal,
       streamEnabled: true,
     })
@@ -612,14 +596,14 @@ describe('Agent execution budget', () => {
       [{
         content: '',
         done: true,
-        toolCallDeltas: [{ index: 0, name: 'get_current_time', arguments: '{}' }],
+        toolCallDeltas: [{ index: 0, name: 'read_reading_artifacts', arguments: '{}' }],
       }],
       [{ content: '匿名成功答案', done: true }],
     )
 
     const result = await runAgent({
       query: '匿名成功请求',
-      candidateToolNames: ['get_current_time'],
+      candidateToolNames: ['read_reading_artifacts'],
       config: { stepTimeout: 3210 },
       signal: controller.signal,
       streamEnabled: true,
@@ -636,7 +620,7 @@ describe('Agent execution budget', () => {
 
   it('工具错误形成 tool_error 结果并清理超时计时器', async () => {
     registerTool({
-      name: 'get_current_time',
+      name: 'read_reading_artifacts',
       description: '匿名错误工具',
       parameters: [],
       execute: async () => { throw new Error('匿名工具失败') },
@@ -648,14 +632,14 @@ describe('Agent execution budget', () => {
       [{
         content: '',
         done: true,
-        toolCallDeltas: [{ index: 0, name: 'get_current_time', arguments: '{}' }],
+        toolCallDeltas: [{ index: 0, name: 'read_reading_artifacts', arguments: '{}' }],
       }],
       [{ content: '匿名错误降级答案', done: true }],
     )
 
     const result = await runAgent({
       query: '匿名错误请求',
-      candidateToolNames: ['get_current_time'],
+      candidateToolNames: ['read_reading_artifacts'],
       signal: controller.signal,
       streamEnabled: true,
     })
@@ -668,7 +652,7 @@ describe('Agent execution budget', () => {
   it('父会话取消会结束不响应 abort 的工具并移除转发监听器', async () => {
     const executeIgnoringAbort = vi.fn(async () => await new Promise<string>(() => undefined))
     registerTool({
-      name: 'get_current_time',
+      name: 'read_reading_artifacts',
       description: '匿名取消工具',
       parameters: [],
       execute: executeIgnoringAbort,
@@ -676,14 +660,14 @@ describe('Agent execution budget', () => {
     responseQueue.push([{
       content: '',
       done: true,
-      toolCallDeltas: [{ index: 0, name: 'get_current_time', arguments: '{}' }],
+      toolCallDeltas: [{ index: 0, name: 'read_reading_artifacts', arguments: '{}' }],
     }])
     const controller = new AbortController()
     const removeEventListenerSpy = vi.spyOn(controller.signal, 'removeEventListener')
 
     const pending = runAgent({
       query: '匿名执行中取消请求',
-      candidateToolNames: ['get_current_time'],
+      candidateToolNames: ['read_reading_artifacts'],
       signal: controller.signal,
       streamEnabled: true,
     })
@@ -707,7 +691,7 @@ describe('Agent execution budget', () => {
       resolveLate = resolve
     }))
     registerTool({
-      name: 'get_current_time',
+      name: 'read_reading_artifacts',
       description: '匿名超时工具',
       parameters: [],
       execute: executeLate,
@@ -716,14 +700,14 @@ describe('Agent execution budget', () => {
       [{
         content: '',
         done: true,
-        toolCallDeltas: [{ index: 0, name: 'get_current_time', arguments: '{}' }],
+        toolCallDeltas: [{ index: 0, name: 'read_reading_artifacts', arguments: '{}' }],
       }],
       [{ content: '匿名超时降级答案', done: true }],
     )
 
     const pending = runAgent({
       query: '匿名超时请求',
-      candidateToolNames: ['get_current_time'],
+      candidateToolNames: ['read_reading_artifacts'],
       config: { stepTimeout: 5 },
       signal: controller.signal,
       streamEnabled: true,
@@ -754,7 +738,7 @@ describe('Agent execution budget', () => {
       toolSignal = context.signal
     }))
     registerTool({
-      name: 'get_current_time',
+      name: 'read_reading_artifacts',
       description: '匿名 deadline 工具',
       parameters: [],
       execute: executePastDeadline,
@@ -762,12 +746,12 @@ describe('Agent execution budget', () => {
     responseQueue.push([{
       content: '',
       done: true,
-      toolCallDeltas: [{ index: 0, name: 'get_current_time', arguments: '{}' }],
+      toolCallDeltas: [{ index: 0, name: 'read_reading_artifacts', arguments: '{}' }],
     }])
 
     const pending = runAgent({
       query: '匿名 deadline 请求',
-      candidateToolNames: ['get_current_time'],
+      candidateToolNames: ['read_reading_artifacts'],
       config: { stepTimeout: 30_000, deadlineMs: 20 },
       streamEnabled: true,
     })

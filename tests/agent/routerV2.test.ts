@@ -1,8 +1,8 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
-import { makeRoutingDecision } from '@/services/agent/routingService'
+import { makeRoutingDecision } from '../fixtures/legacy-router/routingService'
 import { DEFAULT_ROUTER_CONFIG, resolveRouterConfig } from '@/services/agent/routerConfig'
-import { applySemanticRoute, parseSemanticRoute, resolveSemanticRouting, semanticRoutingTriggers } from '@/services/agent/semanticRouter'
-import { CAPABILITY_TOOLS, isWriteTool } from '@/services/agent/toolSelector'
+import { applySemanticRoute, parseSemanticRoute, resolveSemanticRouting, semanticRoutingTriggers } from '../fixtures/legacy-router/semanticRouter'
+import { CAPABILITY_TOOLS, isWriteTool } from '../fixtures/legacy-router/toolSelector'
 import { getTool, getToolsForLLM, registerTool } from '@/services/agent/toolRegistry'
 import { qualifyCandidates, qualifyExternalTool, qualifyTool, type ToolEligibilityContext } from '@/services/agent/toolEligibility'
 import { getRoutingMetrics, recordRoutingMetric, summarizeRoutingEvaluation } from '@/services/agent/routingDiagnostics'
@@ -228,7 +228,7 @@ describe('Independent qualification', () => {
     expect(qualifyTool('read_selection_context', { ...qualifyContext, hasSelection: false })).toBe('needs_input')
     expect(qualifyTool('read_context_file', { ...qualifyContext, hasReadableContext: false })).toBe('needs_input')
     expect(qualifyTool('search_memory', qualifyContext)).toBe('available')
-    expect(qualifyTool('save_memory', qualifyContext)).toBe('blocked')
+    expect(qualifyTool('save_memory', qualifyContext)).toBe('available') // proposal only; not permission to persist
     expect(qualifyTool('save_memory', { ...qualifyContext, memoryWriteRequested: true })).toBe('available')
     expect(qualifyTool('unknown', qualifyContext)).toBe('blocked')
     expect(qualifyTool('search_memory', { ...qualifyContext, desktop: false })).toBe('blocked')
@@ -239,15 +239,15 @@ describe('Independent qualification', () => {
   it('filters semantic choices through the same qualification', () => {
     const route = applySemanticRoute(original(), { intent: 'tools', toolCategories: ['file_write', 'web'], needsMemory: false, confidence: 1 })
     const result = qualifyCandidates(route.candidateTools, { ...qualifyContext, hasEditTarget: false, webEnabled: false })
-    expect(result.available).toEqual(['list_current_edit_targets'])
+    expect(result.available).toEqual([])
     expect(result.needsInput).toEqual(['replace_current_tab_text'])
   })
   it('rechecks live registration availability', () => {
     let available = true
-    registerTool({ name: 'anonymous_live', parameters: [], description: 'anonymous', isAvailable: () => available, execute: async () => '' })
-    expect(qualifyTool('anonymous_live', qualifyContext)).toBe('available')
+    registerTool({ name: 'read_reading_artifacts', parameters: [], description: 'anonymous', isAvailable: () => available, execute: async () => '' })
+    expect(qualifyTool('read_reading_artifacts', qualifyContext)).toBe('available')
     available = false
-    expect(qualifyTool('anonymous_live', qualifyContext)).toBe('blocked')
+    expect(qualifyTool('read_reading_artifacts', qualifyContext)).toBe('blocked')
     registerTool({ name: 'anonymous_disabled', parameters: [], description: '', enabled: false, execute: async () => '' })
     expect(qualifyTool('anonymous_disabled', qualifyContext)).toBe('blocked')
   })

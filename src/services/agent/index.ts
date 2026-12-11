@@ -1,4 +1,4 @@
-export { initAgent, runAgent, selectAgentToolNames, shouldUseAgent } from './executor'
+export { initAgent, runAgent } from './executor'
 export { registerTool, getTool, getAllTools, getToolDescriptions, getToolsForLLM } from './toolRegistry'
 export { registerBuiltinTools } from './tools'
 export type { ToolDefinition, ToolParameter, AgentStep, AgentResult, AgentResultReason, AgentConfig } from './types'
@@ -6,11 +6,6 @@ export type { AgentRunRequest, RoutingDecision, RoutingMode, RoutingReasonCode }
 export { decodeAgentStepEvent, reduceAgentSession } from './session'
 export type { AgentSessionEvent, AgentSessionState } from './session'
 
-// 导出新的意图检测和工具选择系统
-export { detectIntentScores, shouldAllowMemoryWrite, isImplicitEditContinuation, shouldIncludeFullDocumentContext } from './intentDetector'
-export type { Capability, IntentScore, IntentDetectionResult, AppContext } from './intentDetector'
-export { buildCandidateTools, checkRequiredCapabilities, getRepairTools, isWriteTool, isReadTool } from './toolSelector'
+export type { Capability } from './intentDetector'
 export type { AgentToolName } from './toolSelector'
-
-// 导出统一路由决策服务
-export { makeRoutingDecision } from './routingService'
+export { CHAT_CATALOG } from './chatCatalog'

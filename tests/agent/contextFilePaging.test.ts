@@ -190,7 +190,7 @@ describe('authorized context file paging', () => {
     const read = vi.spyOn(workspaceApi, 'readWorkspaceSearchMatch').mockResolvedValue({
       path, content: '## 标题\n正文', version: 'native-version',
     })
-    setAgentScopeContext({ contextTags: [{ id: 'folder', type: 'folder', title: 'docs', folderPath, content: null, preview: '' }] })
+    setAgentScopeContext({ contextTags: [{ id: 'folder', type: 'folder', title: 'docs', folderPath, content: null, preview: '' }], namedFolderFiles: [path.toLowerCase()] })
     const tool = getTool('read_context_file')!
     try {
       const result = JSON.parse(await tool.execute({ path, mode: 'full' }))
@@ -204,7 +204,7 @@ describe('authorized context file paging', () => {
     }
   })
 
-  it('allows a selection file only in explicit full-read scope and ignores historical tags for authorization', async () => {
+  it('never promotes a bare selection to full-read scope and ignores historical tags for authorization', async () => {
     registerBuiltinTools()
     allowRememberedRead()
     const path = 'C:/Temp/anonymous.md'
@@ -214,7 +214,7 @@ describe('authorized context file paging', () => {
     const selectionTag = { id: 'selection', type: 'selection' as const, title: '匿名', filePath: path, content: '选区', preview: '' }
     setAgentScopeContext({ contextTags: [selectionTag], fullReadSelectionPath: path })
     expect(await tool.execute({ path, mode: 'outline' })).toContain('读取被拒绝')
-    expect(JSON.parse(await tool.execute({ path, mode: 'full' })).content).toBe('全文正文')
+    expect(await tool.execute({ path, mode: 'full' })).toContain('读取被拒绝')
     setAgentScopeContext({ contextTags: [selectionTag] })
     expect(await tool.execute({ path, mode: 'full' })).toContain('读取被拒绝')
 

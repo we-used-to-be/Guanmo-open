@@ -178,7 +178,7 @@ export function buildPendingActionResult(
         weekday: 'short',
         hour: '2-digit',
         minute: '2-digit',
-      }).format(new Date(String(decodedPayload.dueAt)))
+      }).format(new Date(String(decodedPayload.dueAt))) + ' (' + String(decodedPayload.timezone) + ')'
     : requiredString(display.target, 'target', 200)
   return JSON.stringify({
     __pendingAction: true,

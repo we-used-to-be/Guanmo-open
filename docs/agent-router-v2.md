@@ -1,5 +1,8 @@
 # Agent Router V2
 
+> 历史设计：混合分流已从一般聊天移除；当前实现以 [统一聊天目录与证据契约](agent-contracts/ai-selection.md) 为准。
+
+
 ## 范围与调用链
 
 开发分支 `feature/agent-router-v2`，基线为用户确认的 `5407e7e`。不合入 main 的 MCP WIP、不改 Rust、SQLite schema、文件写入或确认卡授权语义。

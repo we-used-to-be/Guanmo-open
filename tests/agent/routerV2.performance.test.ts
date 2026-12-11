@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { mkdirSync, writeFileSync } from 'node:fs'
-import { makeRoutingDecision } from '@/services/agent/routingService'
+import { makeRoutingDecision } from '../fixtures/legacy-router/routingService'
 import { resolveRouterConfig } from '@/services/agent/routerConfig'
-import { semanticRoutingTriggers } from '@/services/agent/semanticRouter'
+import { semanticRoutingTriggers } from '../fixtures/legacy-router/semanticRouter'
 
 describe('Router Direct performance baseline', () => {
   it('measures the synchronous rule path with anonymous general questions', () => {

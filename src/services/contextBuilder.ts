@@ -1,6 +1,11 @@
+import { createExactContentHash } from '@/services/rag/contentHash'
 import type { ContextTag } from '@/types/contextTag'
 import type { ReadingSourceCoverage } from '@/services/ai/types'
 import { buildReadingEvidence } from './readingEvidence'
+
+// Trusted receipt: produced only when the complete bytes of a direct attachment are actually
+// placed in this turn's model context. Not a model argument or a persisted permission.
+export interface AttachedFileReceipt { path: string; version: string; length: number }
 
 export interface BuildContextOptions {
   tags: ContextTag[]
@@ -104,6 +109,8 @@ async function resolveTagContent(tag: ContextTag, readFile: (path: string) => Pr
 export async function buildContextFromTags(options: BuildContextOptions): Promise<{
   text: string
   fileCoverage?: ReadingSourceCoverage
+  fullFileReceipts: AttachedFileReceipt[]
+  partialFileReceipts: AttachedFileReceipt[]
 }> {
   const { tags, readFile, maxChars = 8000, readingQuery } = options
 
@@ -113,6 +120,8 @@ export async function buildContextFromTags(options: BuildContextOptions): Promis
   let remainingFiles = orderedTags.filter(({ tag }) => tag.type === 'file').length
   const fileCount = remainingFiles
   const fileCoverage: ReadingSourceCoverage[] = []
+  const fullFileReceipts: AttachedFileReceipt[] = []
+  const partialFileReceipts: AttachedFileReceipt[] = []
 
   for (const { tag } of orderedTags) {
     const remaining = maxChars - usedChars
@@ -149,6 +158,13 @@ export async function buildContextFromTags(options: BuildContextOptions): Promis
     const part = `${header}\n${content}`
 
     parts.push(part)
+    if (evidence && evidence.coverage !== 'none' && tag.type === 'file' && tag.filePath && resolvedContent !== null) {
+      const version = await createExactContentHash(resolvedContent).catch(() => undefined)
+      if (version) {
+        const receipts = evidence.coverage === 'document_full' ? fullFileReceipts : partialFileReceipts
+        receipts.push({ path: tag.filePath, version, length: resolvedContent.length })
+      }
+    }
     usedChars += part.length + 2
   }
 
@@ -157,6 +173,8 @@ export async function buildContextFromTags(options: BuildContextOptions): Promis
     : fileCoverage.length === 1 && fileCount === 1 ? fileCoverage[0]
       : fileCoverage.length ? 'document_partial' : 'none'
   return {
+    fullFileReceipts,
+    partialFileReceipts,
     text: parts.length ? `${CONTEXT_BLOCK_PREFIX}\n\n${parts.join('\n\n')}` : '',
     ...(readingQuery && fileCount ? { fileCoverage: coverage } : {}),
   }

@@ -1616,6 +1616,7 @@ export function AiPanel({ fullscreenDragHandleProps, productTourActive = false }
                   retrying={retryingMessageId === msg.id}
                   onRetry={databaseEnabled && !streaming && i === visibleMessages.length - 1 && msg.id
                     && canRetrySelectionAnswer(msg, parentMessage) ? () => void retrySelectionAnswer(msg.id!) : undefined}
+                  showRewriteLabel={Boolean(msg.inlineSelectionEdit || (msg.editConfirmation?.appliedInline && msg.editConfirmation.status === 'applied'))}
                   onReplaceSelection={msg.id && msg.inlineSelectionEdit && !msg.editConfirmation
                     ? () => void applyInlineSelectionEditCommand(msg.id!) : undefined}
                   streamingAnimationEnabled={sendMessageAnimationEnabled}
@@ -2395,6 +2396,7 @@ export const ChatBubble = memo(function ChatBubble({
   onSaveAsArtifact,
   onRetry,
   onReplaceSelection,
+  showRewriteLabel,
   retrying = false,
   suppressEntranceAnimation,
   hideForSendAnimation,
@@ -2418,6 +2420,7 @@ export const ChatBubble = memo(function ChatBubble({
   onSaveAsArtifact?: (type: ReadingArtifactType) => void
   onRetry?: () => void
   onReplaceSelection?: () => void
+  showRewriteLabel?: boolean
   retrying?: boolean
   suppressEntranceAnimation?: boolean
   hideForSendAnimation?: boolean
@@ -2491,6 +2494,7 @@ export const ChatBubble = memo(function ChatBubble({
         >
           <div className={`transition-[filter,opacity] duration-200 ease-out motion-reduce:transition-none ${retrying ? 'blur-[2px] opacity-50' : 'blur-0 opacity-100'}`}>
           <StreamingBubbleContent active={isAssistantStreaming}>
+          {showRewriteLabel && <div className="mb-2">改写后:</div>}
           {isEmpty ? (
             <div className="gm-typing-loader" aria-label="正在生成">
               <span style={{ animationDelay: '0ms' }} />
@@ -2508,6 +2512,7 @@ export const ChatBubble = memo(function ChatBubble({
           {!isUser && artifactReferences?.length && onOpenArtifact && (
             <ReadingArtifactMessageCards references={artifactReferences} onOpen={onOpenArtifact} />
           )}
+          {onReplaceSelection && <div className="mt-2">可以点击下方“替换”按钮替换原文</div>}
           </StreamingBubbleContent>
           </div>
           <div className={`pointer-events-none absolute inset-0 flex items-center justify-center transition-opacity duration-200 ease-out motion-reduce:transition-none ${retrying ? 'opacity-100' : 'opacity-0'}`}
@@ -2524,10 +2529,6 @@ export const ChatBubble = memo(function ChatBubble({
           {onRetry && <button type="button" onClick={onRetry} title="读取邻文后重答" aria-label="读取邻文后重答"
             className="flex h-7 w-7 items-center justify-center rounded-md text-gm-text-secondary opacity-0 pointer-events-none transition-opacity group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto hover:bg-gm-surface-hover focus-visible:opacity-100 focus-visible:pointer-events-auto focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-gm-primary">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M20 11a8 8 0 1 1-2.3-5.7L20 8" /><path d="M20 3v5h-5" /></svg>
-          </button>}
-          {onReplaceSelection && <button type="button" onClick={onReplaceSelection} disabled={streaming || retrying}
-            className="min-h-7 rounded-md px-2 text-caption text-gm-primary hover:bg-gm-surface-hover disabled:opacity-50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-gm-primary">
-            替换选区
           </button>}
           {canSave && (
           <div
@@ -2572,6 +2573,10 @@ export const ChatBubble = memo(function ChatBubble({
             )}
           </div>
           )}
+          {onReplaceSelection && <button type="button" onClick={onReplaceSelection} disabled={streaming || retrying}
+            className="gm-ai-replace-button min-h-7 rounded-md px-2 text-caption hover:bg-gm-surface-hover disabled:opacity-50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-gm-primary">
+            替换
+          </button>}
           </div>
           ) : null} />
         )}

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { ContextTag } from '@/types/contextTag'
-import { prepareConversationContext, prepareConversationRouting } from '@/services/agent/conversationRequest'
+import { prepareConversationContext } from '@/services/agent/conversationRequest'
 
 const selectionTag: ContextTag = {
   type: 'selection',
@@ -53,19 +53,21 @@ describe('conversation request preparation', () => {
     expect(noTags.tagMetadata).toEqual([])
   })
 
-  it('passes app context and route options through the unified route boundary', () => {
-    const routing = prepareConversationRouting({
-      content: '你好',
-      contextTags: [selectionTag],
-      forceAgent: false,
-      manualCapabilities: [],
-      agentTaskContext: null,
-      hasRecentEditContext: false,
-      messages: [],
-    })
+  it.each(['不要读取附件', '本轮不读取附件，只回答你好', '不读文件'])('honors a current-turn file refusal before loading an attached file: %s', async content => {
+    const readFile = vi.fn().mockResolvedValue('private sentinel')
+    const r = await prepareConversationContext({ content, contextTags:[{id:'f',type:'file',title:'test',filePath:'x.md',content:null,preview:''}], readFile })
+    expect(readFile).not.toHaveBeenCalled()
+    expect(r.tagContext).not.toContain('private sentinel')
+  })
 
-    expect(routing.mode).toBe('direct')
-    expect(routing.selectionRequestKind).toBe('none')
-    expect(routing.reasonCodes).toContain('no_candidates')
+  it('does not treat a quoted file refusal as the current user instruction', async () => {
+    const readFile = vi.fn().mockResolvedValue('anonymous content')
+    const prepared = await prepareConversationContext({
+      content: '解释「不读取附件」这句话，然后阅读附件',
+      contextTags: [{ id: 'f', type: 'file', title: 'test', filePath: 'x.md', content: null, preview: '' }],
+      readFile,
+    })
+    expect(readFile).toHaveBeenCalledOnce()
+    expect(prepared.tagContext).toContain('anonymous content')
   })
 })

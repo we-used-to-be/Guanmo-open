@@ -12,6 +12,16 @@ export function applyPendingEditCommand(editId?: string): boolean {
     : chat.pendingEdit
   if (!pendingEdit || pendingEdit.status !== 'pending') return false
 
+  // Old chat records remain readable, never fresh authorization. Only the user's reverse edit
+  // for a matching, actually applied inline card may re-enter this legacy entry point.
+  const parent = pendingEdit.undoOf && chat.messages.find(m => m.editConfirmation?.id === pendingEdit.undoOf)?.editConfirmation
+  if (!parent || !parent.appliedInline || parent.status !== 'applied'
+    || parent.tabId !== pendingEdit.tabId || parent.replaceFrom !== pendingEdit.replaceFrom
+    || parent.replaceTo !== pendingEdit.replaceTo || parent.newText !== pendingEdit.oldText
+    || parent.oldText !== pendingEdit.newText || pendingEdit.replaceWholeDocument) {
+    chat.setError('此历史修改没有本轮有效的选区授权，请重新框选。')
+    return false
+  }
   return applyEdit(pendingEdit)
 }
 

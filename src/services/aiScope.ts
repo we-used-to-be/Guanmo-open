@@ -14,6 +14,9 @@ export interface AgentEditTarget {
 export interface AgentScopeContext {
   contextTags: ContextTag[]
   editTargets?: AgentEditTarget[]
+  /** Captured at request acceptance, never inferred from tool arguments. */
+  acceptedAt?: number
+  namedFolderFiles?: readonly string[]
   fullReadSelectionPath?: string
 }
 

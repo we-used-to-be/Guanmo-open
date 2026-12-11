@@ -73,3 +73,6 @@
 .gm-ai-reply-body .ai-message-content :is(li, blockquote) > p + p {
   margin-top: var(--gm-ai-message-block-gap);
 }
+
+.gm-ai-replace-button { color: #000; }
+[data-theme="dark"] .gm-ai-replace-button { color: #fff; }

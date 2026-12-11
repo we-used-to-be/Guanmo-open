@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
-import { shouldUseAgent, validateSelectionContextReadLevel } from '../src/services/agent/executor'
-import { classifySelectionRequest, detectIntentScores, isDocumentRewriteIntent, isFileSummaryIntent, isLocalResearchIntent, shouldIncludeFullDocumentContext } from '../src/services/agent/intentDetector'
+import { validateSelectionContextReadLevel } from '../src/services/agent/executor'
+import { classifySelectionRequest, detectIntentScores, isDocumentRewriteIntent, isFileSummaryIntent, isLocalResearchIntent, shouldIncludeFullDocumentContext } from '../tests/fixtures/legacy-router/intentDetector'
 import { buildMessagesForModel, prepareChatHistoryForModel, resolveAiAnswerMode } from '../src/services/aiChatMessages'
 import { getAgentScopeContext, setAgentScopeContext } from '../src/services/aiScope'
 import { useEditorStore } from '../src/stores/editorStore'
@@ -204,10 +204,6 @@ assert.equal(streamChunks[1]?.toolCallDeltas?.[0]?.name, 'search_knowledge')
 assert.equal(streamChunks[2]?.toolCallDeltas?.[0]?.arguments, 'AG"}')
 assert.equal(streamChunks[2]?.done, true)
 
-assert.equal(shouldUseAgent('你好', 0), false)
-assert.equal(shouldUseAgent('总结这个文件', 1), true)
-assert.equal(shouldUseAgent('总结这几个文件', 3), true)
-assert.equal(shouldUseAgent('搜索本地文档里的 RAG 配置', 0), true)
 assert.equal(isLocalResearchIntent('研究 Node.js 单线程'), true)
 assert.equal(isLocalResearchIntent('研究一下性能优化'), true)
 assert.equal(isDocumentRewriteIntent('研究一下性能优化'), false)
@@ -218,18 +214,6 @@ assert.equal(isLocalResearchIntent('归纳这个文件'), false)
 assert.equal(isFileSummaryIntent('归纳这个文件', { hasContextTags: false }), false)
 assert.equal(detectIntentScores('研究 Node.js 单线程').required.includes('knowledge'), true)
 assert.equal(detectIntentScores('Node.js 单线程是什么').candidates.length, 0)
-assert.equal(shouldUseAgent('记住我喜欢简洁回答', 0), true)
-assert.equal(shouldUseAgent('添加记忆 我偏好中文回答', 0), true)
-assert.equal(shouldUseAgent('保存记忆 我喜欢先看结论', 0), true)
-assert.equal(shouldUseAgent('我的地址是什么', 0), true)
-assert.equal(shouldUseAgent('把这段话润色一下', 1), true)
-assert.equal(shouldUseAgent('覆写整个文件为新的版本', 1), true)
-assert.equal(shouldUseAgent('请调整这个文件的结构', 1), true)
-assert.equal(shouldUseAgent('再简洁些', 0), false)
-assert.equal(shouldUseAgent('再简洁些', 0, true), true)
-assert.equal(shouldUseAgent('语气柔和一些', 0, true), true)
-assert.equal(shouldUseAgent('更详细一点', 0, true), true)
-assert.equal(shouldUseAgent('对比这两个文件的差异', 2), true)
 assert.equal(shouldIncludeFullDocumentContext('把整篇文章重写一下'), true)
 assert.equal(shouldIncludeFullDocumentContext('请对这篇文章整体润色'), true)
 assert.equal(shouldIncludeFullDocumentContext('把这段话润色一下'), false)
@@ -259,56 +243,12 @@ const selectionExplanationMessages = buildMessagesForModel({
 })
 assert.equal(selectionExplanationMessages.some((message) => message.content.includes('Node 为什么不适合 CPU 密集')), true)
 const selectionDirectPrompt = selectionExplanationMessages.find((message) =>
-  message.role === 'system' && message.content.includes('selection 内容是本轮回答的唯一主要对象')
+  message.role === 'user' && message.content.includes('selection 内容是本轮回答的唯一主要对象')
 )
 assert.ok(selectionDirectPrompt)
 assert.match(selectionDirectPrompt.content, /聊天历史只可用于术语消歧、识别大致领域和补充必要背景/)
 assert.match(selectionDirectPrompt.content, /不得把上一轮主题延续为本轮主线/)
-for (const query of ['总结这段', '请解释这段内容', '解释一下这个函数', '说明这里', '整理并提炼格式']) {
-  assert.equal(classifySelectionRequest(query, selectionContext), 'fast', query)
-  assert.deepEqual(detectIntentScores(query, selectionContext).candidates, [], query)
-}
-for (const query of ['润色这段', '改写选区']) {
-  assert.equal(classifySelectionRequest(query, selectionContext), 'fast', query)
-  const result = detectIntentScores(query, selectionContext)
-  assert.equal(result.candidates.includes('file_write'), true, query)
-  assert.equal(result.candidates.includes('file_read'), false, query)
-}
-for (const query of ['翻译选中内容', '请翻译这段内容']) {
-  assert.equal(classifySelectionRequest(query, selectionContext), 'fast', query)
-  assert.equal(isDocumentRewriteIntent(query), false, query)
-  assert.deepEqual(detectIntentScores(query, selectionContext).candidates, [], query)
-  assert.equal(resolveAiAnswerMode(classifySelectionRequest(query, selectionContext), false), 'selection_direct', query)
-}
-for (const query of ['翻译并替换原文', '请把选中文本翻译后写回']) {
-  assert.equal(classifySelectionRequest(query, selectionContext), 'fast', query)
-  assert.equal(isDocumentRewriteIntent(query), true, query)
-  const result = detectIntentScores(query, selectionContext)
-  assert.deepEqual(result.candidates, ['file_write'], query)
-}
-assert.equal(isDocumentRewriteIntent('替换选中文本'), true)
-for (const query of ['结合上下文润色这段', '根据前后文改写选区', '优化标题层级']) {
-  const result = detectIntentScores(query, selectionContext)
-  assert.equal(result.candidates.includes('file_write'), true, query)
-  assert.equal(result.candidates.includes('selection_context'), true, query)
-}
-for (const query of ['为什么这样写', '这个函数为什么报错', '怎么推导', '这里和那个有什么区别', '这段是否正确', '如何改进这段']) {
-  const result = detectIntentScores(query, selectionContext)
-  assert.equal(result.candidates.includes('selection_context'), true, query)
-  assert.equal(result.required.includes('selection_context'), true, query)
-  assert.equal(result.candidates.includes('file_write'), false, query)
-}
-for (const query of ['上下文', '查看前后文', '结合上下文解释', '查看附近内容', '查看周围内容']) {
-  const result = detectIntentScores(query, selectionContext)
-  assert.equal(result.candidates[0], 'selection_context', query)
-  assert.equal(result.required.includes('selection_context'), true, query)
-}
-for (const query of ['这个', '这里', '那个']) {
-  assert.equal(detectIntentScores(query, selectionContext).candidates.includes('selection_context'), false, query)
-}
-assert.equal(detectIntentScores('查看全文', selectionContext).candidates.includes('file_read'), true)
-assert.equal(detectIntentScores('搜索本地文档', selectionContext).candidates.includes('knowledge'), true)
-
+// Legacy classifier cases are archived with the A/control; the B catalog is tested in test:routing-matrix.
 const progressiveContext = [
   '# 推导题',
   '',
@@ -601,7 +541,7 @@ assert.deepEqual(resolveAnchoredReplacementRange('这是重点\n中间内容\n�
 const replaceCurrentTabText = getTool('replace_current_tab_text')
 assert.ok(replaceCurrentTabText)
 const listCurrentEditTargets = getTool('list_current_edit_targets')
-assert.ok(listCurrentEditTargets)
+assert.equal(listCurrentEditTargets, undefined)
 const readSelectionContext = getTool('read_selection_context')
 assert.ok(readSelectionContext)
 
@@ -715,13 +655,13 @@ const selectionWholeDocResult = await replaceCurrentTabText.execute({
   replaceWholeDocument: true,
   newText: 'new doc',
 })
-assert.match(selectionWholeDocResult, /整文替换被拒绝/)
+assert.match(selectionWholeDocResult, /被拒绝/)
 
 const invalidTargetResult = await replaceCurrentTabText.execute({
   targetId: 'edit-target-missing',
   newText: 'BETA',
 })
-assert.match(invalidTargetResult, /targetId 不属于本轮可编辑/)
+assert.match(invalidTargetResult, /被拒绝/)
 
 setAgentScopeContext({
   contextTags: [{
@@ -745,24 +685,23 @@ const duplicateOldTextResult = await replaceCurrentTabText.execute({
   oldText: 'alpha',
   newText: 'ALPHA',
 })
-assert.match(duplicateOldTextResult, /出现多次/)
+assert.match(duplicateOldTextResult, /被拒绝/)
 
 setAgentScopeContext({ contextTags: [] })
-const emptyEditTargets = JSON.parse(await listCurrentEditTargets.execute({}))
-assert.equal(emptyEditTargets.status, 'empty')
+
 
 const missingTagResult = await replaceCurrentTabText.execute({
   path: 'D:/notes/a.md',
   oldText: 'beta',
   newText: 'BETA',
 })
-assert.match(missingTagResult, /本轮没有新添加/)
+assert.match(missingTagResult, /被拒绝/)
 
 const missingPathResult = await replaceCurrentTabText.execute({
   oldText: 'beta',
   newText: 'BETA',
 })
-assert.match(missingPathResult, /必须提供/)
+assert.match(missingPathResult, /被拒绝/)
 setAgentScopeContext(null)
 
 console.log('agent tool parser checks passed')

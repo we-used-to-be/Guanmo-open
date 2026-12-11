@@ -1,3 +1,4 @@
+// Frozen pre-migration control: qualitative regression and offline A/B only; never import in the application.
 /**
  * 统一路由决策服务。
  *
@@ -9,8 +10,8 @@
 
 import type { ChatMessage } from '@/services/ai/types'
 import type { ManualCapability } from '@/components/ai/ManualToolToggle'
-import type { AgentTaskContext } from './types'
-import type { RoutingDecision, RoutingReasonCode } from './types'
+import type { AgentTaskContext } from '@/services/agent/types'
+import type { RoutingDecision, RoutingReasonCode } from '@/services/agent/types'
 import {
   detectIntentScores,
   classifySelectionRequest,
@@ -30,7 +31,7 @@ import {
 } from './intentDetector'
 import { buildCandidateTools } from './toolSelector'
 import type { AgentToolName } from './toolSelector'
-import { resolveAgentContextContinuation } from './session'
+import { resolveAgentContextContinuation } from '@/services/agent/session'
 import { classifyMemoryRetrievalIntent } from '@/services/memory/memoryService'
 import { isMemorySatisfiedByCurrentContext } from '@/services/memory/memoryPolicy'
 import {
@@ -38,7 +39,7 @@ import {
   WEB_COMPARISON_ANSWER_PROMPT,
   FILE_SUMMARY_ANSWER_PROMPT,
   SECTION_READING_ANSWER_PROMPT,
-} from './answerInstructions'
+} from '@/services/agent/answerInstructions'
 
 /**
  * 判断是否应该进入 Agent 模式（收紧弱信号）。

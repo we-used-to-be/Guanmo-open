@@ -116,11 +116,7 @@ export async function streamDirectChat(options: DirectChatOptions): Promise<void
       ? 'read_selection_context' as const
       : undefined
     const names = [...coreNames, ...(selectionName ? [selectionName] : [])]
-    const schemaFor = (toolNames: readonly string[]) => getToolsForLLM(toolNames).map(tool => ({ ...tool, function: { ...tool.function,
-      ...(tool.function.name === 'search_memory' ? { description: '检索已确认的个人或当前项目长期记忆。个人或项目事实、偏好或选择缺少依据时优先使用；个人建议或计划可按需使用。纯知识问答无需检索。' }
-        : tool.function.name === 'search_knowledge' ? { description: '检索本地已索引文档片段，无需文件标签。仅用于问题需要本地资料且已有上下文不足时，不代表读取全文。' }
-        : {}),
-    } }))
+    const schemaFor = getToolsForLLM
     const tools = schemaFor(names)
     const selectionTargets = options.selectionScope?.editTargets?.filter(target => target.type === 'selection') || []
     const targetInstructions = selectionName && selectionTargets.length > 1

@@ -14,8 +14,8 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { performance } from 'node:perf_hooks'
-import { makeRoutingDecision } from '../src/services/agent/routingService'
-import type { Capability, AppContext } from '../src/services/agent/intentDetector'
+import { makeRoutingDecision } from '../tests/fixtures/legacy-router/routingService'
+import type { Capability, AppContext } from '../tests/fixtures/legacy-router/intentDetector'
 import { parseToolCall } from '../src/services/agent/toolCallParser'
 import { registerBuiltinTools } from '../src/services/agent/tools'
 import { buildSystemMessages } from '../src/services/ai/systemPrompts'
@@ -323,7 +323,7 @@ const report: EvaluationReport = {
   },
 }
 
-console.log(JSON.stringify(report, null, 2))
+console.log(JSON.stringify({ ...report, routingArm:'archived-pre-unification-control (NOT current foreground routing)' }, null, 2))
 
 assert.equal(getEvaluationConfigFingerprint(fixture.config), getEvaluationConfigFingerprint(OFFLINE_DETERMINISTIC_CONFIG), 'fixture config must match the frozen offline-deterministic config')
 assert.equal(repeatable, true, 'deterministic metrics must be repeatable within the same build')

@@ -3,8 +3,8 @@ import {
   createAgentTaskContext,
   resolveAgentContextContinuation,
 } from '@/services/agent/session'
-import { detectIntentScores } from '@/services/agent/intentDetector'
-import { buildCandidateTools } from '@/services/agent/toolSelector'
+import { detectIntentScores } from '../fixtures/legacy-router/intentDetector'
+import { buildCandidateTools } from '../fixtures/legacy-router/toolSelector'
 import type { AgentTaskContext } from '@/services/agent/types'
 
 function webSearchContext(overrides: Partial<AgentTaskContext> = {}): AgentTaskContext {

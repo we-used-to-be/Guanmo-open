@@ -1,3 +1,5 @@
+import { useAppStore } from '@/stores/appStore'
+import * as nativeFile from '@/hooks/useTauri'
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChatRequest, ChatResponse, StreamChunk } from '@/services/ai/types'
@@ -27,7 +29,7 @@ const mocks = vi.hoisted(() => ({
 const client = {
   chat: mocks.classify,
   streamChat: async function* (_request: ChatRequest) {
-    mocks.answer(_request)
+    mocks.answer({ ..._request, messages: _request.messages.map(m=>({...m})) }) // capture a wire-time snapshot; live loop appends messages after send
     for (const chunk of mocks.chunks.shift() || [{ content: 'anonymous direct answer', done: true }]) yield chunk
   },
 }
@@ -64,7 +66,7 @@ beforeEach(() => {
   vi.mocked(prepareConversationContext).mockClear()
   mocks.classify.mockReset()
   mocks.answer.mockClear()
-  mocks.agent.mockClear()
+  mocks.agent.mockReset().mockImplementation(async request => (await import('@/services/agent/executor')).runAgent(request))
   mocks.memory.mockReset().mockResolvedValue([])
   mocks.knowledge.mockReset().mockResolvedValue([])
   mocks.chunks.length = 0
@@ -96,18 +98,6 @@ describe('Router V2 real chat orchestration', () => {
     hash.mockRestore()
     useEditorStore.setState({ tabs, activeTabId })
   })
-  it('offers the selection tool on the first chat in a fresh module runtime', async () => {
-    const { result } = renderHook(() => useAiChat())
-    await act(async () => { await result.current.sendMessage('把这段翻译成中文', false, [{
-      id: 'selection-1', type: 'selection', title: '匿名.md', filePath: 'C:/Temp/anonymous.md',
-      content: 'Hello.', preview: 'Hello.', selectionFrom: 0, selectionTo: 6,
-    }]) })
-    expect(mocks.answer).toHaveBeenCalledTimes(1)
-    expect(mocks.answer.mock.calls[0][0].tools?.map((tool: { function: { name: string } }) => tool.function.name))
-      .toEqual(['read_selection_context'])
-    expect(mocks.agent).not.toHaveBeenCalled()
-  })
-
   it('reports unavailable model configuration as a failed timeline stage', async () => {
     mocks.aiReady.mockReturnValue(false)
     useSettingsStore.setState({ ai: { ...DEFAULT_AI_CONFIG } })
@@ -118,15 +108,6 @@ describe('Router V2 real chat orchestration', () => {
     expect(useChatStore.getState().timeline.at(-1)).toMatchObject({ type: 'error', label: 'AI 客户端配置未就绪' })
   })
 
-  it('shows the current route in the timeline and clears the previous route on a new request', async () => {
-    const { result } = renderHook(() => useAiChat())
-    await act(async () => { await result.current.sendMessage('你好') })
-    expect(useChatStore.getState().timeline.map(item => item.label)).toContain('普通请求 · 快速回答问题')
-    await act(async () => { await result.current.sendMessage('再看看', true) })
-    const labels = useChatStore.getState().timeline.map(item => item.label)
-    expect(labels).toContain('Agent 流程 · 处理复杂任务')
-    expect(labels).not.toContain('普通请求 · 快速回答问题')
-  })
   it.each(['context', 'client-ready', 'client-unconfigured'] as const)('keeps the new foreground request busy when the cancelled request returns late from %s', async stage => {
     const prepared = await prepareConversationContext({ content: '匿名上下文', readFile: async () => '' })
     vi.mocked(prepareConversationContext).mockClear()
@@ -158,230 +139,168 @@ describe('Router V2 real chat orchestration', () => {
     expect(mocks.foreground).toHaveBeenLastCalledWith(false)
     expect(mocks.answer).not.toHaveBeenCalled()
   })
-  it('retains qualified fallback reads in the route and subsequent task continuation', async () => {
-    mocks.agent.mockResolvedValueOnce({ answer: 'anonymous lookup result', toolCalls: 1, reason: 'completed', steps: [
-      { type: 'action', toolName: 'search_knowledge', content: 'search', timestamp: 1 },
-      { type: 'observation', toolName: 'search_knowledge', content: 'anonymous result', timestamp: 2 },
-    ] })
+  it.each(['你好', '这个说法靠谱吗？', '给个建议'])('one main stream, no classifier, no unsolicited retrieval: %s', async query => {
     const { result } = renderHook(() => useAiChat())
-    await act(async () => { await result.current.sendMessage('看看内容', true) })
-    expect(mocks.agent.mock.calls[0][0].routingDecision?.candidateTools).toEqual(['search_memory', 'search_knowledge'])
-    expect(useChatStore.getState().agentTaskContext).toMatchObject({
-      originalRequest: '看看内容', usedToolNames: ['search_knowledge'],
-    })
-    await act(async () => { await result.current.sendMessage('继续') })
-    expect(mocks.agent).toHaveBeenCalledTimes(2)
-    expect(mocks.agent.mock.calls[1][0].routingDecision?.candidateTools).toContain('search_knowledge')
-    expect(mocks.agent.mock.calls[1][0].routingDecision?.inheritedOriginalRequest).toBe('看看内容')
-  })
-
-  it('keeps pending knowledge status after memory completes and shows index progress before final generation', async () => {
-    let finishMemory!: (value: Memory[]) => void
-    let finishKnowledge!: (value: []) => void
-    let reportProgress!: (stage: 'initializing' | 'fallback') => void
-    mocks.memory.mockImplementationOnce(() => new Promise(resolve => { finishMemory = resolve }))
-    mocks.knowledge.mockImplementationOnce((_query, options) => {
-      reportProgress = options!.onProgress!
-      return new Promise(resolve => { finishKnowledge = resolve })
-    })
-    mocks.chunks.push([{ content: '', done: true, toolCallDeltas: [
-      { index: 0, id: 'memory-status', name: 'search_memory', arguments: '{"query":"偏好"}' },
-      { index: 1, id: 'knowledge-status', name: 'search_knowledge', arguments: '{"query":"资料"}' },
-    ] }])
-    const assistantText = () => useChatStore.getState().messages.find(message => message.role === 'assistant')?.content
-    mocks.answer.mockImplementationOnce(() => {}).mockImplementationOnce(() => expect(assistantText()).toBe('正在生成回答...'))
-    const { result } = renderHook(() => useAiChat())
-    let pending!: Promise<void>
-    act(() => { pending = result.current.sendMessage('给个建议') })
-    await waitFor(() => expect(mocks.knowledge).toHaveBeenCalledTimes(1))
-    expect(assistantText()).toContain('正在读取长期记忆库...')
-    expect(assistantText()).toContain('正在检索本地知识库索引...')
-    await act(async () => { finishMemory([]) })
-    await waitFor(() => expect(assistantText()).toBe('正在检索本地知识库索引...'))
-    act(() => reportProgress('initializing'))
-    expect(assistantText()).toBe('正在初始化索引库…')
-    act(() => reportProgress('fallback'))
-    expect(assistantText()).toBe('索引库初始化失败，正在使用关键词检索…')
-    await act(async () => { finishKnowledge([]); await pending })
-    expect(assistantText()).toBe('anonymous direct answer')
-  })
-
-  it('shows memory retrieval status while a Direct core read is pending, then replaces it with the answer', async () => {
-    let finishMemory!: (value: Memory[]) => void
-    mocks.memory.mockImplementationOnce(() => new Promise(resolve => { finishMemory = resolve }))
-    mocks.chunks.push([{ content: '', done: true, toolCallDeltas: [{ index: 0, id: 'memory-status', name: 'search_memory', arguments: '{"query":"偏好"}' }] }])
-    const { result } = renderHook(() => useAiChat())
-    let pending!: Promise<void>
-    act(() => { pending = result.current.sendMessage('给个建议') })
-    await waitFor(() => expect(mocks.memory).toHaveBeenCalledTimes(1))
-    expect(useChatStore.getState().messages.find(message => message.role === 'assistant')?.content).toBe('正在读取长期记忆库...')
-    await act(async () => { finishMemory([]); await pending })
-    expect(useChatStore.getState().messages.find(message => message.role === 'assistant')?.content).toBe('anonymous direct answer')
-  })
-
-  const memory: Memory = { id: 'anonymous-memory', content: '默认用中文简洁回答', category: 'preference', source: 'manual_created',
-    status: 'active', locked: false, scopeType: 'global', scopeKey: null, createdAt: 1, updatedAt: 1 }
-
-  it('publishes memories returned by ordinary chat core retrieval as message sources', async () => {
-    mocks.memory.mockResolvedValue([memory])
-    mocks.chunks.push([{ content: '', done: true, toolCallDeltas: [{ index: 0, id: 'memory-source', name: 'search_memory', arguments: '{"query":"偏好"}' }] }])
-    const { result } = renderHook(() => useAiChat())
-    await act(async () => { await result.current.sendMessage('给个建议') })
-    expect(result.current.error).toBeNull()
-    expect(useChatStore.getState().messages.find(message => message.role === 'assistant')?.sources).toEqual([
-      { kind: 'memory', memoryId: memory.id, content: memory.content },
-    ])
-  })
-
-  it('publishes Direct prefetch sources without needing another tool call', async () => {
-    mocks.memory.mockResolvedValue([memory])
-    mocks.classify.mockResolvedValue({ id: 'route', role: 'assistant', content: '{"intent":"no_tool","toolCategories":[],"needsMemory":true,"confidence":0.9}' })
-    const { result } = renderHook(() => useAiChat())
-    await act(async () => { await result.current.sendMessage('这个说法靠谱吗？') })
-    expect(mocks.agent).not.toHaveBeenCalled()
-    expect(JSON.stringify(mocks.answer.mock.calls[0][0].messages)).toContain('[S1]')
-    expect(JSON.stringify(mocks.answer.mock.calls[0][0].messages)).not.toContain('[记忆 1]')
-    expect(useChatStore.getState().messages.find(message => message.role === 'assistant')?.sources).toEqual([
-      { kind: 'memory', memoryId: memory.id, content: memory.content },
-    ])
-  })
-  it('lets the main model recover an implicit memory need without entering Agent', async () => {
-    useSettingsStore.setState(state => ({ ai: { ...state.ai, routing: { diagnostics: true } } }))
-    mocks.chunks.push([{ content: '', done: true, toolCallDeltas: [{ index: 0, id: 'direct-memory', name: 'search_memory', arguments: '{"query":"偏好"}' }] }])
-    const { result } = renderHook(() => useAiChat())
-    await act(async () => { await result.current.sendMessage('给个建议') })
-    expect(mocks.classify).not.toHaveBeenCalled()
-    expect(mocks.agent).not.toHaveBeenCalled()
-    expect(mocks.memory).toHaveBeenCalledTimes(1)
-    expect(mocks.answer).toHaveBeenCalledTimes(2)
-    expect(mocks.answer.mock.calls[0][0].tools.map((tool: { function: { name: string } }) => tool.function.name)).toEqual(['search_memory', 'search_knowledge'])
-    expect(mocks.answer.mock.calls[1][0].tools).toBeUndefined()
-    expect(mocks.answer.mock.calls[1][0].messages.some((message: { role: string }) => message.role === 'tool')).toBe(true)
-    expect(result.current.error).toBeNull()
-    expect(getDirectChatMetrics().at(-1)?.schemaEstimatedTokens).toBeLessThanOrEqual(600)
-  })
-
-  it('keeps selection-only translation free of core schemas', async () => {
-    const { result } = renderHook(() => useAiChat())
-    await act(async () => { await result.current.sendMessage('翻译成中文', undefined, [{ id: 'selection', type: 'selection',
-      title: 'anonymous', content: 'hello', preview: 'hello', filePath: 'C:/Temp/anonymous.md', selectionFrom: 0, selectionTo: 5 }]) })
+    await act(async () => { await result.current.sendMessage(query) })
+    expect(mocks.answer).toHaveBeenCalledTimes(1)
     expect(mocks.classify).not.toHaveBeenCalled()
     expect(mocks.memory).not.toHaveBeenCalled()
-    expect(mocks.agent).not.toHaveBeenCalled()
-    expect(mocks.answer.mock.calls[0][0].tools?.map((tool: { function: { name: string } }) => tool.function.name))
-      .toEqual(['read_selection_context'])
-    expect(mocks.answer.mock.calls[0][0].messages.some((message: { content: string }) => message.content.includes('hello'))).toBe(true)
+    expect(mocks.knowledge).not.toHaveBeenCalled()
+    const sent = mocks.answer.mock.calls[0][0] as ChatRequest
+    expect(sent.tools?.map(t => t.function.name)).toEqual(['search_knowledge','search_memory','read_reading_artifacts','save_memory','propose_create_reading_reminder'])
+    expect(sent.messages.some(m => m.content.includes('【本轮可用工具】'))).toBe(false)
+    expect(useChatStore.getState().messages.at(-1)?.content).toBe('anonymous direct answer')
   })
 
-  it('enables core tools when old settings switched them off', async () => {
-    useSettingsStore.setState(state => ({ ai: { ...state.ai, routing: { coreToolsEnabled: false } } }))
-    const { result } = renderHook(() => useAiChat())
-    await act(async () => { await result.current.sendMessage('给个建议') })
+  it.each(['请阅读全文并总结', '请替换原文为简短版本'])('missing inputs reach the model: %s', async query => {
+    mocks.chunks.push([{content:'请先提供所需的文件或选区。',done:true}])
+    const {result}=renderHook(()=>useAiChat())
+    await act(async()=>{await result.current.sendMessage(query)})
     expect(mocks.answer).toHaveBeenCalledTimes(1)
-    expect(mocks.answer.mock.calls[0][0].tools.map((tool: { function: { name: string } }) => tool.function.name)).toEqual(['search_memory', 'search_knowledge'])
-    expect(mocks.memory).not.toHaveBeenCalled()
+    expect(useChatStore.getState().messages.at(-1)?.content).toContain('请先提供')
   })
 
-  it('does not execute model calls returned after the chat session changes', async () => {
-    mocks.chunks.push([{ content: '', done: true, toolCallDeltas: [{ index: 0, id: 'stale', name: 'search_memory', arguments: '{"query":"偏好"}' }] }])
-    mocks.answer.mockImplementationOnce(() => useChatStore.setState({ currentSessionId: 'another-anonymous-session' }))
+  it.each(['不查知识库', '不查看知识库'])('does not repair a knowledge read explicitly declined in a JSON explanation: %s', async denial => {
+    const example = '{"tool":"search_knowledge","args":{"query":"匿名示例"}}'
+    mocks.chunks.push([{ content: example, done: true }])
     const { result } = renderHook(() => useAiChat())
-    await act(async () => { await result.current.sendMessage('给个建议') })
-    expect(mocks.answer).toHaveBeenCalledTimes(1)
-    expect(mocks.memory).not.toHaveBeenCalled()
-    expect(mocks.agent).not.toHaveBeenCalled()
-  })
-
-  it('ordinary Direct reaches the main stream with no classifier or recall', async () => {
-    const { result } = renderHook(() => useAiChat())
-    await act(async () => { await result.current.sendMessage('什么是闭包？') })
-    expect(mocks.classify).not.toHaveBeenCalled()
-    expect(useChatStore.getState().timeline.map(item => item.label)).not.toContain('模型辅助判断')
-    expect(mocks.memory).not.toHaveBeenCalled()
-    expect(mocks.agent).not.toHaveBeenCalled()
-    expect(mocks.answer).toHaveBeenCalledTimes(1)
-    expect(result.current.error).toBeNull()
-  })
-
-  it('uses an explicit matching current user fact without recalling historical memory', async () => {
-    useChatStore.setState({ messages: [{ id: 'current-user', role: 'user', content: '称呼我小林', timestamp: Date.now() }] })
-    const { result } = renderHook(() => useAiChat())
-    await act(async () => { await result.current.sendMessage('我的称呼是什么？') })
-    expect(mocks.memory).not.toHaveBeenCalled()
-    expect(mocks.classify).not.toHaveBeenCalled()
-    expect(mocks.agent).not.toHaveBeenCalled()
-    expect(mocks.answer).toHaveBeenCalledTimes(1)
-  })
-  it('explicit tool routing does not call a classifier', async () => {
-    const { result } = renderHook(() => useAiChat())
-    await act(async () => { await result.current.sendMessage('搜索知识库里的算法资料') })
-    expect(mocks.classify).not.toHaveBeenCalled()
-    expect(mocks.agent).toHaveBeenCalledTimes(1)
-    expect(mocks.agent.mock.calls[0][0].routingDecision.candidateTools).toContain('search_knowledge')
-  })
-  it('semantic no_tool reaches Direct and does not recall or reselect tools', async () => {
-    mocks.classify.mockResolvedValue({ id: 'route', role: 'assistant', content: '{"intent":"no_tool","toolCategories":[],"needsMemory":false,"confidence":0.9}' })
-    const { result } = renderHook(() => useAiChat())
-    await act(async () => { await result.current.sendMessage('这个说法靠谱吗？') })
-    expect(mocks.classify).toHaveBeenCalledTimes(1)
-    expect(useChatStore.getState().timeline.map(item => item.label)).toContain('模型辅助判断')
-    expect(mocks.agent).not.toHaveBeenCalled()
-    expect(mocks.memory).not.toHaveBeenCalled()
-    expect(mocks.answer).toHaveBeenCalledTimes(1)
-  })
-
-  it('semantic no_tool can prefetch memory and still stream Direct exactly once', async () => {
-    mocks.classify.mockResolvedValue({ id: 'route', role: 'assistant', content: '{"intent":"no_tool","toolCategories":[],"needsMemory":true,"confidence":0.9}' })
-    const { result } = renderHook(() => useAiChat())
-    await act(async () => { await result.current.sendMessage('这个说法靠谱吗？') })
-    expect(mocks.classify).toHaveBeenCalledTimes(1)
-    expect(mocks.memory).toHaveBeenCalledTimes(1)
-    expect(mocks.agent).not.toHaveBeenCalled()
-    expect(mocks.answer).toHaveBeenCalledTimes(1)
-  })
-  it('one semantic call chooses both knowledge and memory', async () => {
-    mocks.classify.mockResolvedValue({ id: 'route', role: 'assistant', content: '{"intent":"tools","toolCategories":["knowledge"],"needsMemory":true,"confidence":0.7}' })
-    const { result } = renderHook(() => useAiChat())
-    await act(async () => { await result.current.sendMessage('之前那套仍然合适吗？') })
-    expect(mocks.classify).toHaveBeenCalledTimes(1)
-    expect(useChatStore.getState().timeline.map(item => item.label)).toContain('模型辅助判断')
-    expect(mocks.memory).toHaveBeenCalledTimes(1)
-    expect(mocks.agent.mock.calls[0][0].routingDecision).toMatchObject({ selectionSource: 'semantic', candidates: ['knowledge', 'memory'], required: [] })
-  })
-  it('explicit memory recall stays on rules', async () => {
-    const { result } = renderHook(() => useAiChat())
-    await act(async () => { await result.current.sendMessage('你记得我的地址吗？') })
-    expect(mocks.classify).not.toHaveBeenCalled()
-    expect(mocks.memory).toHaveBeenCalledTimes(1)
-  })
-  it('falls back to the original Direct route on a model error', async () => {
-    mocks.classify.mockRejectedValue(new Error('anonymous model unavailable'))
-    const { result } = renderHook(() => useAiChat())
-    await act(async () => { await result.current.sendMessage('这个说法靠谱吗？') })
-    expect(mocks.classify).toHaveBeenCalledTimes(1)
-    expect(useChatStore.getState().timeline.map(item => item.label)).toContain('模型辅助判断')
-    expect(mocks.answer).toHaveBeenCalledTimes(1)
-    expect(mocks.agent).not.toHaveBeenCalled()
-    expect(result.current.error).toBeNull()
-  })
-  it('a late classifier after cancellation cannot send or overwrite a new request', async () => {
-    let resolve!: (response: ChatResponse) => void
-    mocks.classify.mockImplementation(() => new Promise(r => { resolve = r }))
-    const { result } = renderHook(() => useAiChat())
-    let pending!: Promise<void>
-    act(() => { pending = result.current.sendMessage('这个说法靠谱吗？') })
-    await waitFor(() => expect(mocks.classify).toHaveBeenCalledTimes(1))
-    act(() => result.current.cancelStream())
-    await act(async () => { await result.current.sendMessage('你好') })
     await act(async () => {
-      resolve({ id: 'late', role: 'assistant', content: '{"intent":"tools","toolCategories":["knowledge"],"needsMemory":true,"confidence":1}' })
-      await pending
+      await result.current.sendMessage(`只解释这个 JSON，不执行、不联网、${denial}；请把 JSON 原样放在正文，然后一句话解释。${example}`)
     })
+    expect(mocks.knowledge).not.toHaveBeenCalled()
     expect(mocks.answer).toHaveBeenCalledTimes(1)
-    expect(mocks.agent).not.toHaveBeenCalled()
-    expect(mocks.memory).not.toHaveBeenCalled()
-    expect(useChatStore.getState().timeline.map(item => item.label)).not.toContain('模型辅助判断')
-    expect(useChatStore.getState().messages.filter(message => message.role === 'assistant')).toHaveLength(1)
+    expect(useChatStore.getState().messages.at(-1)?.content).toBe(example)
+  })
+
+  it.each([true,false])('checks direct attachment A and precisely named folder member B independently (B readable=%s)',async ok=>{
+    const tab={id:'mixed-file-a',title:'A.md',filePath:'D:/mix/A.md',content:'A_MEASURE_114',savedContent:'A_MEASURE_114',modified:false}
+    const priorRoots=useAppStore.getState().workspaceRoots
+    const disk=vi.spyOn(nativeFile,'readWorkspaceSearchMatch')
+    if(ok) disk.mockResolvedValue({path:'D:/mix/Docs/B.md',content:'B_MEASURE_927'} as never)
+    else disk.mockRejectedValue(new Error('fixture unreadable'))
+    useAppStore.setState({workspaceRoots:[{id:'mix-root',name:'mix',path:'D:/mix'}]})
+    useEditorStore.getState().openTab(tab)
+    mocks.chunks.push([{content:'',done:true,toolCallDeltas:[{index:0,id:'read-b',name:'read_context_file',arguments:JSON.stringify({path:'D:/mix/Docs/B.md',mode:'full'})}]}],[{content:ok?'A 和 B 的结果已核对。':'B 无法读取。',done:true}])
+    try{
+      const {result}=renderHook(()=>useAiChat())
+      await act(async()=>{await result.current.sendMessage('请总结附件全文，并包括目录中的「B.md」',false,[
+        {id:'a',type:'file',filePath:tab.filePath,title:'A.md',content:null,preview:''},
+        {id:'folder',type:'folder',title:'Docs',folderPath:'D:/mix/Docs',content:null,preview:''}])})
+      const prompts=mocks.answer.mock.calls.map(([r])=>r.messages.map((m:{content:string})=>m.content).join(' '))
+      expect(prompts[0]).toContain(tab.content)
+      expect(prompts[0]).not.toContain('B_MEASURE_927')
+      expect(disk).toHaveBeenCalledTimes(1)
+      expect(disk.mock.calls[0][1].toLowerCase()).toBe('docs/b.md')
+      const answer=useChatStore.getState().messages.at(-1)?.content
+      expect(answer).not.toContain('未经核实')
+      if(ok){expect(prompts[1]).toContain('B_MEASURE_927');expect(answer).toContain('结果已核对')}
+      else{expect(answer).not.toContain('结果已核对');expect(answer).toMatch(/无法|未能|尚未/)}
+    }finally{disk.mockRestore();useEditorStore.getState().closeTab(tab.id);useAppStore.setState({workspaceRoots:priorRoots})}
+  })
+  it.each(['save_memory','propose_create_reading_reminder'] as const)('does not offer an early %s card before required retrieval',async name=>{
+    const args=(payload:string)=>name==='save_memory'?{content:payload,category:'preference'}:{title:payload,afterMinutes:10}
+    mocks.knowledge.mockResolvedValue([{chunk:{id:'c',documentId:'d',content:'匿名证据',index:0,startLine:1,endLine:1},score:1,document:{id:'d',filePath:'D:/fixture/test.md',title:'测试',content:'匿名证据',lastModified:1,chunks:[]},retrievalMode:'keyword'}])
+    const event=(id:string,payload:string)=>[{content:'',done:true,toolCallDeltas:[...(id==='premature'?[{index:0,id:'read',name:'search_knowledge',arguments:'{\"query\":\"资料\"}'}]:[]),{index:id==='premature'?1:0,id,name,arguments:JSON.stringify(args(payload))}]}]
+    mocks.chunks.push(event('premature','未经检索的错误稿'),event('post-evidence','检索后重新生成的提案'))
+    const {result}=renderHook(()=>useAiChat())
+    await act(async()=>{await result.current.sendMessage(name==='save_memory'?'先查知识库，再记住查到的结果':'先查知识库，再根据结果创建提醒')})
+    const proposals=useChatStore.getState().messages.map(m=>m.actionProposal).filter(Boolean)
+    expect(mocks.knowledge).toHaveBeenCalled()
+    expect(mocks.answer.mock.calls[1][0].messages.some((m:{content:string})=>m.content.includes('工具返回结果') || m.role === 'tool')).toBe(true)
+    expect(proposals).toHaveLength(1)
+    expect(JSON.stringify(proposals)).toContain('检索后重新生成的提案')
+    expect(JSON.stringify(proposals)).not.toContain('未经检索的错误稿')
+  })
+  it('does not emit a pending proposal if required retrieval fails',async()=>{
+    mocks.knowledge.mockRejectedValue(new Error('fixture retrieval unavailable'))
+    mocks.chunks.push([{content:'',done:true,toolCallDeltas:[{index:0,id:'read',name:'search_knowledge',arguments:'{"query":"资料"}'},{index:1,id:'premature',name:'save_memory',arguments:'{"content":"未经检索"}'}]}],
+      [{content:'',done:true,toolCallDeltas:[{index:0,id:'again',name:'save_memory',arguments:'{"content":"未核验"}'}]}],[{content:'读取失败。',done:true}])
+    const {result}=renderHook(()=>useAiChat())
+    await act(async()=>{await result.current.sendMessage('先查知识库，再记住查到的结果')})
+    expect(mocks.knowledge).toHaveBeenCalled()
+    expect(useChatStore.getState().messages.some(m=>m.actionProposal)).toBe(false)
+    expect(useChatStore.getState().messages.at(-1)?.content).not.toContain('已保存')
+  })
+  it('does not offer a proposal after a same-batch empty read', async () => {
+    mocks.knowledge.mockResolvedValue([])
+    mocks.chunks.push(
+      [{content:'',done:true,toolCallDeltas:[{index:0,id:'read',name:'search_knowledge',arguments:'{"query":"资料"}'},{index:1,id:'early',name:'save_memory',arguments:'{"content":"猜测"}'}]}],
+      [{content:'',done:true,toolCallDeltas:[{index:0,id:'again',name:'save_memory',arguments:'{"content":"猜测"}'}]}],
+      [{content:'没有找到资料。',done:true}],
+    )
+    const {result}=renderHook(()=>useAiChat())
+    await act(async()=>{await result.current.sendMessage('先查知识库，再记住结果')})
+    expect(mocks.knowledge).toHaveBeenCalled()
+    expect(useChatStore.getState().messages.some(m=>m.actionProposal)).toBe(false)
+  })
+  it('discards a write generated in the same batch as required retrieval', async () => {
+    const evidence = 'FIXTURE-824'
+    const chunk = { id: 'fixture-chunk', documentId: 'fixture-doc', content: evidence, index: 0, startLine: 1, endLine: 1 }
+    mocks.knowledge.mockResolvedValue([{
+      chunk,
+      score: 1,
+      document: { id: chunk.documentId, filePath: 'D:/fixture/record.md', title: '匿名记录', content: evidence, lastModified: 1, chunks: [chunk] },
+      retrievalMode: 'keyword',
+    }])
+    mocks.chunks.push(
+      [{ content: '', done: true, toolCallDeltas: [
+        { index: 0, id: 'read', name: 'search_knowledge', arguments: '{"query":"代号"}' },
+        { index: 1, id: 'early', name: 'save_memory', arguments: '{"content":"错误草案","category":"preference"}' },
+      ] }],
+      [{ content: '', done: true, toolCallDeltas: [
+        { index: 0, id: 'grounded', name: 'save_memory', arguments: JSON.stringify({ content: evidence, category: 'preference' }) },
+      ] }],
+    )
+    const { result } = renderHook(() => useAiChat())
+    await act(async () => { await result.current.sendMessage('先查知识库，再记住查到的代号') })
+    expect(mocks.knowledge).toHaveBeenCalledTimes(1)
+    expect(mocks.answer.mock.calls[1][0].messages.some((message: { content: string }) => message.content.includes(evidence))).toBe(true)
+    const proposals = useChatStore.getState().messages.flatMap(message => message.actionProposal ? [message.actionProposal] : [])
+    expect(proposals.map(proposal => proposal.payload.content)).toEqual([evidence])
+  })
+  it('emits proper native tool/result pair and grounds actual memory lookup in UI sources', async () => {
+    mocks.chunks.push([{content:'',done:true,toolCallDeltas:[{index:0,id:'anon-m', name:'search_memory',arguments:'{"query":"风格"}'}]}],
+      [{content:'已查询。',done:true}])
+    const {result} = renderHook(() => useAiChat())
+    await act(async () => {await result.current.sendMessage('查询我的记忆')})
+    expect(mocks.answer).toHaveBeenCalledTimes(2)
+    expect(mocks.memory).toHaveBeenCalledTimes(1)
+    expect(mocks.memory.mock.calls[0][1]).toMatchObject({scopeType:'global'})
+    expect(mocks.answer.mock.calls[1][0].messages).toContainEqual(expect.objectContaining({role:'tool',tool_call_id:'anon-m'}))
+    expect(mocks.classify).not.toHaveBeenCalled()
+  })
+
+  it('no stale target or forced route on followup with old force flag', async () => {
+    const {result} = renderHook(() => useAiChat())
+    await act(async () => {await result.current.sendMessage('先聊聊天',true)})
+    await act(async () => {await result.current.sendMessage('继续',false)})
+    expect(mocks.answer).toHaveBeenCalledTimes(2)
+    for (const [req] of mocks.answer.mock.calls) expect(req.tools.some((t: {function:{name:string}}) => t.function.name === 'replace_current_tab_text')).toBe(false)
+    expect(mocks.classify).not.toHaveBeenCalled()
+  })
+
+  it('sends the built-in selection context request and reads the authorized surroundings', async () => {
+    const content='匿名上文。选区内容。匿名下文。'
+    const tab={id:'context-selection',filePath:'C:/temp/context.md',title:'context',content,savedContent:content,modified:false}
+    useEditorStore.getState().openTab(tab)
+    mocks.chunks.push([{content:'',done:true,toolCallDeltas:[{index:0,id:'context-read',name:'read_selection_context',arguments:'{"level":1,"direction":"both"}'}]}],[{content:'根据邻文解释。',done:true}])
+    try {
+      const {result}=renderHook(()=>useAiChat())
+      await act(async()=>{await result.current.sendMessage('请结合上下文解释这段内容，优先读取选区附近内容，不要默认阅读全文',false,[{id:'s',type:'selection',filePath:tab.filePath,title:'context',preview:'选区内容',content:'选区内容',selectionFrom:5,selectionTo:9}])})
+      expect(mocks.answer).toHaveBeenCalledTimes(2)
+      expect(mocks.answer.mock.calls[1][0].messages.some((m:{content:string})=>m.content.includes('匿名上文') || m.content.includes('匿名下文'))).toBe(true)
+      expect(useChatStore.getState().messages.at(-1)?.content).toContain('根据邻文解释')
+    } finally { useEditorStore.getState().closeTab(tab.id) }
+  })
+  it('current editor selection exposes read and replace without implying either action', async () => {
+    const tab={id:'anon-s',filePath:'C:/temp/s.md',title:'s',content:'Hello.',savedContent:'Hello.',modified:false}
+    useEditorStore.getState().openTab(tab)
+    try {
+      const { result }=renderHook(() => useAiChat())
+      await act(async () => {await result.current.sendMessage('翻译这段',false,[{id:'s',type:'selection',filePath:tab.filePath,title:'s',preview:'Hello.',content:'Hello.',selectionFrom:0,selectionTo:6}])})
+      expect(mocks.answer.mock.calls[0][0].tools.map((t:{function:{name:string}})=>t.function.name).slice(-2)).toEqual(['read_selection_context','replace_current_tab_text'])
+      expect(useEditorStore.getState().tabs.find(t=>t.id===tab.id)?.content).toBe('Hello.')
+    } finally {useEditorStore.getState().closeTab(tab.id)}
   })
   it('old Agent cleanup cannot clear a newer request scope', async () => {
     type Result = Awaited<ReturnType<typeof mocks.agent>>

@@ -7,8 +7,9 @@ import type { AppContext } from './intentDetector'
 import type { AgentRunRequest, AgentStep, RoutingDecision } from './types'
 
 export function getVersionedEditSelection(contextTags: ContextTag[]) {
-  const tag = contextTags[0]
-  if (contextTags.length !== 1 || tag.type !== 'selection' || !tag.filePath || !tag.selectionDocumentVersion
+  const selections = contextTags.filter(tag => tag.type === 'selection')
+  const tag = selections[0]
+  if (selections.length !== 1 || tag.type !== 'selection' || !tag.filePath || !tag.selectionDocumentVersion
     || typeof tag.selectionFrom !== 'number' || typeof tag.selectionTo !== 'number'
     || !Number.isInteger(tag.selectionFrom) || !Number.isInteger(tag.selectionTo)
     || tag.selectionFrom < 0 || tag.selectionTo <= tag.selectionFrom) return undefined
@@ -35,7 +36,7 @@ export function buildRoutingAppContext(
 export function buildEditTargets(tags: ContextTag[] = []): AgentEditTarget[] {
   return tags
     .filter((tag) =>
-      (tag.type === 'selection' || tag.type === 'file')
+      tag.type === 'selection'
       && typeof tag.filePath === 'string'
       && tag.filePath.trim().length > 0
     )
@@ -53,7 +54,7 @@ export function buildEditTargetsContext(editTargets: AgentEditTarget[]): string 
   if (editTargets.length === 0) {
     return [
       '【本轮可编辑目标】',
-      '无。本轮没有新的 selection 或 file 标签；用户明确要求修改文档时，请提示重新添加目标标签。',
+      '无。本轮没有新的 选区；用户明确要求修改文档时，请提示重新添加目标标签。',
     ].join('\n')
   }
 
@@ -98,17 +99,14 @@ export function buildAgentRunRequest(options: {
   const contextTags = options.contextTags || []
   const editTargets = buildEditTargets(contextTags)
   const currentEditTargetCount = editTargets.length
-  const editTargetsContext = buildEditTargetsContext(editTargets)
+  const editTargetsContext = editTargets.length ? buildEditTargetsContext(editTargets) : ''
   const memorySources = options.prefetchedMemory?.sources || []
   const memoryContext = annotateMemoryContext(options.memoryContext, memorySources, createSourceReferenceRegistry(memorySources))
   const untrustedContexts = [options.tagContext, editTargetsContext, memoryContext].filter(Boolean)
   const untrustedContext = untrustedContexts.join('\n\n')
-  const currentUserIntent = options.routingDecision.explicitMemoryWriteIntent
-    ? `记住：${content}`
-    : content
-  const normalizedUserIntent = options.routingDecision.inheritedQuery || currentUserIntent
-  const query = options.routingDecision.inheritedQuery || content || '请根据我提供的上下文继续。'
-  const originalRequest = options.routingDecision.inheritedOriginalRequest || content
+  const normalizedUserIntent = content
+  const query = content || '请根据我提供的上下文继续。'
+  const originalRequest = content
 
   return {
     editTargets,

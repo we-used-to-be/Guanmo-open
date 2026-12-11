@@ -101,7 +101,7 @@ describe('ReadingArtifactCenter automatic paging', () => {
     })
     const entering = scroller.querySelectorAll<HTMLElement>('.gm-artifact-card-enter')
     expect(entering).toHaveLength(2)
-    expect(Number.parseFloat(entering[1].style.getPropertyValue('--gm-artifact-enter-delay')) - Number.parseFloat(entering[0].style.getPropertyValue('--gm-artifact-enter-delay'))).toBe(50)
+    expect(Number.parseFloat(entering[1].style.getPropertyValue('--gm-artifact-enter-delay')) - Number.parseFloat(entering[0].style.getPropertyValue('--gm-artifact-enter-delay'))).toBeCloseTo(50, 8)
     fireEvent.animationEnd(entering[0])
     fireEvent(entering[0], new Event('webkitAnimationEnd', { bubbles: true }))
     await waitFor(() => expect(entering[0]).not.toHaveClass('gm-artifact-card-enter'))

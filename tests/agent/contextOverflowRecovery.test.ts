@@ -39,7 +39,7 @@ describe('context overflow recovery at production entry points', () => {
     const executor = await import('@/services/agent/executor')
     executor.initAgent()
     const { registerTool } = await import('@/services/agent/toolRegistry')
-    registerTool({ name: 'get_current_time', description: 'anonymous read', parameters: [], execute })
+    registerTool({ name: 'read_reading_artifacts', description: 'anonymous read', parameters: [], execute })
     runAgent = executor.runAgent
   })
   beforeEach(() => {
@@ -54,14 +54,15 @@ describe('context overflow recovery at production entry points', () => {
     const result = await runAgent({ query: 'current question', chatHistory: history, streamEnabled: false })
     expect(result.answer).toBe('answer')
     expect(requests).toHaveLength(1)
-    expect(requests[0].slice(1)).toEqual([...history, { role: 'user', content: 'current question' }])
+    expect(requests[0].slice(1,1+history.length)).toEqual(history)
+    expect(requests[0].at(-1)?.content).toBe('current question')
   })
 
   it.each([false, true])('removes multiple historical turns and reuses reduced context without reexecuting tools (stream=%s)', async (streamEnabled) => {
-    const tool: ChatResponse = { ...answer, content: '', toolCalls: [{ name: 'get_current_time', args: {} }] }
-    const toolStream: StreamChunk[] = [{ content: '', done: true, toolCallDeltas: [{ index: 0, name: 'get_current_time', arguments: '{}' }] }]
+    const tool: ChatResponse = { ...answer, content: '', toolCalls: [{ name: 'read_reading_artifacts', args: {} }] }
+    const toolStream: StreamChunk[] = [{ content: '', done: true, toolCallDeltas: [{ index: 0, name: 'read_reading_artifacts', arguments: '{}' }] }]
     responses.push(streamEnabled ? toolStream : tool, overflow(), streamEnabled ? toolStream : tool, streamEnabled ? [{ content: 'answer', done: true }] : answer)
-    const result = await runAgent({ query: 'current question', chatHistory: history, untrustedContext: 'authorized selection [S1]', candidateToolNames: ['get_current_time'], streamEnabled })
+    const result = await runAgent({ query: 'current question', chatHistory: history, untrustedContext: 'authorized selection [S1]', candidateToolNames: ['read_reading_artifacts'], streamEnabled })
     expect(result.answer).toBe('answer')
     expect(execute).toHaveBeenCalledTimes(1)
     expect(result.toolCalls).toBe(1)
@@ -101,8 +102,8 @@ describe('context overflow recovery at production entry points', () => {
   })
 
   it('preserves the current context through the Agent final answer builder', async () => {
-    responses.push({ ...answer, content: '', toolCalls: [{ name: 'get_current_time', args: {} }] })
-    const result = await runAgent({ query: 'current question', chatHistory: history, untrustedContext: 'authorized selection [S1]', candidateToolNames: ['get_current_time'], config: { maxToolCalls: 1 }, streamEnabled: false })
+    responses.push({ ...answer, content: '', toolCalls: [{ name: 'read_reading_artifacts', args: {} }] })
+    const result = await runAgent({ query: 'current question', chatHistory: history, untrustedContext: 'authorized selection [S1]', candidateToolNames: ['read_reading_artifacts'], config: { maxToolCalls: 1 }, streamEnabled: false })
     responses.push(overflow(), answer)
     await streamFinalAnswer({ client, messages: buildAgentFinalAnswerMessages(result.finalMessages!), streamEnabled: false, onUpdate: () => {}, isCancelled: () => false })
     const reduced = requests.at(-1)!
@@ -132,7 +133,7 @@ describe('context overflow recovery at production entry points', () => {
     responses.push([{ content: 'fresh answer', done: true }])
     const updates: string[] = []
     if (entry === 'agent') {
-      await runAgent({ query: 'current question', chatHistory: history, candidateToolNames: ['get_current_time'], onStreamContent: content => updates.push(content) })
+      await runAgent({ query: 'current question', chatHistory: history, candidateToolNames: ['read_reading_artifacts'], onStreamContent: content => updates.push(content) })
     } else {
       await streamFinalAnswer({ client, messages: [...history, { role: 'user', content: 'current question' }], streamEnabled: true, onUpdate: content => updates.push(content), isCancelled: () => false })
     }
@@ -169,9 +170,9 @@ describe('context overflow recovery at production entry points', () => {
   })
 
   it.each([false, true])('reduces identical cached tool groups without replaying the tool (native=%s)', async native => {
-    const tool = (id: string) => ({ ...answer, content: '', toolCalls: [{ id: native ? id : undefined, name: 'get_current_time', args: {} }] })
+    const tool = (id: string) => ({ ...answer, content: '', toolCalls: [{ id: native ? id : undefined, name: 'read_reading_artifacts', args: {} }] })
     responses.push(tool('first'), tool('second'), overflow(), answer)
-    const result = await runAgent({ query: 'current question', candidateToolNames: ['get_current_time'], streamEnabled: false })
+    const result = await runAgent({ query: 'current question', candidateToolNames: ['read_reading_artifacts'], streamEnabled: false })
     expect(requests).toHaveLength(4)
     expect(requests[2].filter(m => m.content.includes('anonymous evidence'))).toHaveLength(2)
     expect(requests[3].filter(m => m.content.includes('anonymous evidence'))).toHaveLength(1)
@@ -191,7 +192,7 @@ describe('context overflow recovery at production entry points', () => {
     useEditorStore.setState({ tabs: [{ id: 'anonymous-tab', title: 'anonymous', filePath, content: 'anonymous original',
       savedContent: 'anonymous original', originalContent: 'anonymous original', modified: false }] })
     setAgentScopeContext({ contextTags: [{ id: 'tag', type: 'selection', title: 'anonymous', filePath,
-      content: 'anonymous original', preview: 'anonymous', selectionFrom: 0, selectionTo: 18 }],
+      content: 'anonymous original', preview: 'anonymous', selectionDocumentVersion: await (await import('@/services/rag/contentHash')).createExactContentHash('anonymous original'), selectionFrom: 0, selectionTo: 18 }],
     editTargets: [{ id: 'authorized-target', type: 'selection', title: 'anonymous', filePath, selectionFrom: 0, selectionTo: 18 }] })
     const { registerTool, getTool } = await import('@/services/agent/toolRegistry')
     const original = getTool('replace_current_tab_text')!

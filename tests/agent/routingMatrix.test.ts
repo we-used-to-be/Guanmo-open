@@ -25,15 +25,15 @@ import {
   isDocumentRewriteIntent,
   type Capability,
   type AppContext,
-} from '@/services/agent/intentDetector'
+} from '../fixtures/legacy-router/intentDetector'
 import {
   buildCandidateTools,
   isWriteTool,
   isReadTool,
   type AgentToolName,
-} from '@/services/agent/toolSelector'
-import { makeRoutingDecision } from '@/services/agent/routingService'
-import { routingCategoryMetadata } from '@/services/agent/semanticRouter'
+} from '../fixtures/legacy-router/toolSelector'
+import { makeRoutingDecision } from '../fixtures/legacy-router/routingService'
+import { routingCategoryMetadata } from '../fixtures/legacy-router/semanticRouter'
 import type { RoutingReasonCode } from '@/services/agent/types'
 
 describe('解释性追问', () => {

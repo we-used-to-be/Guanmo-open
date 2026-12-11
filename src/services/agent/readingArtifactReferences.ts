@@ -49,11 +49,11 @@ export function extractReadingArtifactReferences(
   toolName: string,
   rawResult: string,
 ): ReadingArtifactMessageReference[] {
-  if (toolName !== 'search_reading_artifacts' && toolName !== 'get_reading_artifact') return []
+  if (toolName !== 'read_reading_artifacts' && toolName !== 'search_reading_artifacts' && toolName !== 'get_reading_artifact') return []
   try {
     const parsed = JSON.parse(rawResult) as { results?: unknown[]; result?: unknown }
-    const values = toolName === 'search_reading_artifacts'
-      ? (Array.isArray(parsed.results) ? parsed.results : [])
+    const values = Array.isArray(parsed.results)
+      ? parsed.results
       : (parsed.result ? [parsed.result] : [])
     const seen = new Set<string>()
     const refs: ReadingArtifactMessageReference[] = []

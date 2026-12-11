@@ -174,11 +174,11 @@ describe('Core Smoke（真实 Desktop React Tree，隔离原生 I/O）', () => {
     vi.spyOn(OpenAICompatibleProvider.prototype, 'validateConfig').mockResolvedValue({ ok: true })
     const chat = vi.spyOn(OpenAICompatibleProvider.prototype, 'streamChat')
       .mockImplementationOnce(async function* () {
-        yield { content: '', done: false, toolCallDeltas: [{ index: 0, id: 'smoke-call', name: 'get_current_time', arguments: '{}' }] }
+        yield { content: '', done: false, toolCallDeltas: [{ index: 0, id: 'smoke-call', name: 'read_reading_artifacts', arguments: '{}' }] }
         yield { content: '', done: true }
       })
       .mockImplementationOnce(async function* () {
-        yield { content: '已获取当前系统时间。', done: false }
+        yield { content: '已检查最近的阅读成果。', done: false }
         yield { content: '', done: true }
       })
     useSettingsStore.setState(state => ({ ai: { ...state.ai, baseUrl: 'http://127.0.0.1:11434', chatModel: 'smoke-model', streamEnabled: true } }))
@@ -186,17 +186,17 @@ describe('Core Smoke（真实 Desktop React Tree，隔离原生 I/O）', () => {
     await user.click(screen.getByRole('button', { name: /打开 AI 助手/ }))
     await checkpoint(() => expect(screen.getByPlaceholderText('输入消息... (Enter 发送)')).toBeInTheDocument())
     const input = screen.getByPlaceholderText('输入消息... (Enter 发送)')
-    await user.type(input, '现在几点？{Enter}')
+    await user.type(input, '查找最近的阅读成果{Enter}')
     await checkpoint(() => {
-      expect(screen.getByText('已获取当前系统时间。')).toBeInTheDocument()
+      expect(screen.getByText('已检查最近的阅读成果。')).toBeInTheDocument()
       expect(useChatStore.getState().streaming).toBe(false)
     })
     expect(chat).toHaveBeenCalledTimes(2)
     expect(chat.mock.calls[1][0].messages).toEqual(expect.arrayContaining([
-      expect.objectContaining({ role: 'tool', tool_call_id: 'smoke-call', content: expect.stringContaining('当前系统时间') }),
+      expect.objectContaining({ role: 'tool', tool_call_id: 'smoke-call', content: expect.stringContaining('reading_artifact') }),
     ]))
     expect(useChatStore.getState().agentSteps).toEqual(expect.arrayContaining([
-      expect.objectContaining({ type: 'observation', toolName: 'get_current_time' }),
+      expect.objectContaining({ type: 'observation', toolName: 'read_reading_artifacts' }),
     ]))
   }, 30000)
 
