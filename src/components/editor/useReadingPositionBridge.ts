@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, type Dispatch, type MutableRefObject, type SetStateAction } from 'react'
+import { isTauri } from '@/hooks/useTauri'
+import { attachFileReadingHistory, applyFileCursor, type ApplyHistory } from './desktopFileReadingBridge'
 import { EditorView } from '@codemirror/view'
 import { useEditorStore, type ViewMode } from '@/stores/editorStore'
 import { useSettingsStore } from '@/stores/settingsStore'
@@ -12,6 +14,7 @@ import type { MarkdownPreviewHandle } from './markdownPreviewTypes'
 import { attachPreviewWheel } from '@/services/previewWheel'
 
 interface UseReadingPositionBridgeOptions {
+  databaseReady?: boolean
   activeTabId: string | null | undefined
   viewMode: ViewMode
   viewModeRef: MutableRefObject<ViewMode>
@@ -61,6 +64,7 @@ function getFilePositionLayoutKey(mode: ViewMode, width: number): string {
 }
 
 export function useReadingPositionBridge({
+  databaseReady = true,
   activeTabId,
   viewMode,
   viewModeRef,
@@ -271,6 +275,7 @@ export function useReadingPositionBridge({
       right: getFilePositionLayoutKey(mode, rightPreviewContainerRef.current?.clientWidth ?? 0),
     })
     const rememberTab = (state: EditorSnapshot, tabId: string | null | undefined) => {
+      if (isTauri()) return
       const tab = state.tabs.find((item) => item.id === tabId)
       if (!tab?.filePath) return
       const shared = session.get(tab.id)
@@ -290,6 +295,7 @@ export function useReadingPositionBridge({
       if (right) runtimeFileReadingPositions.remember(tab.filePath, tab.content, 'right', right, keys.right)
     }
     const seedTab = (state: EditorSnapshot, tabId: string | null | undefined) => {
+      if (isTauri()) return
       const tab = state.tabs.find((item) => item.id === tabId)
       if (!tab?.filePath || session.get(tab.id) || session.getForPane(tab.id, 'left') || session.getForPane(tab.id, 'right')) return
       const positions = runtimeFileReadingPositions.restore(tab.filePath, tab.content, getLayoutKeys(state.viewMode))
@@ -332,7 +338,7 @@ export function useReadingPositionBridge({
         rememberTab(previous, tabId)
         const oldPath = previous.tabs.find((tab) => tab.id === tabId)?.filePath
         const newTab = state.tabs.find((tab) => tab.id === tabId)
-        if (!runtimeFileReadingPositions.copyPath(oldPath, newTab?.filePath)) rememberTab(state, tabId)
+        if (!isTauri() && !runtimeFileReadingPositions.copyPath(oldPath, newTab?.filePath)) rememberTab(state, tabId)
       }
       seedTab(state, state.activeTabId)
       if (state.viewMode === 'dual-preview') seedTab(state, nextRightId)
@@ -442,6 +448,7 @@ export function useReadingPositionBridge({
       console.info('[阅读位置][预览恢复]', { tabId, pane, phase: '结束', success: false, reason: '容器未就绪', position })
       return
     }
+    if (container.dataset.readingStale === 'true') return
     if (restoringPreviewTabsRef.current[pane] === tabId
       && previewRestoreContainersRef.current[pane] === container
       && (previewRestoreFramesRef.current[pane] !== null || previewRestoreTimersRef.current[pane] !== null)) {
@@ -586,6 +593,36 @@ export function useReadingPositionBridge({
     }
     previewRestoreFramesRef.current[pane] = window.requestAnimationFrame(alignToLine)
   }, [leftMarkdownPreviewRef, leftPreviewContainerRef, restoredPreviewKeysRef, rightMarkdownPreviewRef, rightPreviewContainerRef, schedulePreviewReveal, viewMode, withRestoreLock])
+
+  const applyHistory = useRef<ApplyHistory | null>(null)
+  useLayoutEffect(() => {
+    applyHistory.current = (id, pane, positions) => {
+      const mode = useEditorStore.getState().viewMode
+      if (pane === 'left' && (mode === 'edit' || mode === 'edit-preview')) {
+        if (editorViewRef.current) applyFileCursor(editorViewRef.current, positions.shared)
+        restoreEditorReadingPosition(id)
+      }
+      if (mode !== 'edit' && mode !== 'diff-preview') {
+        const container = (pane === 'left' ? leftPreviewContainerRef : rightPreviewContainerRef).current
+        if (container?.dataset.readingStale === 'true') {
+          if (restoredPreviewKeysRef.current[pane] === `${id}:${mode}`) restoredPreviewKeysRef.current[pane] = null
+          return
+        }
+        // An empty first-frame restore is not authoritative for a newly opened file.
+        allowPreviewPositionUpdates(id, pane)
+        restorePreviewReadingPosition(id, container, pane)
+      }
+    }
+    return () => { applyHistory.current = null }
+  }, [allowPreviewPositionUpdates, editorViewRef, leftPreviewContainerRef, rightPreviewContainerRef, restoredPreviewKeysRef, restoreEditorReadingPosition, restorePreviewReadingPosition])
+  useLayoutEffect(() => {
+    if (!databaseReady || !readingPositionsRef.current) return
+    return attachFileReadingHistory({ editor: editorViewRef, left: leftPreviewContainerRef, right: rightPreviewContainerRef,
+      leftHandle: leftMarkdownPreviewRef, rightHandle: rightMarkdownPreviewRef,
+      session: readingPositionsRef.current, layout: getFilePositionLayoutKey, apply: applyHistory,
+      passive: surface => isRestoringScrollRef.current || (surface !== 'editor' && !!restoringPreviewTabsRef.current[surface])
+        || (viewModeRef.current === 'edit-preview' && scrollSyncSessionRef.current.source === (surface === 'editor' ? 'preview' : 'editor')) })
+  }, [databaseReady, editorViewRef, leftPreviewContainerRef, rightPreviewContainerRef, leftMarkdownPreviewRef, rightMarkdownPreviewRef, viewModeRef, scrollSyncSessionRef])
 
   useEffect(() => {
     if (!activeTabId || (viewMode !== 'edit' && viewMode !== 'edit-preview')) return

@@ -6,6 +6,17 @@ export function normalizePreviewScrollDamping(value: unknown): number {
     : PREVIEW_SCROLL_DAMPING.default
 }
 
+/** Nested scroll areas (e.g. a code block) own their gestures independently of the document. */
+export function hasNestedReadingScroller(source: EventTarget | null, container: HTMLElement): boolean {
+  let target = source instanceof Element ? source : null
+  while (target && target !== container) {
+    if (target instanceof HTMLElement && target.scrollHeight > target.clientHeight
+      && /(auto|scroll)/.test(getComputedStyle(target).overflowY)) return true
+    target = target.parentElement
+  }
+  return false
+}
+
 export function attachPreviewWheel(container: HTMLElement, damping: number): () => void {
   if (damping <= 0) return () => {}
   let frame = 0
@@ -41,15 +52,7 @@ export function attachPreviewWheel(container: HTMLElement, damping: number): () 
       stop()
       return
     }
-    let target = event.target instanceof Element ? event.target : null
-    while (target && target !== container) {
-      if (target instanceof HTMLElement && target.scrollHeight > target.clientHeight
-        && /(auto|scroll)/.test(getComputedStyle(target).overflowY)) {
-        stop()
-        return
-      }
-      target = target.parentElement
-    }
+    if (hasNestedReadingScroller(event.target, container)) return
     const delta = event.deltaY * (event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16 : event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? container.clientHeight : 1)
     if ((delta < 0 && container.scrollTop <= 0) || (delta > 0 && container.scrollTop >= container.scrollHeight - container.clientHeight)) {
       stop()

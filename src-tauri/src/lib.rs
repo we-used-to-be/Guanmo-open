@@ -22,6 +22,7 @@ mod database_transactions;
 mod diagnostics;
 mod perf_monitor;
 mod rag_index;
+mod reading_close;
 mod reading_reminder_notifications;
 mod startup_metrics;
 mod window_state;
@@ -2165,6 +2166,11 @@ pub fn run() {
                 .with_filter(|label| label == window_state::MAIN_WINDOW_LABEL)
                 .build(),
         );
+    }
+
+    #[cfg(desktop)]
+    {
+        builder = builder.on_window_event(reading_close::before_close);
     }
 
     builder

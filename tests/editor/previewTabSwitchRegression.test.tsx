@@ -42,7 +42,8 @@ const scheduledCallbacks = vi.hoisted(() => ({
 }))
 
 vi.mock('@/hooks/useActiveHeading', () => ({ useActiveHeading: () => null }))
-vi.mock('@/hooks/useTauri', () => ({ isTauri: () => false, openFileDialog: vi.fn(), openUrl: vi.fn() }))
+const fileHistoryRuntime = vi.hoisted(() => ({ desktop: false }))
+vi.mock('@/hooks/useTauri', () => ({ isTauri: () => fileHistoryRuntime.desktop, openFileDialog: vi.fn(), openUrl: vi.fn() }))
 vi.mock('@/services/fileSystem', () => ({ saveFile: vi.fn(), saveFileAs: vi.fn() }))
 vi.mock('@/services/rag/indexer', () => ({ scheduleMarkdownDocumentIndex: vi.fn() }))
 vi.mock('@/services/toast', () => ({
@@ -979,6 +980,30 @@ describe('preview visibility regression: restoredPreviewKeysRef race', () => {
       newView.destroy()
     })
 
+    it('waits for the new document preview before restoring its saved position', () => {
+      setupEditor([anonymousTab('tab-a', '# A')], 'tab-a', 'preview')
+      useEditorStore.setState({ readingPositions: { 'tab-a': { previewScrollTop: 400, topLine: 25 } } })
+      const container = document.createElement('div')
+      container.dataset.readingStale = 'true'
+      const restoredKeys = { current: { left: null as string | null, right: null as string | null } }
+      const { result } = renderHook(() => useReadingPositionBridge({
+        activeTabId: 'tab-a', viewMode: 'preview', viewModeRef: { current: 'preview' },
+        editorViewRef: { current: null },
+        leftPreviewContainerRef: { current: container }, rightPreviewContainerRef: { current: null },
+        leftMarkdownPreviewRef: { current: null }, rightMarkdownPreviewRef: { current: null },
+        restoredPreviewKeysRef: restoredKeys,
+        scrollSyncSessionRef: { current: new ScrollSyncSession() },
+        clearPreviewSwitching: vi.fn(), setPreviewRestoreTick: vi.fn(), flushReadingPositions: vi.fn(),
+        updateEditorHeading: vi.fn(), setTocFocus: vi.fn(),
+      }))
+      act(() => result.current.restorePreviewReadingPosition('tab-a', container, 'left'))
+      expect(container.scrollTop).toBe(0)
+      expect(restoredKeys.current.left).toBeNull()
+      container.dataset.readingStale = 'false'
+      act(() => result.current.restorePreviewReadingPosition('tab-a', container, 'left'))
+      expect(container.scrollTop).toBe(400)
+    })
+
     it.each(['', ' \n\t'])('finishes restoring blank content %j after the preview mounts', (content) => {
       setupEditor([anonymousTab('tab-a', content)], 'tab-a', 'preview')
       useEditorStore.setState({ readingPositions: { 'tab-a': { topLine: 1, previewScrollTop: 0 } } })
@@ -1264,6 +1289,64 @@ describe('preview visibility regression: restoredPreviewKeysRef race', () => {
         if (clientHeight) Object.defineProperty(HTMLElement.prototype, 'clientHeight', clientHeight)
         else Reflect.deleteProperty(HTMLElement.prototype, 'clientHeight')
       }
+    })
+
+    it('renders the prior process file position in the real preview after an external B-only reset', async () => {
+      const { FileReadingHistory, FILE_READING_KEY } = await import('@/services/fileReadingHistory')
+      const content = Array.from({ length: 200 }, (_, i) => '# Paragraph ' + (i + 1)).join('\n\n')
+      const filePath = 'C:/fixtures/foreign-cycle.md'
+      const tabB = { ...anonymousTab('cold-b', '# Document B'), filePath: 'C:/fixtures/foreign-b.md' }
+      const { useReadingMarksStore } = await import('@/stores/readingMarksStore')
+      vi.spyOn(useReadingMarksStore.getState(), 'load').mockResolvedValue([]) // unrelated database feature
+      fileHistoryRuntime.desktop = true
+      const width = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientWidth')
+      Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get: () => 500 })
+      try {
+        setupEditor([], '', 'preview')
+        const settings = useSettingsStore.getState().editor
+        const layout = ['preview', 500, settings.fontSize, settings.lineHeight, settings.fontFamily, settings.wordWrap, settings.lineNumbers].join(':')
+        const prior = new FileReadingHistory(() => localStorage)
+        prior.capture(filePath, content, 'shared', { previewScrollTop: 380, topLine: 80 }, layout)
+        expect(prior.flush()).toBe(true)
+        useEditorStore.getState().resetTabsForExternalOpen('preview')
+        const { container } = render(<EditorArea />)
+        act(() => useEditorStore.getState().openTab(tabB))
+        await settleLazyEditorModules()
+        act(() => vi.advanceTimersByTime(50))
+        expect(useEditorStore.getState().tabs.map(t => t.id)).toEqual([tabB.id])
+        act(() => useEditorStore.getState().addTab(filePath, 'foreign-cycle.md', content))
+        act(() => vi.advanceTimersByTime(50))
+        expect(getLeftPreviewContainer(container)?.scrollTop).toBe(380)
+      } finally {
+        localStorage.removeItem(FILE_READING_KEY)
+        fileHistoryRuntime.desktop = false
+        if (width) Object.defineProperty(HTMLElement.prototype, 'clientWidth', width)
+        else Reflect.deleteProperty(HTMLElement.prototype, 'clientWidth')
+      }
+    })
+
+    it('updates file history after a real preview TOC click, even without a second wheel', async () => {
+      const { FILE_READING_KEY } = await import('@/services/fileReadingHistory')
+      const { useReadingMarksStore } = await import('@/stores/readingMarksStore')
+      vi.spyOn(useReadingMarksStore.getState(), 'load').mockResolvedValue([])
+      const content = Array.from({length:100}, (_, i) => '# toc-fixture-' + (i+1)).join('\n\n')
+      const path = 'C:/fixtures/toc-motion.md'
+      fileHistoryRuntime.desktop = true
+      try {
+        setupEditor([{...anonymousTab('toc-motion', content), filePath:path}], 'toc-motion', 'preview')
+        const view = render(<EditorArea />)
+        await settleLazyEditorModules()
+        act(() => vi.advanceTimersByTime(150))
+        const el = getLeftPreviewContainer(view.container)!
+        const saved = () => JSON.parse(localStorage.getItem(FILE_READING_KEY)!).files.find((f: {path:string})=>f.path===path.toLowerCase()).slots.shared.value.previewScrollTop
+        const close = () => window.dispatchEvent(new Event('guanmo:before-native-close', {cancelable:true}))
+        fireEvent.wheel(el, {deltaY:1}); el.scrollTop=200; fireEvent.scroll(el)
+        expect(close()).toBe(true); expect(saved()).toBe(200)
+        act(() => vi.advanceTimersByTime(1100))
+        fireEvent.click(view.getByRole('button', {name:'toc-fixture-80'}))
+        el.scrollTop=890; fireEvent.scroll(el)
+        expect(close()).toBe(true); expect(saved()).toBe(890)
+      } finally { fileHistoryRuntime.desktop=false }
     })
 
     it('restores a file after its tab is closed and reopened with a new ID', async () => {
