@@ -22,6 +22,7 @@ const IGNORED_WORKSPACE_DIRECTORIES = new Set([
 ])
 
 const MAX_WORKSPACE_VISIBLE_ENTRIES = 500
+const fileNameCollator = new Intl.Collator(undefined, { numeric: true })
 
 function getExtension(name: string): string {
   const idx = name.lastIndexOf('.')
@@ -57,7 +58,7 @@ function sortNodes(nodes: FileNode[]): FileNode[] {
   return [...nodes].sort((a, b) => {
     if (a.type === 'directory' && b.type !== 'directory') return -1
     if (a.type !== 'directory' && b.type === 'directory') return 1
-    return a.name.localeCompare(b.name)
+    return fileNameCollator.compare(a.name, b.name)
   })
 }
 

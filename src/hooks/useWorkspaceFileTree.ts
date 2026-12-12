@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { isTauri, joinPath } from '@/hooks/useTauri'
 import { listDirectory } from '@/services/fileSystem'
-import { isWorkspaceDisplayFile, shouldSkipWorkspaceDirectory, type FileNode } from '@/services/fileTree'
+import { isWorkspaceDisplayFile, shouldSkipWorkspaceDirectory, sortNodes, type FileNode } from '@/services/fileTree'
 import { recoverRememberedWorkspace } from '@/services/persistedFileAccess'
 import { useAppStore, type WorkspaceRoot } from '@/stores/appStore'
 import { normalizeWorkspacePath } from '@/services/workspaceIdentity'
@@ -79,12 +79,7 @@ export function useWorkspaceFileTree() {
         hidden++
       }
     }
-    nodes.sort((a, b) => {
-      if (a.type === 'directory' && b.type !== 'directory') return -1
-      if (a.type !== 'directory' && b.type === 'directory') return 1
-      return a.name.localeCompare(b.name)
-    })
-    return { nodes, hidden }
+    return { nodes: sortNodes(nodes), hidden }
   }, [])
 
   const loadWorkspaceRoot = useCallback(async (root: WorkspaceRoot, recoverRenames = false, previousNodes?: FileNode[]) => {
