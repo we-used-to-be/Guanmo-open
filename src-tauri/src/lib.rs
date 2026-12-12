@@ -24,6 +24,7 @@ mod perf_monitor;
 mod rag_index;
 mod reading_reminder_notifications;
 mod startup_metrics;
+mod subscription;
 mod window_state;
 mod window_transitions;
 mod workspace_search;
@@ -2064,6 +2065,7 @@ pub fn run() {
         .manage(workspace_search::WorkspaceSearchState::default())
         .manage(workspace_search::RelinkSearchState::default())
         .manage(ApiOriginState::default())
+        .manage(subscription::Subscription::default())
         .manage(rag_index::RagIndexService::default())
         .manage(pending_open_files);
     startup_metrics::mark("MANAGE_LIGHT_DONE");
@@ -2220,6 +2222,15 @@ pub fn run() {
             reading_reminder_notifications::schedule_reading_reminder_notification,
             reading_reminder_notifications::list_pending_reading_reminder_notification_ids,
             reading_reminder_notifications::cancel_reading_reminder_notification,
+            subscription::subscription_status,
+            subscription::subscription_login,
+            subscription::subscription_cancel_login,
+            subscription::subscription_models,
+            subscription::subscription_select,
+            subscription::subscription_logout,
+            subscription::subscription_begin_turn,
+            subscription::subscription_end_turn,
+            api_http::subscription_stream,
             api_credentials::configure_api_connection,
             authorize_workspace_path,
             authorize_selected_path,

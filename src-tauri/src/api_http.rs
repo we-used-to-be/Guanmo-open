@@ -83,6 +83,25 @@ impl Default for ApiOriginState {
     }
 }
 
+impl ApiOriginState {
+    pub(crate) async fn subscription_permit(
+        &self,
+    ) -> Result<tokio::sync::SemaphorePermit<'_>, String> {
+        self.usage
+            .lock()
+            .map_err(|_| "计数不可用")?
+            .admit("subscription", Instant::now())
+            .map_err(|e| usage_error(e).message)?;
+        self.concurrency
+            .acquire()
+            .await
+            .map_err(|_| "并发控制不可用".into())
+    }
+    pub(crate) fn subscription_receive(&self, size: usize) -> Result<(), String> {
+        count_response(self, size).map_err(|e| e.message)
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ApiHttpError {
@@ -632,7 +651,7 @@ fn classify_ip(ip: IpAddr) -> AddressKind {
     }
 }
 
-async fn resolve_target(url: &Url) -> Result<Vec<SocketAddr>, ApiHttpError> {
+pub(crate) async fn resolve_target(url: &Url) -> Result<Vec<SocketAddr>, ApiHttpError> {
     let host = url
         .host_str()
         .ok_or_else(|| ApiHttpError::new("INVALID_URL", "API 地址缺少主机名"))?;
@@ -791,6 +810,13 @@ async fn send_request(
     let mut builder = Client::builder()
         .redirect(Policy::none())
         .timeout(Duration::from_millis(timeout_ms));
+    if request
+        .api
+        .as_ref()
+        .is_some_and(|api| api.operation == "responses")
+    {
+        builder = builder.no_proxy();
+    }
     for address in addresses {
         builder = builder.resolve(host, address);
     }
@@ -1001,9 +1027,69 @@ pub async fn external_http_stream(
 ) -> Result<(), ApiHttpError> {
     ensure_loaded(&app, &state).await?;
     let request = prepare_request(&app, request)?;
+    start_bound_stream(app, state, request, on_event, None).await
+}
+
+#[tauri::command(rename_all = "camelCase")]
+pub async fn subscription_stream(
+    app: AppHandle,
+    state: State<'_, ApiOriginState>,
+    mut request: ExternalHttpRequest,
+    on_event: Channel<ExternalHttpStreamEvent>,
+    generation: String,
+    turn: String,
+) -> Result<(), ApiHttpError> {
+    if !request.url.is_empty()
+        || !request.method.is_empty()
+        || !request.headers.is_empty()
+        || request.api.is_some()
+    {
+        return Err(ApiHttpError::new("INVALID_REQUEST", "不得覆盖订阅目标"));
+    }
+    let (access, parent) = crate::subscription::authorize(
+        &app,
+        &generation,
+        &turn,
+        request.body.as_deref().unwrap_or_default(),
+    )
+    .await
+    .map_err(|e| ApiHttpError::new("SUBSCRIPTION_UNAVAILABLE", e))?;
+    request.url = "https://api.openai.com/v1/responses".into();
+    request.method = "POST".into();
+    request.headers = vec![
+        ("Content-Type".into(), "application/json".into()),
+        ("Accept".into(), "text/event-stream".into()),
+        ("Authorization".into(), format!("Bearer {access}")),
+    ];
+    request.response_secret = access;
+    request.api = Some(BoundApiRequest {
+        config_id: "subscription".into(),
+        operation: "responses".into(),
+        query: None,
+        count: None,
+    });
+    start_bound_stream(app, state, request, on_event, Some(parent)).await
+}
+async fn start_bound_stream(
+    app: AppHandle,
+    state: State<'_, ApiOriginState>,
+    request: ExternalHttpRequest,
+    on_event: Channel<ExternalHttpStreamEvent>,
+    parent: Option<CancellationToken>,
+) -> Result<(), ApiHttpError> {
     admit_request(&state, &request)?;
     let request_id = request.request_id.clone();
-    let cancellation = register_cancellation(&state, &request_id)?;
+    let cancellation = if let Some(p) = parent {
+        let c = p.child_token();
+        let mut registry = state.cancellations.lock().map_err(|_| cancelled_error())?;
+        if request_id.is_empty() || registry.contains_key(&request_id) {
+            return Err(ApiHttpError::new("INVALID_REQUEST_ID", "无效的请求标识"));
+        }
+        registry.insert(request_id.clone(), c.clone());
+        c
+    } else {
+        register_cancellation(&state, &request_id)?
+    };
     let ack_window = match register_stream_ack_window(&state, &request_id) {
         Ok(window) => window,
         Err(error) => {
