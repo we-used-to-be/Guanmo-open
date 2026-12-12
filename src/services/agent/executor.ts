@@ -717,7 +717,7 @@ export async function executeTool(
  * 执行多个工具调用（支持并行）
  */
 async function executeToolCalls(
-  toolCalls: Array<{ name: string; args: Record<string, unknown> }>,
+  toolCalls: Array<{ id?: string; name: string; args: Record<string, unknown> }>,
   timeout: number,
   userIntent: string,
   signal?: AbortSignal,
@@ -729,12 +729,12 @@ async function executeToolCalls(
   maxNewToolCalls = Number.POSITIVE_INFINITY,
   allowWriteBeyondBudget = false,
   diagnosticRunId?: string,
-): Promise<Array<{ name: string; result: string; rawResult?: string; status?: ToolExecutionResult['status']; executed?: boolean; reused?: boolean; filePath?: string }>> {
+): Promise<Array<{ id?: string; name: string; result: string; rawResult?: string; status?: ToolExecutionResult['status']; executed?: boolean; reused?: boolean; filePath?: string }>> {
   // 分离读取类和写入类工具
   const readCalls = toolCalls.filter(tc => isReadTool(tc.name))
   const writeCalls = toolCalls.filter(tc => isWriteTool(tc.name))
 
-  const results: Array<{ name: string; result: string; rawResult?: string; status?: ToolExecutionResult['status']; executed?: boolean; filePath?: string }> = []
+  const results: Array<{ id?: string; name: string; result: string; rawResult?: string; status?: ToolExecutionResult['status']; executed?: boolean; filePath?: string }> = []
 
   const regularReadCalls = readCalls.filter((call) => call.name !== 'read_selection_context')
   const selectionContextCalls = readCalls.filter((call) => call.name === 'read_selection_context')
@@ -785,10 +785,10 @@ async function executeToolCalls(
       const filePath = call.name === 'read_context_file' && typeof call.args.path === 'string'
         ? normalizeFilePath(call.args.path) : undefined
       if (result.status === 'fulfilled') {
-        results.push({ ...result.value, filePath })
+        results.push({ ...result.value, id:call.id, filePath })
       } else {
         results.push({
-          name: 'unknown',
+          id:call.id, name: 'unknown',
           result: `工具执行失败: ${result.reason}`,
         })
       }
@@ -798,7 +798,7 @@ async function executeToolCalls(
   for (const call of selectionContextCalls) {
     if (remainingNewToolCalls <= 0) {
       results.push({
-        name: call.name,
+        id:call.id, name: call.name,
         result: '系统已达到本轮工具调用上限，未执行新的工具调用。请基于已有结果回答，并明确说明信息可能不完整。',
         executed: false,
       })
@@ -815,14 +815,14 @@ async function executeToolCalls(
       ? `系统拒绝重复读取：read_selection_context level=${level} 已在本轮调用。`
       : validateSelectionContextReadLevel(completedLevel, level)
     if (rejected) {
-      results.push({ name: call.name, result: rejected, rawResult: rejected, executed: false })
+      results.push({ id:call.id, name: call.name, result: rejected, rawResult: rejected, executed: false })
       continue
     }
 
     const requestedDirection = typeof call.args.direction === 'string' ? call.args.direction : 'auto'
     const acceptedDirection = selectionContextReadDirections?.get(targetId)
     if (level === 2 && acceptedDirection && call.args.direction !== undefined && requestedDirection !== acceptedDirection) {
-      results.push({ name: call.name, result: '系统拒绝改变读取方向：Level 2 必须沿用 Level 1 的方向。', executed: false })
+      results.push({ id:call.id, name: call.name, result: '系统拒绝改变读取方向：Level 2 必须沿用 Level 1 的方向。', executed: false })
       continue
     }
 
@@ -849,7 +849,7 @@ async function executeToolCalls(
       selectionContextReadLevels?.set(targetId, level)
       if (level === 1) selectionContextReadDirections?.set(targetId, requestedDirection)
     }
-    results.push({ name: call.name, result: executed.result, rawResult: executed.rawResult, status: executed.status })
+    results.push({ id:call.id, name: call.name, result: executed.result, rawResult: executed.rawResult, status: executed.status })
   }
 
   // 写入类工具本轮只允许执行第一个，避免多个确认卡片之间出现授权范围错配。
@@ -857,19 +857,19 @@ async function executeToolCalls(
   if (firstWriteCall) {
     if (remainingNewToolCalls <= 0 && !allowWriteBeyondBudget) {
       results.push({
-        name: firstWriteCall.name,
+        id:firstWriteCall.id, name: firstWriteCall.name,
         result: '系统已达到本轮工具调用上限，未执行新的工具调用。请基于已有结果回答，并明确说明信息可能不完整。',
         executed: false,
       })
     } else {
       if (remainingNewToolCalls > 0) remainingNewToolCalls--
       const executed = await executeTool(firstWriteCall.name, firstWriteCall.args, timeout, userIntent, signal, onProgress, diagnosticRunId)
-      results.push({ name: firstWriteCall.name, result: executed.result, rawResult: executed.rawResult, status: executed.status })
+      results.push({ id:firstWriteCall.id, name: firstWriteCall.name, result: executed.result, rawResult: executed.rawResult, status: executed.status })
     }
   }
   for (const tc of writeCalls.slice(1)) {
     results.push({
-      name: tc.name,
+      id:tc.id, name: tc.name,
       executed: false,
       result: '系统已拒绝本轮后续写入操作：为避免多个写入目标之间出现错配，本轮只执行第一个写入请求。请先确认或拒绝当前确认卡片，再为下一个内容重新发起一次修改。',
     })
@@ -917,10 +917,11 @@ async function runAgentInternal({
   streamEnabled = true,
   reasoningMode,
   routingDecision,
+  foregroundClient,
 }: AgentRunRequest, deadlineAt: number, diagnosticRunId?: string): Promise<AgentResult> {
   initAgent()
 
-  if (!isAiReady()) {
+  if (!foregroundClient && !isAiReady()) {
     return {
       answer: 'AI 未配置，请先在设置中配置 API Key 或选择本地模型（如 Ollama）。',
       steps: [],
@@ -930,7 +931,7 @@ async function runAgentInternal({
   }
 
   const mergedConfig = { ...DEFAULT_CONFIG, ...config }
-  const client = getAiClient()
+  const client = foregroundClient ?? getAiClient()
   const userIntent = currentUserQuery ?? rawQuery ?? query
   const editIntent = currentUserQuery ?? userIntent
 
@@ -954,7 +955,7 @@ async function runAgentInternal({
   const contextMessage = buildUntrustedContextMessage(untrustedContext || '')
   const turnInstructions = [
     `设备时钟（本轮发起时）：${new Date(getAgentScopeContext()?.acceptedAt ?? Date.now()).toISOString()}，时区 ${Intl.DateTimeFormat().resolvedOptions().timeZone}`,
-    allowsInlineSelectionEdit
+    allowsInlineSelectionEdit && client.nativeOnly ? '生成替换提案必须调用本轮原生 replace_current_tab_text；普通正文不产生提案。' : allowsInlineSelectionEdit
       ? '本轮改写工具可选。用户需要唯一一份可直接替换整个选区的稿件时，调用 replace_current_tab_text，newText 只放完整稿件，省略 oldText 和 replaceWholeDocument。调用时正文留空或只重复相同稿件。优先原生调用；文本兼容时只在回答末尾单独使用 ```guanmo-edit 代码块，块内为 {"tool":"replace_current_tab_text","args":{"targetId":"本轮目标 ID","newText":"完整稿件"}}。如果用户只想讨论、解释、比较或查看多个版本，正常回答即可，不调用改写工具。'
       : '',
     customPreferencePrompt?.trim() ? `【用户偏好层】\n${customPreferencePrompt.trim()}` : '',
@@ -1322,6 +1323,7 @@ async function runAgentInternal({
         return send([...current.slice(0, -1), { role: 'user', content: '当前连接不支持工具。不声称已经读取、写入或创建。' }, ...current.slice(-1)])
       }
     }
+    if (client.nativeOnly) return send(messages)
     return withContextOverflowRecovery(messages, sendWithCapabilityFallback, {
       contextWindow: client.contextWindow,
       tools: llmTools.length ? llmTools : undefined,
@@ -1500,7 +1502,7 @@ async function runAgentInternal({
     // 仅接受结构化调用与单独授权的选区提案格式；回传文本不改变调用授权。
     let parsedToolCalls: Array<{ id?: string; name: string; args: Record<string, unknown>; rawJson?: string; actionMessage?: string }> = []
 
-    const optionalEditBlock = allowsInlineSelectionEdit && !hasNativeCalls ? parseInlineSelectionEditBlock(content) : undefined
+    const optionalEditBlock = allowsInlineSelectionEdit && !client.nativeOnly && !hasNativeCalls ? parseInlineSelectionEditBlock(content) : undefined
     if (hasNativeCalls) {
       parsedToolCalls = nativeToolCalls.map(tc => ({ ...tc, rawJson: undefined }))
     } else {
@@ -1636,7 +1638,7 @@ async function runAgentInternal({
     }
 
     const toolResults = await executeToolCalls(
-      parsedToolCalls.map(tc => ({ name: tc.name, args: tc.args })),
+      parsedToolCalls.map(tc => ({ id:tc.id, name: tc.name, args: tc.args })),
       Math.min(mergedConfig.stepTimeout, remainingDeadlineMs()),
       userIntent,
       signal,
@@ -1666,24 +1668,15 @@ async function runAgentInternal({
 
     // Only use native protocol when every call has an unambiguous result and provider ID.
     const ids = parsedToolCalls.map(call => call.id)
-    const nativeResultIds = new Map<string, string[]>()
+    const callById = new Map(parsedToolCalls.map(c => [c.id,c.name]))
     const canUseNative = client.agentToolResultMode !== 'text' && nativeCallsComplete && !hasPrematureProposal && disallowedToolCalls.length === 0
-      && ids.every((id): id is string => typeof id === 'string' && Boolean(id.trim())) && new Set(ids).size === ids.length
-      && toolResults.length === parsedToolCalls.length
-      && parsedToolCalls.every(call => {
-        const matching = nativeResultIds.get(call.name) || []
-        matching.push(call.id!)
-        nativeResultIds.set(call.name, matching)
-        return true
-      }) && toolResults.every(result => (nativeResultIds.get(result.name)?.length || 0) > 0
-        && Boolean(nativeResultIds.get(result.name)!.shift()))
+      && ids.every(id => typeof id === 'string' && Boolean(id.trim())) && new Set(ids).size === ids.length
+      && toolResults.length === parsedToolCalls.length && new Set(toolResults.map(r=>r.id)).size === toolResults.length
+      && toolResults.every(r => r.id && callById.get(r.id) === r.name)
+    if (client.nativeOnly && hasNativeCalls && !canUseNative) {
+      return {answer:'本轮工具证据与原生调用未能完整配对，请重新发送。',steps,toolCalls,reason:'error',...sourceMetadata()}
+    }
     if (canUseNative) {
-      nativeResultIds.clear()
-      for (const call of parsedToolCalls) {
-        const matching = nativeResultIds.get(call.name) || []
-        matching.push(call.id!)
-        nativeResultIds.set(call.name, matching)
-      }
       const callMessage: ModelMessage = { role: 'assistant', content, tool_calls: parsedToolCalls.map(call => ({
         id: call.id!, type: 'function', function: { name: call.name, arguments: JSON.stringify(call.args) },
       })) }
@@ -1694,7 +1687,7 @@ async function runAgentInternal({
     }
 
     // 添加工具结果到消息
-    for (const { name, result, rawResult, executed, reused, status, filePath } of toolResults) {
+    for (const { id, name, result, rawResult, executed, reused, status, filePath } of toolResults) {
       const discarded = filePath !== undefined && fileConflicts.has(filePath)
       rememberArtifactReferences(name, result)
       pushStep({
@@ -1710,7 +1703,7 @@ async function runAgentInternal({
         : truncateToolResultForModel(name, rawResult || result, resolveToolResultMaxChars(name))
       const visibleModelResult = prepareVisibleToolResult(name, modelResult)
       if (canUseNative) {
-        messages.push({ role: 'tool', tool_call_id: nativeResultIds.get(name)!.shift()!, content: visibleModelResult })
+        messages.push({ role: 'tool', tool_call_id: id!, content: visibleModelResult })
         continue
       }
       const callMessage: ModelMessage = {

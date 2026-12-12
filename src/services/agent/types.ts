@@ -96,6 +96,7 @@ export interface AgentConfig {
 }
 
 export interface AgentRunRequest {
+  foregroundClient?: import('@/services/ai/types').AiProvider
   query: string
   chatHistory?: ChatMessage[]
   config?: Partial<AgentConfig>

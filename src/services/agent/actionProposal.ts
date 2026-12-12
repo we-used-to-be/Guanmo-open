@@ -251,8 +251,10 @@ export function decodeActionProposal(value: unknown): ActionProposal | undefined
     ? value.errorCategory as NonNullable<ActionProposal['errorCategory']>
     : undefined
   const status = value.status === 'executing' ? 'failed' : value.status as ActionProposal['status']
+  if (value.subscriptionGeneration !== undefined && (typeof value.subscriptionGeneration !== 'string' || !value.subscriptionGeneration || value.subscriptionGeneration.length > 128)) throw new Error('订阅连接标记无效')
   return {
     id: value.id,
+    ...(typeof value.subscriptionGeneration === "string" ? {subscriptionGeneration:value.subscriptionGeneration} : {}),
     messageId: typeof value.messageId === 'string' ? value.messageId : undefined,
     ...pending,
     ...(pending.kind === 'save_memory' && value.memoryScopeKey !== undefined ? { memoryScopeKey: value.memoryScopeKey as string | null } : {}),
