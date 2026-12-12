@@ -20,7 +20,7 @@ import { isWebRuntime } from '@/services/runtimeCapabilities'
 import { useSettingsStore } from '@/stores/settingsStore'
 import type { ChatRequest } from '@/services/ai/types'
 import { persistMemoryIntake } from './memoryIntake'
-import { acquireMemoryWindow, countPendingMemoryWindowSources, deferMemoryWindow, finishMemoryWindow,
+import { acquireMemoryWindow, countPendingMemoryWindowSources, countV3RecoveryPage, deferMemoryWindow, finishMemoryWindow,
   getMemoryWindowGroupForSource, getMemoryWindowRetryAt, listPendingMemoryWindowGroupsPage } from './memoryWindowLedger'
 import type { MemoryWindowGroup } from './memoryWindowLedger'
 import { buildMemoryWindowInput } from './memoryWindowInput'
@@ -53,7 +53,12 @@ const scheduledB = new Set<string>()
 interface CIdleEntry { group: MemoryWindowGroup; client: ModelClient; timer: ReturnType<typeof setTimeout> | null;
   lastActivityAt: number; retryAt?: number; retryReady: boolean }
 const cIdleEntries = new Map<string, CIdleEntry>()
-const cRecoveryScheduled = new Set<2 | 3>()
+interface RecoveryScan {
+  db: ReturnType<typeof getDatabase>
+  cancelled: boolean
+  resume?: { client: ModelClient; db: ReturnType<typeof getDatabase> }
+}
+const cRecoveryScheduled = new Map<2 | 3, RecoveryScan>()
 let lastActivityAt = 0
 let foregroundBusy = false
 let activeWindowController: AbortController | null = null
@@ -64,6 +69,8 @@ useSettingsStore.subscribe((state, previous) => {
   if (state.knowledge.autoMemoryExtractionEnabled === previous.knowledge.autoMemoryExtractionEnabled) return
   if (!state.knowledge.autoMemoryExtractionEnabled) {
     activeWindowController?.abort('memory_extraction_disabled')
+    const scan = cRecoveryScheduled.get(3)
+    if (scan) { scan.cancelled = true; scan.resume = undefined }
     for (const entry of cIdleEntries.values()) if (entry.timer !== null) clearTimeout(entry.timer)
     cIdleEntries.clear()
   } else if (recoveryClient) scheduleWindowRecovery(recoveryClient, 3)
@@ -77,6 +84,7 @@ export function __resetMemoryWindowSchedulerForTests(): void {
   cIdleEntries.clear()
   scheduledB.clear()
   cRecoveryScheduled.clear()
+  recoveryClient = null
   lastActivityAt = 0
   foregroundBusy = false
 }
@@ -357,23 +365,37 @@ function scheduleCIdleTail(group: MemoryWindowGroup, client: ModelClient, lastAc
 }
 
 // ---------------------------------------------------------------------------
-// C recovery: runs once after DB ready, picks up abandoned pending windows
+// C recovery: scan pending receipts after startup, re-enable, intake and B completion.
 // ---------------------------------------------------------------------------
 
 export function scheduleWindowRecovery(client: ModelClient, policyVersion: 2 | 3 = 2): void {
   if (policyVersion === 3) recoveryClient = client
-  if (isWebRuntime() || !extractionEnabled() || cRecoveryScheduled.has(policyVersion)) return
-  cRecoveryScheduled.add(policyVersion)
-  if (!isDatabaseReady()) { cRecoveryScheduled.delete(policyVersion); return }
+  if (isWebRuntime() || !extractionEnabled() || !isDatabaseReady()) return
+  const db = getDatabase()
+  const active = cRecoveryScheduled.get(policyVersion)
+  if (active) {
+    // A replacement request must wait for the in-flight SELECT to settle.
+    if (policyVersion === 3 && (active.cancelled || active.db !== db)) {
+      active.cancelled = true
+      active.resume = { client, db }
+    }
+    return
+  }
+  const scan: RecoveryScan = { db, cancelled: false }
+  cRecoveryScheduled.set(policyVersion, scan)
+  const current = () => !scan.cancelled && cRecoveryScheduled.get(policyVersion) === scan
+    && extractionEnabled() && isDatabaseReady() && (policyVersion !== 3 || getDatabase() === db)
   idleScheduler.enqueueOptional(async () => {
     try {
       let cursor: string | null = null
-      for (;;) {
-        if (!extractionEnabled()) return
+      while (current()) {
         const page = await listPendingMemoryWindowGroupsPage(policyVersion, cursor)
-        for (const pending of page.groups) {
-          if (!isDatabaseReady()) return
-          const actualPending = await countPendingMemoryWindowSources(pending.group)
+        if (!current()) return
+        const counts = policyVersion === 3 && page.groups.length > 1 ? await countV3RecoveryPage(page.groups) : null
+        if (!current()) return
+        for (const [index, pending] of page.groups.entries()) {
+          const actualPending = counts ? counts[index] : await countPendingMemoryWindowSources(pending.group)
+          if (!current()) return
           if (actualPending >= batchSize(pending.group)) {
             scheduleB(pending.group, client)
             continue
@@ -384,7 +406,12 @@ export function scheduleWindowRecovery(client: ModelClient, policyVersion: 2 | 3
         cursor = page.nextCursor
       }
     } finally {
-      cRecoveryScheduled.delete(policyVersion)
+      if (cRecoveryScheduled.get(policyVersion) === scan) {
+        cRecoveryScheduled.delete(policyVersion)
+        if (scan.resume && isDatabaseReady() && scan.resume.db === getDatabase()) {
+          scheduleWindowRecovery(scan.resume.client, policyVersion)
+        }
+      }
     }
   }, 61, '长期记忆启动恢复 C')
 }

@@ -171,6 +171,62 @@ export async function countPendingMemoryWindowSources(group: MemoryWindowGroup):
   return Number.isSafeInteger(row?.count) && row.count >= 0 ? row.count : 0
 }
 
+// Limit the additional IPC request independently of the 512-row recovery page.
+const RECOVERY_KEYS_MAX_BYTES = 64 * 1024
+
+/** Global counts in page order, or null to retain the per-group path for this whole page. */
+export async function countV3RecoveryPage(groups: PendingMemoryWindowGroup[]): Promise<number[] | null> {
+  // Tiny groups can cost more to encode and aggregate than they save in SELECTs.
+  if (groups.length < 4 || groups.length > 512) return null
+  const keys: [string, number][] = []
+  const positions = new Map<string, number>()
+  for (const { group } of groups) {
+    const { sessionId, epoch } = group
+    // SQLite JSON handling for embedded NUL and lone UTF-16 surrogates varies by version.
+    if (group.policyVersion !== 3 || group.scopeKey !== null || typeof sessionId !== 'string' || !sessionId || sessionId.length > 300
+      || sessionId.includes('\0') || /[\uD800-\uDFFF]/u.test(sessionId) || !Number.isSafeInteger(epoch) || epoch < 0) return null
+    const pair: [string, number] = [sessionId, epoch]
+    const key = JSON.stringify(pair)
+    if (positions.has(key)) return null
+    positions.set(key, keys.length)
+    keys.push(pair)
+  }
+  const payload = JSON.stringify(keys)
+  if (new TextEncoder().encode(payload).byteLength > RECOVERY_KEYS_MAX_BYTES) return null
+
+  // Match countPendingMemoryWindowSources, not groupFromReceipt. The page determines
+  // membership only; no cursor or LIMIT here. Missing scopeKey also matches SQL NULL.
+  let rows: { session_id: string; epoch: number; count: number }[]
+  try {
+    rows = await getDatabase().select(
+      `SELECT json_extract(value, '$.sessionId') AS session_id, json_extract(value, '$.epoch') AS epoch, COUNT(*) AS count
+       FROM settings WHERE key LIKE 'memory-extraction:v3:intake:%'
+         AND CASE WHEN json_valid(value) THEN json_extract(value, '$.version') = 3
+           AND json_extract(value, '$.status') = 'pending' AND json_extract(value, '$.scopeKey') IS NULL
+           AND (json_extract(value, '$.sessionId'), json_extract(value, '$.epoch')) IN
+             (SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]') FROM json_each($1))
+         ELSE 0 END
+       GROUP BY 1, 2`, [payload],
+    )
+  } catch (error) {
+    if (/no such (?:table|function): json_each\b/i.test(String(error))) return null
+    throw error
+  }
+  // A group may have settled between the page read and this query. Only a valid,
+  // complete response can imply zero; never schedule a partially decoded page.
+  const counts = Array<number>(groups.length).fill(0)
+  if (!Array.isArray(rows)) throw new Error('invalid_memory_recovery_counts')
+  for (const row of rows) {
+    if (typeof row?.session_id !== 'string' || !Number.isSafeInteger(row.epoch)) throw new Error('invalid_memory_recovery_counts')
+    const key = JSON.stringify([row.session_id, row.epoch])
+    const index = positions.get(key)
+    if (index === undefined || !Number.isSafeInteger(row.count) || row.count < 0) throw new Error('invalid_memory_recovery_counts')
+    positions.delete(key)
+    counts[index] = row.count
+  }
+  return counts
+}
+
 /** Earliest persisted retry/lease deadline for this group, used to avoid tight retry loops. */
 export async function getMemoryWindowRetryAt(group: MemoryWindowGroup): Promise<number | null> {
   if (!isDatabaseReady()) return null
