@@ -8,6 +8,8 @@ import { getAiPanelView } from '@/services/aiPanelNavigation'
 
 const native = vi.hoisted(() => ({
   violations: [] as string[],
+  subscriptionReadable:true,alternateSource:false,
+  readGate:undefined as undefined|Promise<void>,
   files: {
     'C:\\smoke\\alpha.md': '# Smoke Alpha\n\n匿名文档 A。',
     'C:\\smoke\\beta.md': '# Smoke Beta\n\n匿名文档 B。',
@@ -41,6 +43,10 @@ function invokeMock(command: string, args?: Record<string, unknown>) {
       case 'load_reading_marks':
       case 'list_authorized_api_origins':
       case 'load_reading_marks_page': return []
+      case 'subscription_status':
+        if(!native.subscriptionReadable)throw new Error('fixture unavailable')
+        {const view=native.alternateSource?{supported:true,revision:0,billing:'subscription',generation:'native-alt',active:'B',permitted:true,model:'sub',accounts:[]}:{supported:true,revision:0,billing:'never',generation:'native-smoke',active:null,permitted:false,model:null,accounts:[]}
+        return native.readGate?native.readGate.then(()=>view):view}
       case 'configure_api_connection': return { configId: 'smoke-config', configured: false }
       case 'persist_chat_message_with_memory_intake': return true
       case 'authorize_selected_path':
@@ -87,6 +93,7 @@ let guard: ReturnType<typeof createRuntimeGuard>
 let root: HTMLDivElement
 
 beforeEach(() => {
+  native.subscriptionReadable=true;native.alternateSource=false;native.readGate=undefined
   native.violations.length = 0
   native.fullscreen = false
   native.selectedPath = 'C:\\smoke\\alpha.md'
@@ -168,6 +175,91 @@ async function boot() {
 
 describe('Core Smoke（真实 Desktop React Tree，隔离原生 I/O）', () => {
   it('空会话启动并完成主界面首次渲染', async () => { await boot() })
+
+  it('本机计费权威无法读取时保留输入和附件，不调用原模型',async()=>{
+    native.subscriptionReadable=false
+    const legacy=vi.spyOn(OpenAICompatibleProvider.prototype,'streamChat')
+    const user=userEvent.setup();await boot()
+    await user.click(screen.getByRole('button',{name:/打开 AI 助手/}))
+    const input=await screen.findByPlaceholderText('输入消息... (Enter 发送)',undefined,{timeout:4000})
+    await user.type(input,'保持本地草稿')
+    act(()=>useChatStore.getState().addContextTag({type:'file',title:'alpha.md',filePath:'C:/smoke/alpha.md'}))
+    await user.type(input,'{Enter}')
+    await checkpoint(()=>expect(useChatStore.getState().error).toContain('未发送请求'))
+    expect(input).toHaveValue('保持本地草稿')
+    expect(useChatStore.getState().contextTags.map(t=>t.filePath)).toContain('C:/smoke/alpha.md')
+    expect(legacy).not.toHaveBeenCalled()
+  })
+
+  it('真正重试只发送刚才失败的草稿，绝不删除或外发另一账户的分页历史',async()=>{
+    native.subscriptionReadable=false
+    const foreign='fixture-private-history-A',draft='fixture-current-draft'
+    const chat=vi.spyOn(OpenAICompatibleProvider.prototype,'streamChat').mockImplementation(async function*(){yield {content:'fixture-retry-completed',done:true}})
+    useSettingsStore.setState(s=>({ai:{...s.ai,baseUrl:'http://127.0.0.1:11434',chatModel:'smoke-model',streamEnabled:true}}))
+    const user=userEvent.setup();await boot();await user.click(screen.getByRole('button',{name:/打开 AI 助手/}))
+    await screen.findByPlaceholderText('输入消息... (Enter 发送)',undefined,{timeout:4000})
+    act(()=>useChatStore.setState({messages:[{id:'a-user',role:'user',content:foreign,sessionId:'separate-history',subscriptionOwner:'A'}]}))
+    const input=screen.getByPlaceholderText('输入消息... (Enter 发送)')
+    await user.type(input,draft+'{Enter}');await checkpoint(()=>expect(useChatStore.getState().error).toContain('未发送请求'))
+    expect(chat).not.toHaveBeenCalled();native.subscriptionReadable=true
+    await user.click(await screen.findByTitle('重试'))
+    await checkpoint(()=>expect(chat).toHaveBeenCalledTimes(1))
+    const body=JSON.stringify(chat.mock.calls[0][0].messages)
+    expect(body).not.toContain(foreign);expect(body).toContain(draft)
+    expect(useChatStore.getState().messages.some(m=>m.id==='a-user')).toBe(true)
+  })
+
+  it.each(['changed-source','draft-edited','unrelated-error','new-session'] as const)('只在原失败尝试仍可证明时允许重试：%s',async mode=>{
+    const chat=vi.spyOn(OpenAICompatibleProvider.prototype,'streamChat')
+    const user=userEvent.setup();await boot();await user.click(screen.getByRole('button',{name:/打开 AI 助手/}))
+    const input=await screen.findByPlaceholderText('输入消息... (Enter 发送)',undefined,{timeout:4000})
+    if(mode==='unrelated-error'){act(()=>useChatStore.getState().setError('无发送归属的错误'));expect(screen.queryByTitle('重试')).toBeNull();return}
+    await (await import('@/services/subscriptionSession')).readAuthority()
+    native.subscriptionReadable=false;await user.type(input,'fixture-kept{Enter}')
+    await checkpoint(()=>expect(screen.getByTitle('重试')).toBeInTheDocument())
+    if(mode==='changed-source'){
+      native.subscriptionReadable=true;native.alternateSource=true
+      await user.click(screen.getByTitle('重试'))
+      await checkpoint(()=>expect(useChatStore.getState().error).toMatch(/来源已变化|草稿属于原连接/))
+      expect(input).toHaveValue('fixture-kept')
+    }else if(mode==='draft-edited')await user.type(input,'-changed')
+    else act(()=>useChatStore.getState().clearMessages())
+    expect(screen.queryByTitle('重试')).toBeNull();expect(chat).not.toHaveBeenCalled()
+  })
+
+  it('受理后失败：保留原消息并恢复未编辑的草稿，不把未知副作用变成通用重试',async()=>{
+    await (async()=>{const user=userEvent.setup();await boot();await user.click(screen.getByRole('button',{name:/打开 AI 助手/}))
+      const input=await screen.findByPlaceholderText('输入消息... (Enter 发送)',undefined,{timeout:4000})
+      await (await import('@/services/subscriptionSession')).readAuthority()
+      await user.type(input,'fixture-not-configured{Enter}')
+      await checkpoint(()=>expect(useChatStore.getState().error).toContain('配置'))
+      expect(input).toHaveValue('fixture-not-configured');expect(screen.queryByTitle('重试')).toBeNull()
+      expect(useChatStore.getState().messages.some(m=>m.role==='user'&&m.content==='fixture-not-configured')).toBe(true)
+    })()
+  })
+
+  it('Debug Bridge waits for its own real send registration, with one model request and no inferred historical ID',async()=>{
+    vi.stubEnv('VITE_GUANMO_DEBUG_BRIDGE','1')
+    try{
+      const chat=vi.spyOn(OpenAICompatibleProvider.prototype,'streamChat').mockImplementation(async function*(){yield {content:'debug ok',done:true}})
+      useSettingsStore.setState(s=>({ai:{...s.ai,baseUrl:'http://127.0.0.1:11434',chatModel:'smoke-model',streamEnabled:true}}))
+      const user=userEvent.setup();await boot();await user.click(screen.getByRole('button',{name:/打开 AI 助手/}))
+      const bridgeModule=await import('@/services/debugBridge')
+      await checkpoint(()=>expect(bridgeModule.hasDebugCommand('ai.send')).toBe(true))
+      await (await import('@/services/subscriptionSession')).readAuthority()
+      let release!:()=>void;native.readGate=new Promise<void>(r=>{release=r})
+      let pending!:ReturnType<NonNullable<typeof window.__GUANMO_DEBUG_BRIDGE__>['invoke']>,settled=false
+      act(()=>{pending=window.__GUANMO_DEBUG_BRIDGE__!.invoke('fixture-send','ai.send',{prompt:'fixture-debug-draft'});void pending.then(()=>{settled=true})})
+      await act(async()=>{await Promise.resolve()});expect(settled).toBe(false);expect(chat).not.toHaveBeenCalled()
+      let reply!:Awaited<typeof pending>;await act(async()=>{release();reply=await pending})
+      expect(reply.status).toBe('ok')
+      const ids=reply.result as {sessionId:string;userMessageId:string;assistantMessageId:string}
+      await checkpoint(()=>{expect(chat).toHaveBeenCalledTimes(1);expect(useChatStore.getState().streaming).toBe(false)})
+      expect(useChatStore.getState().messages.find(m=>m.id===ids.userMessageId)?.content).toBe('fixture-debug-draft')
+      expect(useChatStore.getState().messages.find(m=>m.id===ids.assistantMessageId)?.parentId).toBe(ids.userMessageId)
+      expect(JSON.stringify(chat.mock.calls[0][0].messages)).toContain('fixture-debug-draft')
+    }finally{vi.unstubAllEnvs()}
+  })
 
   it('Agent 调用只读工具并展示最终回答', async () => {
     const user = userEvent.setup()
