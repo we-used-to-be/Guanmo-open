@@ -8,6 +8,7 @@ import { useChatStore } from '@/stores/chatStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import type { RagSource, TimelineItem, PendingEdit } from '@/stores/chatStore'
 import { canRetrySelectionAnswer, useAiChat } from '@/hooks/useAiChat'
+import type { AcceptedMessageIds } from '@/hooks/useAiChat'
 import { useDebugBridgeCommands } from '@/hooks/useDebugBridgeCommands'
 import { Button } from 'animal-island-ui'
 import ReactMarkdown, { type Components } from 'react-markdown'
@@ -242,7 +243,7 @@ function waitForDebugAiOutcome(
 export function AiPanel({ fullscreenDragHandleProps, productTourActive = false }: AiPanelProps = {}) {
   const toggleAiPanel = useAppStore((s) => s.toggleAiPanel)
   const aiPanelOpen = useAppStore((s) => s.aiPanelOpen)
-  const { messages, streaming, error, timeline, sendMessage, retrySelectionAnswer, cancelStream } = useAiChat()
+  const { messages, streaming, error, timeline, sendMessage, retrySelectionAnswer, retryFailedDraft, cancelStream } = useAiChat()
   const retryingMessageId = useChatStore((state) => state.retryingMessageId)
   const databaseEnabled = getRuntimeCapabilities().database
   const assistantVisualId = useSettingsStore((s) => s.appearance.assistantVisualId)
@@ -811,11 +812,11 @@ export function AiPanel({ fullscreenDragHandleProps, productTourActive = false }
     sendAnimationRef.current = null
   }, [])
 
-  const handleSend = useCallback((source?: HTMLElement) => {
+  const handleSend = useCallback((source?: HTMLElement,registered?:(ids:AcceptedMessageIds|undefined)=>void) => {
     const chatState = useChatStore.getState()
     const currentDraft = chatState.draftInput
     const currentContextTags = chatState.contextTags
-    if ((!currentDraft.trim() && currentContextTags.length === 0) || chatState.streaming) return
+    if ((!currentDraft.trim() && currentContextTags.length === 0) || chatState.streaming){registered?.(undefined);return}
     if (source && sendMessageAnimationEnabled && !prefersReducedMotion()) {
       const sourceRect = source.getBoundingClientRect()
       const sourceX = sourceRect.left + sourceRect.width / 2
@@ -854,12 +855,25 @@ export function AiPanel({ fullscreenDragHandleProps, productTourActive = false }
     streamingMessageIdRef.current = null
     streamingReplyBottomRef.current = null
     compactReplyAnchoredRef.current = false
-    sendMessage(currentDraft, undefined, currentContextTags.length > 0 ? currentContextTags : undefined, undefined, reasoningMode)
-    setDraftInput('')
-    chatState.clearContextTags()
-    // 重置深度思考开关
-    setReasoningMode('off')
-    setResetManualToggle((prev) => prev + 1)
+    const sending=sendMessage(currentDraft, undefined, currentContextTags.length > 0 ? currentContextTags : undefined, undefined, reasoningMode, () => {
+      const latest=useChatStore.getState()
+      if(latest.currentSessionId!==chatState.currentSessionId)return
+      if(latest.draftInput===currentDraft)setDraftInput('')
+      if(latest.contextTags===currentContextTags)latest.clearContextTags()
+      setReasoningMode('off')
+      setResetManualToggle((prev) => prev + 1)
+      // Preserve the familiar immediate clear on success. If accepted work fails,
+      // restore only an untouched, empty composer in this same live conversation.
+      const cleared=useChatStore.getState()
+      let untouched=!cleared.draftInput && !cleared.contextTags.length
+      const off=useChatStore.subscribe((s,old)=>{
+        if(s.currentSessionId!==old.currentSessionId || s.draftInput!==old.draftInput || s.contextTags!==old.contextTags)untouched=false
+      })
+      return (failed:boolean)=>{off();if(failed && untouched && useChatStore.getState().currentSessionId===chatState.currentSessionId){
+        useChatStore.setState({draftInput:currentDraft,contextTags:currentContextTags})
+      }}
+    },registered)
+    if(registered)void Promise.resolve(sending).then(()=>registered(undefined),()=>registered(undefined))
   }, [clearSendAnimation, reasoningMode, sendMessage, sendMessageAnimationEnabled, setDraftInput, updateSendAnimation, visibleMessages.length])
 
   useEffect(() => {
@@ -882,19 +896,6 @@ export function AiPanel({ fullscreenDragHandleProps, productTourActive = false }
       return () => window.clearTimeout(timer)
     }
   }, [])
-
-  const handleRetry = () => {
-    // Find the last user message and resend it
-    for (let i = visibleMessages.length - 1; i >= 0; i--) {
-      if (visibleMessages[i].role === 'user') {
-        // Remove the last assistant message (the failed one)
-        useChatStore.getState().removeLastMessage()
-        useChatStore.getState().setError(null)
-        sendMessage(visibleMessages[i].content)
-        return
-      }
-    }
-  }
 
   useLayoutEffect(() => {
     const anchor = historyAnchorRef.current
@@ -1188,7 +1189,7 @@ export function AiPanel({ fullscreenDragHandleProps, productTourActive = false }
       state.removeContextTag(args.tagId)
       return { tagId: args.tagId, remaining: useChatStore.getState().contextTags.length }
     },
-    'ai.send': (args) => {
+    'ai.send': async (args) => {
       if (args !== undefined && args !== null && (!isRecord(args) || (args.prompt !== undefined && typeof args.prompt !== 'string'))) {
         throw debugBridgeError('invalid_ai_send', 'prompt must be a string')
       }
@@ -1198,20 +1199,15 @@ export function AiPanel({ fullscreenDragHandleProps, productTourActive = false }
       if (prompt !== undefined) setDraftInput(prompt)
       const current = useChatStore.getState()
       if (!current.draftInput.trim() && current.contextTags.length === 0) throw debugBridgeError('empty_ai_request', 'A prompt or context tag is required')
-      const previousIds = new Set(current.messages.map((message) => message.id).filter((id): id is string => Boolean(id)))
-      const sessionId = current.currentSessionId
       setPanelView('chat')
-      handleSend()
-      const sent = useChatStore.getState()
-      const user = [...sent.messages].reverse().find((message) => message.role === 'user' && message.id && !previousIds.has(message.id))
-      if (!user?.id) throw debugBridgeError('ai_send_not_accepted', 'The production send handler did not accept the request')
-      const assistant = sent.messages.find((message) => message.parentId === user.id && message.role === 'assistant')
-      debugAiRequestRef.current = { userMessageId: user.id, sessionId, cancelled: false }
+      // Native billing verification is asynchronous. Only this specific send's
+      // registration callback can acknowledge acceptance to the bridge.
+      const ids=await new Promise<AcceptedMessageIds|undefined>(resolve=>handleSend(undefined,resolve))
+      if(!ids)throw debugBridgeError('ai_send_not_accepted','The production send handler did not accept the request')
+      const sent=useChatStore.getState()
+      debugAiRequestRef.current={userMessageId:ids.userMessageId,sessionId:ids.sessionId,cancelled:false}
       return {
-        status: 'sent',
-        userMessageId: user.id,
-        assistantMessageId: assistant?.id,
-        sessionId,
+        status:'sent', ...ids,
         promptLength: current.draftInput.length,
         contextTagCount: current.contextTags.length,
         remainingContextTags: sent.contextTags.length,
@@ -1554,7 +1550,7 @@ export function AiPanel({ fullscreenDragHandleProps, productTourActive = false }
               <p className="text-caption text-gm-text-tertiary">{READING_REMINDER_DEVELOPMENT_MESSAGE}</p>
             </div>
           )
-        ) : visibleMessages.length === 0 ? (
+        ) : visibleMessages.length === 0 && !error ? (
           <div className="flex flex-col items-center justify-center h-full p-6 animate-fadeIn">
             {hasMoreHistory && (
               <button
@@ -1689,8 +1685,8 @@ export function AiPanel({ fullscreenDragHandleProps, productTourActive = false }
                 <div className="flex-1 px-3 py-2 rounded-xl bg-gm-error/10 border border-gm-error/20 text-caption text-gm-error">
                   {error}
                 </div>
-                <button
-                  onClick={handleRetry}
+                {retryFailedDraft && <button
+                  onClick={retryFailedDraft}
                   className="flex-shrink-0 px-2 py-1 rounded-lg text-micro text-gm-text-secondary hover:text-gm-text hover:bg-gm-surface-hover border border-gm-border"
                   title="重试"
                 >
@@ -1698,7 +1694,7 @@ export function AiPanel({ fullscreenDragHandleProps, productTourActive = false }
                     <path d="M1 4v6h6" />
                     <path d="M3.51 15a9 9 0 102.13-9.36L1 10" />
                   </svg>
-                </button>
+                </button>}
               </div>
             )}
           </div>
