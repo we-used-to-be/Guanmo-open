@@ -202,6 +202,8 @@ UI 展示顺序、标签栏渲染、预览切换掩码 `previewSwitchingTabId`�
 
 会话内精确滚动位置：`ReadingPositionSession`（最近模式的精确 scrollTop，跨模式只保留最近模式），启动时由 `seedReadingPositionsFromStore` 从 store 播种。
 
+桌面新标签无有效会话位置时，可复用独立 WebView UI 缓存 `guanmo-file-reading-positions-v1`：按规范化路径，30 天、最多 100 文件；首次需要时读取，单写者合并变化、正常离开补写。它不是业务主存储，不授予文件访问权，不改变外部双击时打开哪些标签。单击搜索、批注或用户手动滚动优先，失败不影响正文。Web 端仍用进程内缓存。
+
 ### Invariants
 
 - 阅读位置更新（`flushReadingPositions`）只触碰 `readingPositions`，不得修改 Tab 内容。

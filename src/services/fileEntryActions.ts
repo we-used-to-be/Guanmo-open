@@ -33,6 +33,7 @@ export async function renameFileEntry(path: string, nextName: string): Promise<s
   }
   useEditorStore.getState().renameFilePath(path, nextPath, name)
   if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('guanmo:file-renamed', { detail: { from: path, to: nextPath } }))
     window.dispatchEvent(new Event('guanmo:workspace-refresh'))
   }
   try {

@@ -10,6 +10,8 @@
 
 - `reveal_file_in_folder(path: string): Result<void, string>`：校验路径已获 `FsAccessState` 授权且文件存在后，调用 Windows 资源管理器定位选中文件。
 
+- 桌面主窗口正常关闭时，以有界回调通知 WebView 同步采集阅读位置；主线程不等待磁盘。以实际监听者回执区分保存成功、未接管和暂时采集失败；失败只短暂再试一次，完成或总时限到达后走原关闭流程，不新增前端权限，不保证操作系统强杀前的最后一次滚动。
+
 ## 应用更新检查
 
 - 桌面版通过 GitHub Releases `latest` API 检查新版本，当前版本必须由 Tauri `getVersion()` 获取；不接入 Updater 插件或自动安装。

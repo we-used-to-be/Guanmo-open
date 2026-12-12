@@ -22,6 +22,7 @@ import { hasBootSnapshotContent } from '@/services/bootSnapshot'
 import { EDITOR_SEARCH_OPENED_EVENT, OPEN_EDITOR_SEARCH_EVENT, SIDEBAR_SEARCH_OPENED_EVENT } from '@/services/editorEvents'
 import { startHeadingScroll } from '@/services/headingScroll'
 import { EditorContextMenu } from './EditorContextMenu'
+import { signalReadingNavigation } from './desktopFileReadingBridge'
 import { MarkdownToc } from './MarkdownToc'
 import type { MarkdownBlockCommitRequest, MarkdownPreviewHandle } from './markdownPreviewTypes'
 import type { PreviewSelectionSnapshot } from './markdownPreviewTypes'
@@ -735,6 +736,7 @@ export function EditorArea({ databaseReady = true }: EditorAreaProps) {
   )
 
   const readingPositionBridge = useReadingPositionBridge({
+    databaseReady,
     activeTabId,
     viewMode,
     viewModeRef,
@@ -770,6 +772,16 @@ export function EditorArea({ databaseReady = true }: EditorAreaProps) {
   const allowRightPreviewPositionUpdates = useCallback(() => {
     allowPreviewPositionUpdates(rightTab?.id, 'right')
   }, [rightTab?.id, allowPreviewPositionUpdates])
+  // MarkdownPreview emits onPositionIntent for TOC, search and reading-mark
+  // jumps, but not for restore alignment or a passive scroll-sync follower.
+  const navigateLeftPreview = useCallback(() => {
+    allowLeftPreviewPositionUpdates()
+    signalReadingNavigation(leftPreviewRef.current)
+  }, [allowLeftPreviewPositionUpdates])
+  const navigateRightPreview = useCallback(() => {
+    allowRightPreviewPositionUpdates()
+    signalReadingNavigation(rightPreviewRef.current)
+  }, [allowRightPreviewPositionUpdates])
   const leftInitialPreviewPosition = getStoredPreviewPosition(activeTab?.id, 'left')
   const rightInitialPreviewPosition = getStoredPreviewPosition(rightTab?.id, 'right')
   const previewSelectionBridge = usePreviewSelectionBridge({
@@ -1417,6 +1429,7 @@ export function EditorArea({ databaseReady = true }: EditorAreaProps) {
     // follower，避免其每帧覆写压制本次跳转、收敛后还把编辑器拉回旧目标
     cancelEditorFollower()
     cancelEditorHeadingJump()
+    signalReadingNavigation(view.scrollDOM)
     const pos = view.state.doc.line(line).from
     const initialTargetTop = view.lineBlockAt(pos).top - SCROLL_SYNC_TOP_OFFSET
     view.dispatch({ selection: { anchor: pos } })
@@ -1852,7 +1865,7 @@ export function EditorArea({ databaseReady = true }: EditorAreaProps) {
             )}
             <div className={`${viewMode === 'diff-preview' ? 'hidden' : 'flex'} flex-1 overflow-hidden bg-gm-surface relative ${isFullscreen ? 'gm-fullscreen-shell' : ''}`}>
             {(editorMounted || editorVisible) && (
-            <div className={`${editorVisible ? (viewMode === 'edit-preview' ? 'min-w-0 flex-1 border-r border-gm-border-subtle' : 'flex-1') : 'hidden'} ${isFullscreen ? 'gm-fullscreen-editor-content' : ''} ${isFullscreen && viewMode === 'edit-preview' ? 'gm-fullscreen-content-split-left' : ''} ${fullscreenTocExpanded && viewMode === 'edit' ? `gm-fullscreen-toc-adjacent ${fullscreenTocWidthClass}` : ''} overflow-hidden relative`}>
+            <div data-reading-surface="editor" data-reading-tab={activeTab?.id} className={`${editorVisible ? (viewMode === 'edit-preview' ? 'min-w-0 flex-1 border-r border-gm-border-subtle' : 'flex-1') : 'hidden'} ${isFullscreen ? 'gm-fullscreen-editor-content' : ''} ${isFullscreen && viewMode === 'edit-preview' ? 'gm-fullscreen-content-split-left' : ''} ${fullscreenTocExpanded && viewMode === 'edit' ? `gm-fullscreen-toc-adjacent ${fullscreenTocWidthClass}` : ''} overflow-hidden relative`}>
               {activeTab && (
                 <CodeMirrorEditor
                   content={activeTab.content}
@@ -1894,6 +1907,7 @@ export function EditorArea({ databaseReady = true }: EditorAreaProps) {
               <div
                 key={`left-${activeTab?.id ?? 'none'}`}
                 ref={leftPreviewRef}
+                data-reading-surface="left" data-reading-tab={activeTab?.id} data-reading-stale={activePreview.pending || activePreview.content !== activeTab?.content}
                 data-product-tour="preview-area"
                 className={`${leftPreviewVisible ? 'min-w-0 flex-1' : 'hidden'} ${viewMode === 'dual-preview' ? 'border-r border-gm-border-subtle' : ''} ${viewMode === 'edit-preview' ? 'gm-preview-heading-clickable' : ''} ${isFullscreen ? 'gm-fullscreen-preview-content py-6' : 'p-6'} ${isFullscreen && viewMode === 'edit-preview' ? 'gm-fullscreen-content-split-right' : isFullscreen && viewMode === 'dual-preview' ? 'gm-fullscreen-content-split-left' : ''} ${fullscreenTocExpanded && viewMode !== 'dual-preview' ? `gm-fullscreen-toc-adjacent ${fullscreenTocWidthClass}` : ''} overflow-y-auto overflow-x-hidden select-text bg-gm-surface relative`}
                 style={{ overflowAnchor: 'none', ...(!isFullscreen && leftPreviewMasked ? { visibility: 'hidden' } : {}) }}
@@ -1940,7 +1954,7 @@ export function EditorArea({ databaseReady = true }: EditorAreaProps) {
                     }}
                     onRenderComplete={handlePreviewRenderComplete}
                     onSearchModelChange={handleLeftSearchModelChange}
-                    onPositionIntent={allowLeftPreviewPositionUpdates}
+                    onPositionIntent={navigateLeftPreview}
                     resource="left-preview"
                     readingMarks={activeReadingMarks}
                     onCreateReadingMark={readingMarksEnabled ? handleCreateReadingMark : undefined}
@@ -1956,6 +1970,7 @@ export function EditorArea({ databaseReady = true }: EditorAreaProps) {
             <div
               key={`right-${rightTab?.id ?? 'none'}`}
               ref={rightPreviewRef}
+                data-reading-surface="right" data-reading-tab={rightTab?.id} data-reading-stale={rightPreview.pending || rightPreview.content !== rightTab?.content}
               className={`${viewMode === 'dual-preview' ? 'min-w-0 flex-1' : 'hidden'} ${isFullscreen ? 'gm-fullscreen-preview-content py-6' : 'p-6'} ${isFullscreen && viewMode === 'dual-preview' ? 'gm-fullscreen-content-split-right' : ''} ${fullscreenTocExpanded && viewMode === 'dual-preview' ? `gm-fullscreen-toc-adjacent ${fullscreenTocWidthClass}` : ''} overflow-y-auto overflow-x-hidden select-text bg-gm-surface relative ${rightPaneDragOver ? 'ring-2 ring-inset ring-gm-primary/40' : ''}`}
               style={{ overflowAnchor: 'none', ...(!isFullscreen && rightPreviewMasked ? { visibility: 'hidden' } : {}) }}
               data-preview-masked={isFullscreen && rightPreviewMasked ? '' : undefined}
@@ -2005,7 +2020,7 @@ export function EditorArea({ databaseReady = true }: EditorAreaProps) {
                     initialScrollTop={rightInitialPreviewPosition?.previewScrollTop}
                     initialTopLine={rightInitialPreviewPosition?.topLine}
                     isVisible={viewMode === 'dual-preview'}
-                    onPositionIntent={allowRightPreviewPositionUpdates}
+                    onPositionIntent={navigateRightPreview}
                     resource="right-preview"
                     onSearchModelChange={handleRightSearchModelChange}
                     readingMarks={rightReadingMarks}
