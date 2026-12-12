@@ -120,6 +120,7 @@ function createSessionId(): string {
 /** 将聊天消息的可选元数据编码为兼容旧行的 JSON。 */
 export function encodeChatMessageMetadata(msg: ChatMessage): string | undefined {
   const metadata: Record<string, unknown> = {}
+  if (msg.subscriptionOwner) metadata.subscriptionOwner=msg.subscriptionOwner
   if (msg.tags?.length) metadata.tags = msg.tags
   if (msg.displayContent) metadata.displayContent = msg.displayContent
   if (msg.contextMeta) metadata.contextMeta = msg.contextMeta
@@ -517,6 +518,7 @@ function toChatMessage(
   decodeActionProposal: (value: unknown) => ActionProposal | undefined,
   decodeEditConfirmation: (value: unknown) => EditConfirmation | undefined,
 ): ChatMessage {
+  let subscriptionOwner:string|undefined
   let tags: ChatMessage['tags']
   let displayContent: string | undefined
   let contextMeta: ChatMessageContextMeta | undefined
@@ -530,6 +532,7 @@ function toChatMessage(
   if (row.metadata) {
     try {
       const meta = JSON.parse(row.metadata)
+      subscriptionOwner = typeof meta.subscriptionOwner==='string' ? meta.subscriptionOwner : undefined
       tags = sanitizeMessageTags(meta.tags)
       displayContent = typeof meta.displayContent === 'string' ? meta.displayContent : undefined
       contextMeta = sanitizeContextMeta(meta.contextMeta)
@@ -548,6 +551,7 @@ function toChatMessage(
 
   return {
     id: row.id,
+    subscriptionOwner,
     parentId: row.parent_id ?? undefined,
     role: row.role as 'system' | 'user' | 'assistant',
     content: row.content,
