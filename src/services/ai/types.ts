@@ -143,6 +143,7 @@ export interface EditConfirmation {
 export interface InlineSelectionEdit extends Omit<EditConfirmation, 'id' | 'messageId' | 'status'> {
   documentVersion: string
   filePath: string
+  subscriptionGeneration?: string
 }
 
 export type ActionProposalKind =
@@ -160,6 +161,7 @@ export type ActionProposalStatus =
   | 'failed'
 
 export interface ActionProposal {
+  subscriptionGeneration?: string
   id: string
   messageId?: string
   version: 1
@@ -183,6 +185,8 @@ export interface ActionProposal {
 }
 
 export interface ChatMessage {
+  /** Local opaque registration ID, never projected onto the model wire. */
+  subscriptionOwner?: string
   id?: string
   parentId?: string
   selectionContextAttempted?: boolean
@@ -291,6 +295,7 @@ export interface ValidateResult {
 }
 
 export interface AiProvider {
+  readonly nativeOnly?: boolean
   readonly agentToolResultMode?: 'text'
   readonly contextWindow?: number
   chat(request: ChatRequest): Promise<ChatResponse>
