@@ -304,7 +304,7 @@ Integration Review 的目标是发现“每个任务单独正确，但组合后�
 - `chat_messages.parent_id` 是回复与用户消息的持久化关联；历史渲染和分页不得按角色、时间或相邻顺序猜测配对。
 - 文档文件仅限大小写不敏感的 `.md`；文件操作必须经过 `useTauri.ts` 与 `FsAccessState` 约束的 Rust command，前端参数不得扩权。
 - 工作区、最近文件、收藏、会话恢复、系统文件关联和拖放必须遵守同一文件授权边界；Markdown 同级 `assets` 不得升级为通用工作区。
-- 对话、Embedding、模型列表、联网搜索和更新检查必须经 `externalHttp.ts` 与 Rust 代理；Web 端误调用必须抛出 `UnsupportedCapabilityError`，不得浏览器直连回退。
+- 桌面对话、Embedding、模型列表、联网搜索和更新检查必须经 `externalHttp.ts` 与 Rust 代理，不得回退到浏览器直连。Web 端误调用桌面专属能力必须抛出 `UnsupportedCapabilityError`。
 - Rust HTTP 代理必须保持方法、Origin、DNS/IP、请求头、重定向和资源限额校验；公网只允许 HTTPS，未经授权的危险地址必须拒绝。
 - RAG 更新必须事务化；未变化块复用旧 ID/向量，消失块及向量删除，失败时保留旧索引；初始化失败必须降级为关键词检索。
 - 记忆注入只允许 active 且未被其他 active 记忆替代的记录，并按全局作用域过滤；项目记忆在设置中管理；基础检索不得无条件读取全部 embedding。
@@ -324,6 +324,7 @@ Integration Review 的目标是发现“每个任务单独正确，但组合后�
 - 不得以降低门禁、删除测试、清空数据或重建数据库来掩盖失败。
 - 未经明确要求，不修改应用源码、依赖、CI、发布配置或 `.trellis/` 运行态文件来完成 Agent 配置任务。
 - `docs/agent-contracts/` 是项目规范来源；涉及其内容的修改必须属于明确任务范围。
+- 涉及核心业务、密集计算、后台调度、跨层通信、Rust 迁移或性能优化时，按 [TypeScript / Rust 架构契约](agent-contracts/typescript-rust.md) 确认职责边界和验收证据。
 - Reviewer 只读，最多报告 3 个重要 finding，不执行实现修改。
 
 ## Compatibility Requirements
