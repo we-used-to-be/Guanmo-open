@@ -7,6 +7,8 @@ use sqlx::{
 use std::{collections::HashMap, path::PathBuf};
 use tauri::{AppHandle, Manager};
 
+pub(crate) mod rag_ingest;
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReplaceChatAnswerRequest {
@@ -3557,7 +3559,7 @@ mod tests {
         assert_eq!(memory_snapshot_visible_text(&snapshot, 2), None);
     }
 
-    async fn test_pool() -> SqlitePool {
+    pub(super) async fn test_pool() -> SqlitePool {
         let pool = SqlitePoolOptions::new()
             .max_connections(1)
             .connect("sqlite::memory:")
