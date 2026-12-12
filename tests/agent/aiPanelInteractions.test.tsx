@@ -104,7 +104,12 @@ describe('AI 面板视图返回', () => {
       { id: 'user-1', role: 'user' as const, content: '匿名问题', timestamp: 1 },
       { id: 'assistant-1', parentId: 'user-1', role: 'assistant' as const, content: '匿名回答', timestamp: 2 },
     ]
-    aiChat.sendMessage.mockReset()
+    aiChat.sendMessage.mockReset().mockImplementation((...args:unknown[])=>{
+      // This UI-only double explicitly accepts the composer and settles success;
+      // real native preflight/rejection is exercised in CoreSmoke.
+      const accept=args[5] as (()=>void|((failed:boolean)=>void))|undefined
+      const settle=accept?.();if(typeof settle==='function')settle(false)
+    })
     aiChat.cancelStream.mockReset()
     useChatStore.getState().setDraftInput('')
     useChatStore.getState().clearContextTags()
@@ -572,7 +577,7 @@ describe('AI 面板视图返回', () => {
     })
     act(() => window.dispatchEvent(new Event(AI_SHORTCUT_SUBMIT_EVENT)))
     expect(aiChat.sendMessage).toHaveBeenCalledTimes(1)
-    expect(aiChat.sendMessage).toHaveBeenCalledWith('解释选中文本', undefined, undefined, undefined, 'off')
+    expect(aiChat.sendMessage).toHaveBeenCalledWith('解释选中文本', undefined, undefined, undefined, 'off',expect.any(Function),undefined)
     expect(region).toBeInTheDocument()
   })
 

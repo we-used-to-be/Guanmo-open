@@ -1,5 +1,6 @@
 import { useAppStore } from '@/stores/appStore'
 import * as nativeFile from '@/hooks/useTauri'
+import { invalidateSubscription,reflectSubscription } from '@/services/subscriptionSession'
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChatRequest, ChatResponse, StreamChunk } from '@/services/ai/types'
@@ -16,7 +17,7 @@ import { useEditorStore } from '@/stores/editorStore'
 import * as contentHash from '@/services/rag/contentHash'
 
 const mocks = vi.hoisted(() => ({
-  foreground: vi.fn(),
+  status: vi.fn(),foreground: vi.fn(),
   hydrate: vi.fn(async () => {}),
   aiReady: vi.fn(() => true),
   classify: vi.fn<(request: ChatRequest) => Promise<ChatResponse>>(),
@@ -27,12 +28,16 @@ const mocks = vi.hoisted(() => ({
   chunks: [] as StreamChunk[][],
 }))
 const client = {
+  contextWindow: undefined as number|undefined,
   chat: mocks.classify,
   streamChat: async function* (_request: ChatRequest) {
     mocks.answer({ ..._request, messages: _request.messages.map(m=>({...m})) }) // capture a wire-time snapshot; live loop appends messages after send
     for (const chunk of mocks.chunks.shift() || [{ content: 'anonymous direct answer', done: true }]) yield chunk
   },
 }
+vi.mock('@tauri-apps/api/core',async orig=>{const real=await orig<typeof import('@tauri-apps/api/core')>();return {...real,invoke:(n:string,...args:unknown[])=>n==='subscription_status'?mocks.status():Reflect.apply(real.invoke,null,[n,...args])}})
+const legacy={supported:true,revision:0,billing:'never' as const,active:null,generation:'api',model:null,permitted:false,accounts:[]}
+const enabled={...legacy,billing:'subscription' as const,active:'A',generation:'test-generation',model:'m',permitted:true}
 vi.mock('@/services/ai/aiClient', () => ({
   getAiClient: () => client, getAiConfig: () => useSettingsStore.getState().ai,
   initAiClient: () => client, isAiReady: mocks.aiReady, isEmbeddingReady: () => false,
@@ -60,6 +65,8 @@ vi.mock('@/services/memory/memoryService', async importOriginal => ({
 }))
 
 beforeEach(() => {
+  invalidateSubscription()
+  mocks.status.mockReset().mockResolvedValue(legacy)
   mocks.foreground.mockClear()
   mocks.hydrate.mockReset().mockResolvedValue(undefined)
   mocks.aiReady.mockReset().mockReturnValue(true)
@@ -323,4 +330,139 @@ describe('Router V2 real chat orchestration', () => {
     await act(async () => { finishNew({ answer: 'new', steps: [], toolCalls: 0, reason: 'completed' }); await newRequest })
     expect(getAgentScopeContext()).toBeNull()
   })
+})
+
+it('uses an explicit subscription turn instead of global API or automatic summary, including the real tool loop',async()=>{
+  const db=await import('@/services/database/db')
+  const fakeDb=vi.spyOn(db,'getDatabase').mockReturnValue({execute:async()=>({rowsAffected:1}), select:async()=>[], close:async()=>{}})
+  const session=await import('@/services/subscriptionSession')
+  const {SubscriptionProvider}=await import('@/services/ai/providers/subscription')
+  const f=vi.fn((_g:string,_t:string,body:string)=>{
+    const wire=JSON.parse(body); const returned=wire.input.some((x:{type?:string;call_id?:string})=>x.type==='function_call_output' && x.call_id==='fixture-call')
+    const output=returned?[{type:'message',role:'assistant',content:[{type:'output_text',text:'fixture verified'}]}]:[{type:'function_call',namespace:'guanmo',name:'search_memory',call_id:'fixture-call',arguments:'{"query":"fixture"}'}]
+    return Promise.resolve(new Response('data: '+JSON.stringify({type:'response.completed',response:{status:'completed',output}})+'\n\n',{headers:{'content-type':'text/event-stream'}}))
+  })
+  const close=vi.fn(),ctrl=new AbortController()
+  mocks.status.mockResolvedValue(enabled)
+  const lease=vi.spyOn(session,'openSubscriptionTurn').mockResolvedValue({owner:'A',generation:'fixture',signal:ctrl.signal,client:new SubscriptionProvider('fixture','generation','turn',ctrl.signal,f),close})
+  try {
+    mocks.aiReady.mockReturnValue(false)
+    useChatStore.setState({messages:[]})
+    const {result}=renderHook(()=>useAiChat());await act(async()=>{await result.current.sendMessage('查询记忆')})
+    expect(f).toHaveBeenCalledTimes(2);expect(f.mock.calls.map(c=>c[2]).join('')).not.toContain('unrelated-private-fixture')
+    expect(useChatStore.getState().messages.at(-1)?.content).toBe('fixture verified')
+    expect(mocks.classify).not.toHaveBeenCalled();expect(mocks.answer).not.toHaveBeenCalled();expect(close).toHaveBeenCalled()
+  } finally {lease.mockRestore();fakeDb.mockRestore()}
+})
+
+it.each(['confirm','switch','changed','native-revoked'] as const)('requires a live matching account and document before applying an actual subscription edit: %s',async action=>{
+ const session=await import('@/services/subscriptionSession'),db=await import('@/services/database/db')
+ const {SubscriptionProvider}=await import('@/services/ai/providers/subscription'),{applyInlineSelectionEditCommand}=await import('@/services/pendingEditCommand')
+ const fakeDb=vi.spyOn(db,'getDatabase').mockReturnValue({execute:async()=>({rowsAffected:1}),select:async()=>[],close:async()=>{}})
+ const tab={id:'subedit',filePath:'C:/temp/subedit.md',title:'fixture',content:'one two',savedContent:'one two',modified:false}
+ useEditorStore.getState().openTab(tab)
+ mocks.status.mockResolvedValue(enabled);session.reflectSubscription(enabled)
+ const ctrl=new AbortController()
+ const transport=vi.fn(async()=>new Response('data: '+JSON.stringify({type:'response.completed',response:{status:'completed',output:[{type:'function_call',namespace:'guanmo',call_id:'edit',name:'replace_current_tab_text',arguments:'{"newText":"three"}'}]}})+'\n\n',{headers:{'content-type':'text/event-stream'}}))
+ const lease=vi.spyOn(session,'openSubscriptionTurn').mockResolvedValue({owner:'A',generation:'test-generation',signal:ctrl.signal,client:new SubscriptionProvider('m','g','t',ctrl.signal,transport),close:()=>{}})
+ try{const {result}=renderHook(()=>useAiChat())
+   await act(async()=>{await result.current.sendMessage('替换所选文字',false,[{id:'s',type:'selection',filePath:tab.filePath,title:'fixture',preview:'two',content:'two',selectionFrom:4,selectionTo:7}])})
+   const msg=useChatStore.getState().messages.at(-1)!;expect(msg.inlineSelectionEdit?.newText).toBe('three')
+   const source=()=>useEditorStore.getState().tabs.find(t=>t.id===tab.id)!.content
+   expect(source()).toBe('one two')
+   if(action==='switch'){const next={...enabled,active:'B',generation:'B'};mocks.status.mockResolvedValue(next);session.reflectSubscription(next);useChatStore.setState({messages:[msg]})}
+   if(action==='native-revoked')mocks.status.mockResolvedValue({...enabled,model:null,permitted:false,generation:'revoked'})
+   if(action==='changed')useEditorStore.getState().updateTabContent(tab.id,'one different')
+   let applied=false;await act(async()=>{applied=await applyInlineSelectionEditCommand(msg.id!)})
+   expect(applied).toBe(action==='confirm')
+   expect(source()).toBe(action==='confirm'?'one three':action==='changed'?'one different':'one two')
+   expect(await applyInlineSelectionEditCommand(msg.id!)).toBe(false)
+ }finally{lease.mockRestore();fakeDb.mockRestore();session.reflectSubscription(legacy);useEditorStore.getState().closeTab(tab.id)}
+})
+
+it.each(['paused','missing','unreadable','subscribed'] as const)('checks native source before any legacy provider or background work, even without a WebView flag: %s',async mode=>{
+  localStorage.clear()
+  if(mode==='paused')mocks.status.mockResolvedValue({...enabled,model:null,permitted:false})
+  if(mode==='missing')mocks.status.mockResolvedValue({...legacy,billing:undefined})
+  if(mode==='unreadable')mocks.status.mockRejectedValue(new Error('unreadable'))
+  if(mode==='subscribed')mocks.status.mockResolvedValue(enabled)
+  const session=await import('@/services/subscriptionSession')
+  const lease=vi.spyOn(session,'openSubscriptionTurn').mockRejectedValue(new Error('synthetic stop before inference'))
+  const accept=vi.fn();try{const {result}=renderHook(()=>useAiChat());await act(async()=>{await result.current.sendMessage('匿名消息',undefined,undefined,undefined,undefined,accept)});expect(accept).not.toHaveBeenCalled()
+    expect(lease).toHaveBeenCalledTimes(mode==='subscribed'?1:0)
+    expect(prepareConversationContext).not.toHaveBeenCalled();expect(mocks.hydrate).not.toHaveBeenCalled()
+    expect(mocks.answer).not.toHaveBeenCalled();expect(mocks.classify).not.toHaveBeenCalled();expect(mocks.agent).not.toHaveBeenCalled()
+  }finally{lease.mockRestore()}
+})
+
+it.each(['subscriber-to-api','api-to-subscriber','api-continuity'] as const)('actual first and following wire inputs use only the authorized current history: %s',async mode=>{
+  const session=await import('@/services/subscriptionSession'),db=await import('@/services/database/db')
+  const {SubscriptionProvider}=await import('@/services/ai/providers/subscription')
+  const fakeDb=vi.spyOn(db,'getDatabase').mockReturnValue({execute:async()=>({rowsAffected:1}),select:async()=>[],close:async()=>{}})
+  const oldSub=mode==='subscriber-to-api',nextSub=mode==='api-to-subscriber'
+  const old='fixture-secret-previous-session-only',recent='fixture-new-conversation-first-question'
+  const wire:string[]=[]
+  const transport=vi.fn(async(_g:string,_t:string,body:string)=>{
+    wire.push(body);return new Response('data: '+JSON.stringify({type:'response.completed',response:{status:'completed',output:[{type:'message',role:'assistant',content:[{type:'output_text',text:'fixture response'}]}]}})+'\n\n',{headers:{'content-type':'text/event-stream'}})
+  })
+  const ctrl=new AbortController()
+  const leased=vi.spyOn(session,'openSubscriptionTurn').mockResolvedValue({owner:'A',generation:enabled.generation,signal:ctrl.signal,client:new SubscriptionProvider('m','g','t',ctrl.signal,transport),close:()=>{}})
+  try{
+    useChatStore.getState().clearMessages()
+    useChatStore.setState({messages:[{id:'prior-id',role:'user',subscriptionOwner:oldSub?'A':undefined,content:old}]})
+    session.reflectSubscription(oldSub?enabled:legacy)
+    const {result}=renderHook(()=>useAiChat());const staleSend=result.current.sendMessage
+    if(mode!=='api-continuity'){
+      const next=nextSub?enabled:{...legacy,billing:'api' as const,generation:'explicit-api'}
+      mocks.status.mockResolvedValue(next);act(()=>{session.reflectSubscription(next);useChatStore.getState().clearMessages()})
+    }
+    await act(async()=>{await staleSend(recent)})
+    const first=nextSub?wire[0]:JSON.stringify(mocks.answer.mock.calls[0]?.[0]?.messages)
+    expect(first).toContain(recent)
+    if(mode==='api-continuity')expect(first).toContain(old);else expect(first).not.toContain(old)
+    await act(async()=>{await staleSend('fixture-followup')})
+    const second=nextSub?wire.at(-1):JSON.stringify(mocks.answer.mock.calls.at(-1)?.[0]?.messages)
+    expect(second).toContain('fixture-followup');expect(second).toContain(recent)
+    if(mode!=='api-continuity')expect(second).not.toContain(old)
+  }finally{leased.mockRestore();fakeDb.mockRestore()}
+})
+it('cannot dispatch a pending status read after active session changes, even if the previous session is restored',async()=>{
+  const {result}=renderHook(()=>useAiChat());const original=useChatStore.getState().currentSessionId
+  let release!:(v:typeof legacy)=>void;mocks.status.mockImplementationOnce(()=>new Promise(resolve=>{release=resolve}))
+  let task!:Promise<void>;act(()=>{task=result.current.sendMessage('old blocked marker')})
+  await waitFor(()=>expect(release).toBeTypeOf('function'))
+  act(()=>{useChatStore.getState().clearMessages();useChatStore.setState({currentSessionId:original})})
+  await act(async()=>{release(legacy);await task})
+  expect(mocks.answer).not.toHaveBeenCalled();expect(mocks.classify).not.toHaveBeenCalled()
+})
+
+it('blocks both provider paths when billing changes during a pending authority check even in an empty conversation',async()=>{
+  useChatStore.getState().clearMessages();reflectSubscription(legacy)
+  const {result}=renderHook(()=>useAiChat())
+  let release!:(v:typeof enabled)=>void;mocks.status.mockImplementationOnce(()=>new Promise(resolve=>{release=resolve}))
+  let task!:Promise<void>;act(()=>{task=result.current.sendMessage('marker belongs to old source')})
+  await waitFor(()=>expect(release).toBeTypeOf('function'))
+  act(()=>reflectSubscription(enabled))
+  await act(async()=>{release(enabled);await task})
+  expect(useChatStore.getState().error).toContain('未发送请求');expect(mocks.answer).not.toHaveBeenCalled();expect(mocks.agent).not.toHaveBeenCalled()
+})
+it('summary and final model inputs use only owner-checked rows from the captured session',async()=>{
+ const persist=await import('@/services/database/persistence'),db=await import('@/services/database/db')
+ const fakeDb=vi.spyOn(db,'getDatabase').mockReturnValue({execute:async()=>({rowsAffected:1}),select:async()=>[],close:async()=>{}})
+ useChatStore.getState().clearMessages();const id=useChatStore.getState().currentSessionId
+ const marker='private-from-subscriber-db',keep='safe-legacy-excerpt'
+ const early=vi.spyOn(persist,'loadEarlyChatMessages').mockResolvedValue(
+   [['bad',marker,JSON.stringify({subscriptionOwner:'A'})],['good',keep,null]].flatMap(([k,body,metadata])=>[
+   {id:k+'u',session_id:id,role:'user',content:body!,metadata,created_at:1,parent_id:null},
+   {id:k+'a',session_id:id,role:'assistant',content:body!,metadata,created_at:2,parent_id:k+'u'}]))
+ const messages=Array.from({length:20},(_,i)=>[{id:'u'+i,role:'user' as const,content:'q'+i},{id:'a'+i,role:'assistant' as const,parentId:'u'+i,content:'a'+i+'x'.repeat(i<16?4500:40)}]).flat()
+ client.contextWindow=16_000
+ mocks.classify.mockResolvedValue({id:'summary',role:'assistant',content:JSON.stringify({goals:[keep],constraints:[],corrections:[],conclusions:[],pending:[],evidence:[]})})
+ try{useChatStore.setState({messages});const {result}=renderHook(()=>useAiChat())
+ await act(async()=>{await result.current.sendMessage('summary-check')})
+ expect(early).toHaveBeenCalledWith(id)
+ const summaryInput=JSON.stringify(mocks.classify.mock.calls.map(([r])=>r.messages))
+ expect(summaryInput).toContain(keep);expect(summaryInput).not.toContain(marker)
+ const finalWire=JSON.stringify(mocks.answer.mock.calls);expect(finalWire).toContain('summary-check');expect(finalWire).not.toContain(marker)
+ }finally{client.contextWindow=undefined;early.mockRestore();fakeDb.mockRestore()}
 })

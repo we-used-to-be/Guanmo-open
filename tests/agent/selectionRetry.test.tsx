@@ -6,6 +6,8 @@ import { EditorContextMenu } from '@/components/editor/EditorContextMenu'
 import { DEFAULT_AI_CONFIG } from '@/services/ai/types'
 import { canRetrySelectionAnswer, useAiChat } from '@/hooks/useAiChat'
 import { useChatStore } from '@/stores/chatStore'
+import * as nativeRuntime from '@/hooks/useTauri'
+import {reflectSubscription} from '@/services/subscriptionSession'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useAppStore } from '@/stores/appStore'
 import { useEditorStore } from '@/stores/editorStore'
@@ -20,7 +22,7 @@ import { addSelectionContextTag } from '@/services/aiContext'
 import { MAX_SELECTION_CHARS } from '@/types/contextTag'
 
 const mocks = vi.hoisted(() => ({
-  invoke: vi.fn(async () => undefined),
+  invoke: vi.fn<(command:string,args?:unknown)=>Promise<unknown>>(async () => undefined),
   select: vi.fn(async () => [{ content: '旧回答', metadata: null }]),
   execute: vi.fn(async () => undefined),
   read: vi.fn(async (_name: string, _args: Record<string, unknown>): Promise<import('@/services/agent/executor').ToolExecutionResult> => {
@@ -279,6 +281,31 @@ describe('聊天请求归属', () => {
 describe('选区邻文重答', () => {
   const proposal = { filePath: 'C:/Temp/test.md', documentVersion: 'hash', oldText: '选区', newText: '旧回答',
     tabId: 'inline-tab', tabTitle: 'test', replaceFrom: 2, replaceTo: 4 }
+
+  it.each(['current','foreign-account'] as const)('按指定回复及来源重答；真实模型输入不带分页订阅历史：%s',async mode=>{
+    const api={supported:true,revision:0,billing:'api' as const,active:null,generation:'selection-api',model:null,permitted:false,accounts:[]}
+    const sub={...api,billing:'subscription' as const,active:'B',generation:'selection-B',model:'m',permitted:true}
+    const runtime=vi.spyOn(nativeRuntime,'isTauri').mockReturnValue(true)
+    try{
+      reflectSubscription(mode==='current'?api:sub)
+      mocks.invoke.mockImplementation(async cmd=>cmd==='subscription_status'?(mode==='current'?api:sub):undefined)
+      const messages=useChatStore.getState().messages.map(m=>({...m,subscriptionOwner:mode==='foreign-account'?'A':undefined}))
+      useChatStore.setState({messages:[...messages,{id:'paged-other',role:'user',content:'foreign-paged-marker',sessionId:'another',subscriptionOwner:'A'}]})
+      const {result}=renderHook(()=>useAiChat())
+      await act(async()=>{await result.current.retrySelectionAnswer('a')})
+      const calls=mocks.invoke.mock.calls.map(([cmd])=>cmd)
+      if(mode==='foreign-account'){
+        expect(mocks.read).not.toHaveBeenCalled();expect(mocks.answer).not.toHaveBeenCalled()
+        expect(calls).not.toContain('replace_chat_answer_transaction')
+      }else{
+        expect(mocks.answer).toHaveBeenCalledOnce()
+        const wire=JSON.stringify((mocks.answer.mock.calls[0][0] as {messages:unknown}).messages)
+        expect(wire).toContain('解释这个');expect(wire).toContain('邻文');expect(wire).not.toContain('foreign-paged-marker')
+        expect(calls).toContain('replace_chat_answer_transaction')
+      }
+      expect(result.current.retryFailedDraft).toBeUndefined()
+    }finally{runtime.mockRestore();reflectSubscription(api)}
+  })
 
   it('重答成功移除旧稿的替换能力', async () => {
     useChatStore.getState().updateMessage('a', { inlineSelectionEdit: proposal })
