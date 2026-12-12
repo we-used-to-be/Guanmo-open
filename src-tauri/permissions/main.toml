@@ -42,6 +42,7 @@ commands.allow = [
   "external_http_stream",
   "cancel_external_http_request",
   "acknowledge_external_http_stream",
+  "probe_rag_document",
   "persist_document_transaction",
   "persist_pending_embeddings_transaction",
   "replace_chat_answer_transaction",
