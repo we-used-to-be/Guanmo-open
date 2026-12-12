@@ -400,7 +400,7 @@ export function FullscreenControlBar({
         try {
           const bytes = await readReadingBackground(item.id, true)
           if (cancelled) return null
-          const url = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: 'image/jpeg' }))
+          const url = URL.createObjectURL(new Blob([bytes], { type: 'image/jpeg' }))
           urls.push(url)
           return [item.id, url] as const
         } catch { return null }
