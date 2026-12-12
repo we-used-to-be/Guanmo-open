@@ -1,9 +1,10 @@
+import { captureForegroundTurn, retrySourceWitness, watchRetrySource, retrySourceMatches, snapshotConversation, authorizedSummaryRows, guardSource, openSubscriptionTurn, type ForegroundLease, type ForegroundTurn } from '@/services/subscriptionSession'
 import { createSourceReferenceRegistry } from '@/services/ai/sourceReferences'
 import { streamDirectChat as streamReadOnlyRetry } from '@/services/agent/directChat'
 import { buildChatTurn } from '@/services/agent/chatTurn'
 import { resolveNamedFolderFiles } from '@/services/agent/chatCatalog'
 import { hasApiCredential } from '@/services/apiConnection'
-import { useCallback, useRef } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useChatStore } from '@/stores/chatStore'
 import { useEditorStore } from '@/stores/editorStore'
 import { useSettingsStore } from '@/stores/settingsStore'
@@ -22,7 +23,7 @@ import { readMarkdownFileForOpen, readRememberedMarkdownFileForOpen } from '@/se
 import { isSameFilePath } from '@/services/pathIdentity'
 import { getAgentScopeContext, setAgentScopeContext } from '@/services/aiScope'
 import { resolveDirectRagSources, streamFinalAnswer } from '@/services/aiChatFlow'
-import { buildAgentFinalAnswerMessages, buildChatMessageTags, buildMessagesForModel, createContextMeta, createUserChatMessage } from '@/services/aiChatMessages'
+import { prepareChatHistoryForModel, buildAgentFinalAnswerMessages, buildChatMessageTags, buildMessagesForModel, createContextMeta, createUserChatMessage } from '@/services/aiChatMessages'
 import { prepareCompressedChatHistory } from '@/services/aiChatSummary'
 import { captureDocumentAnchors } from '@/services/aiChatDocumentAnchors'
 import { hideLikelyToolJsonPrefix, parseInlineSelectionEditBlock, stripToolCallJson } from '@/services/agent/toolCallParser'
@@ -156,7 +157,9 @@ export function getAgentToolLabel(toolName: string): string {
 }
 
 // The desktop can remount the panel while a request is still streaming.
+export interface AcceptedMessageIds {userMessageId:string;assistantMessageId:string;sessionId:string}
 type ForegroundRequest = {
+  registered?:(ids:AcceptedMessageIds)=>void
   id: string
   sessionId: string
   signal: AbortSignal
@@ -228,8 +231,36 @@ export function canRetrySelectionAnswer(answer: ChatMessage, parent: ChatMessage
     && (tag.selectionFrom as number) >= 0 && (tag.selectionTo as number) > (tag.selectionFrom as number)
 }
 
+type OnComposerAccepted=()=>void|((failed:boolean)=>void)
+type FailedComposerSend={
+  operation:'send-draft';attemptId:string;sessionId:string;sourceGeneration:string|undefined;config:number;
+  messages:ChatMessage[];text:string;tags:ContextTag[];reasoning?:'off'|'on';error:string;expires:number;
+  accepted:OnComposerAccepted
+}
+const configIds=new WeakMap<object,number>();let configSequence=0
+function configWitness(){
+  const config=useSettingsStore.getState().ai
+  if(!configIds.has(config))configIds.set(config,++configSequence)
+  return configIds.get(config)!
+}
+function ownsDraft(f:FailedComposerSend){
+  const s=useChatStore.getState(),known=retrySourceWitness()
+  return Date.now()<f.expires && s.currentSessionId===f.sessionId && s.messages===f.messages &&
+    s.draftInput===f.text && s.contextTags===f.tags && s.error===f.error && configWitness()===f.config &&
+    (!f.sourceGeneration || known===f.sourceGeneration)
+}
 export function useAiChat() {
   const messages = useChatStore((s) => s.messages)
+  const [failedDraft,setFailedDraft]=useState<FailedComposerSend|null>(null)
+  const retryRef=useRef<FailedComposerSend|null>(null)
+  const clearFailed=useCallback(()=>{if(retryRef.current){retryRef.current=null;setFailedDraft(null)}},[])
+  useEffect(()=>{
+    if(!failedDraft)return
+    const check=()=>{if(retryRef.current===failedDraft && !ownsDraft(failedDraft))clearFailed()}
+    const offChat=useChatStore.subscribe(check),offConfig=useSettingsStore.subscribe(check),offSource=watchRetrySource(check)
+    const timer=setTimeout(check,Math.max(0,failedDraft.expires-Date.now()))
+    check();return ()=>{offChat();offConfig();offSource();clearTimeout(timer)}
+  },[failedDraft,clearFailed])
   const summaryCache = useRef<Parameters<typeof prepareCompressedChatHistory>[0]['cache']['current']>(null)
   const streaming = useChatStore((s) => s.streaming)
   const error = useChatStore((s) => s.error)
@@ -343,9 +374,11 @@ export function useAiChat() {
   }, [addTimelineItem])
 
   const retrySelectionAnswer = useCallback(async (answerId: string) => {
+    clearFailed()
     const state = useChatStore.getState()
     if (state.streaming || activeRequest || isWebRuntime() || !isDatabaseReady()) return
-    const visible = state.messages.filter(message => !message.hidden && (!message.sessionId || message.sessionId === state.currentSessionId))
+    const conversation=snapshotConversation()
+    const visible = conversation.history.filter(message=>!message.hidden)
     const answer = visible[visible.length - 1]
     const parent = visible.find(message => message.id === answer?.parentId && message.role === 'user')
     if (!answer || answer.id !== answerId || !parent || !canRetrySelectionAnswer(answer, parent)) return
@@ -355,9 +388,19 @@ export function useAiChat() {
     const targetId = selectionScope.editTargets[0].id
     const sessionId = state.currentSessionId
     let committing = false
+    let lease: ForegroundLease | undefined
+    let releaseGuard:(()=>void)|undefined
     const request = beginForegroundRequest(sessionId, answerId, () => committing)
-    const { isCurrent, signal } = request
+    const isCurrent=()=>request.isCurrent() && !lease?.signal.aborted
+    let signal=request.signal
     try {
+      const turn=await captureForegroundTurn(conversation,request.signal)
+      const {source}=turn
+      if(!request.isCurrent())return
+      releaseGuard=guardSource(source,()=>request.cancel('scope_changed'))
+      if (source?.billing==='subscription') {
+        lease=await openSubscriptionTurn(signal,sessionId,source);signal=lease.signal
+      }
       await pendingAnswerPersistence.get(answerId)
       if (!isCurrent()) return
       const rows = await getDatabase().select<{ content: string; metadata: string | null }>(
@@ -383,12 +426,12 @@ export function useAiChat() {
         if (!expanded.hasTextOutsideSelection) throw new Error(noNeighbor)
         levelTwoResult = expanded.result
       }
-      if (!await ensureClient(isCurrent) || !isCurrent()) throw new Error(useChatStore.getState().error || 'AI 配置未就绪')
-      const client = getAiClient()
+      if ((!lease && !await ensureClient(isCurrent)) || !isCurrent()) throw new Error(useChatStore.getState().error || 'AI 配置未就绪')
+      const client = lease?.client ?? getAiClient()
       const earlier = visible.slice(0, visible.findIndex(message => message.id === parent.id))
-      const modelHistory = await prepareCompressedChatHistory({
+      const modelHistory = lease ? prepareChatHistoryForModel(earlier) : await prepareCompressedChatHistory({
         client, messages: earlier, userMessage: parent, sessionId,
-        loadEarly: async () => (await loadEarlyChatMessages(sessionId)).filter(row => row.id !== parent.id && row.id !== answerId),
+        loadEarly: async () => authorizedSummaryRows(turn,await loadEarlyChatMessages(sessionId)).filter(row => row.id !== parent.id && row.id !== answerId),
         readOpenDocuments: () => useEditorStore.getState().tabs,
         getLiveHistoryVersion: () => useChatStore.getState().messages.filter(message => message.id !== parent.id && message.id !== answerId),
         isCurrent, signal, cache: summaryCache,
@@ -458,7 +501,7 @@ export function useAiChat() {
       void useReadingArtifactsStore.getState().loadAllArtifacts()
       if (isCurrent()) {
         addTimelineItem({ type: 'done', label: '重答完成' })
-        request.finish(replacement)
+        lease?.close(); request.finish(replacement)
       }
     } catch (error) {
       if (isCurrent()) {
@@ -467,12 +510,12 @@ export function useAiChat() {
         addTimelineItem({ type: 'error', label: '重答失败', detail: message })
       }
     } finally {
-      request.finish()
+      releaseGuard?.();lease?.close(); request.finish()
     }
-  }, [addTimelineItem, ai, ensureClient, setError])
+  }, [addTimelineItem, ai, clearFailed, ensureClient, setError])
 
   const sendRequest = useCallback(
-    async (request: ForegroundRequest, content: string, forceAgent?: boolean, contextTags?: ContextTag[], manualCapabilities?: ManualCapability[], reasoningMode?: 'off' | 'on') => {
+    async (request: ForegroundRequest, turn:ForegroundTurn,lease: ForegroundLease | undefined, content: string, forceAgent?: boolean, contextTags?: ContextTag[], manualCapabilities?: ManualCapability[], reasoningMode?: 'off' | 'on') => {
       const hasTags = Boolean(contextTags?.length)
       const requestTabs = useEditorStore.getState().tabs
       const versionedTags = Promise.all((contextTags || []).map(async tag => {
@@ -489,7 +532,9 @@ export function useAiChat() {
         }
       }))
       const requestStartedAt = performance.now()
-      const { id: requestId, sessionId: requestSessionId, signal, isCurrent: isCurrentRequest } = request
+      const {id:requestId,sessionId:requestSessionId}=request
+      const signal=lease?.signal??request.signal
+      const isCurrentRequest=()=>request.isCurrent() && !signal.aborted
       const assistantMessageId = `assistant-${requestId}`
       const readOpenDocuments = () => useEditorStore.getState().tabs
       const updateRequestMessage = (nextContent: string) => {
@@ -499,14 +544,17 @@ export function useAiChat() {
       const initialUserMessage = createUserChatMessage(content, '', buildChatMessageTags(contextTags))
       const memorySourceSessionId = requestSessionId
       if (hasTags) initialUserMessage.displayContent = content.trim()
+      if(lease)initialUserMessage.subscriptionOwner=lease.owner
       addMessage(initialUserMessage)
       addMessage({
         id: assistantMessageId,
+        subscriptionOwner:lease?.owner,
         parentId: initialUserMessage.id,
         role: 'assistant',
         content: hasTags ? '正在读取上下文...' : '正在准备 AI 请求...',
         timestamp: Date.now(),
       })
+      request.registered?.({userMessageId:initialUserMessage.id!,assistantMessageId,sessionId:requestSessionId})
       contextTags = await versionedTags
       initialUserMessage.tags = buildChatMessageTags(contextTags)
       if (isCurrentRequest()) updateMessageContent(initialUserMessage.id!, initialUserMessage.content, initialUserMessage.tags)
@@ -514,7 +562,7 @@ export function useAiChat() {
         if (isWebRuntime()) return
         const message = initialUserMessage
         const title = (message.displayContent || message.content).slice(0, 30).replace(/\n/g, ' ') || '新对话'
-        if (!useSettingsStore.getState().knowledge.autoMemoryExtractionEnabled) {
+        if (lease || !useSettingsStore.getState().knowledge.autoMemoryExtractionEnabled) {
           if (!isDatabaseReady()) throw new Error('memory_intake_database_not_ready')
           const now = Math.floor(Date.now() / 1000)
           await getDatabase().execute(`INSERT INTO chat_sessions (id, title, created_at, updated_at)
@@ -595,7 +643,7 @@ export function useAiChat() {
       setRagSources([])
 
       updateRequestMessage('正在读取 AI 配置...')
-      const clientReady = await ensureClient(isCurrentRequest)
+      const clientReady = lease ? true : await ensureClient(isCurrentRequest)
       if (!isCurrentRequest()) return
       if (!clientReady) {
         addTimelineItem({ type: 'error', label: 'AI 客户端配置未就绪', detail: useChatStore.getState().error ?? undefined })
@@ -619,13 +667,13 @@ export function useAiChat() {
       const mergedRequired = routingDecision.required
       clearAgentSteps()
 
-      const activeClient = getAiClient()
-      const modelHistory = await prepareCompressedChatHistory({
+      const activeClient = lease?.client ?? getAiClient()
+      const modelHistory = lease ? prepareChatHistoryForModel(turn.history) : await prepareCompressedChatHistory({
         client: activeClient,
-        messages,
+        messages:turn.history,
         userMessage: userMsg,
         sessionId: requestSessionId,
-        loadEarly: () => isWebRuntime() ? Promise.resolve([]) : loadEarlyChatMessages(requestSessionId),
+        loadEarly: async () => isWebRuntime() ? [] : authorizedSummaryRows(turn,await loadEarlyChatMessages(turn.sessionId)),
         readOpenDocuments,
         getLiveHistoryVersion: () => useChatStore.getState().messages.filter(
           message => message.id !== assistantMessageId && message.id !== initialUserMessage.id,
@@ -727,7 +775,7 @@ export function useAiChat() {
                 ? assistantMessageId
                 : `assistant-${requestId}-action-${pendingActionCount}`
               if (targetMessageId !== assistantMessageId) {
-                addMessage({ id: targetMessageId, parentId: userMsg.id, role: 'assistant', content: '已生成行动确认卡片，请在下方确认。', timestamp: Date.now() })
+                addMessage({ id: targetMessageId, subscriptionOwner:lease?.owner, parentId: userMsg.id, role: 'assistant', content: '已生成行动确认卡片，请在下方确认。', timestamp: Date.now() })
               }
               pendingActionCount++
               const proposal = createActionProposal(event.pendingAction, {
@@ -735,6 +783,7 @@ export function useAiChat() {
                 messageId: targetMessageId,
                 memoryScopeKey: null,
               })
+              if (lease) proposal.subscriptionGeneration=lease.generation
               useChatStore.getState().updateMessageActionProposal(targetMessageId, proposal)
             }
           }
@@ -742,7 +791,7 @@ export function useAiChat() {
 
         const createAgentRequest = () => buildAgentRunRequest({
             content,
-            messages,
+            messages:turn.history,
             modelHistory,
             contextTags,
             tagContext,
@@ -772,6 +821,7 @@ export function useAiChat() {
           setAgentScopeContext(turnScope)
           const result = await runAgent({
             ...agentRequest.request,
+            foregroundClient: activeClient,
             fullFileReceipts,
             partialFileReceipts,
             reasoningMode,
@@ -815,7 +865,7 @@ export function useAiChat() {
           }
 
           if (result.finalMessages) {
-            const client = getAiClient()
+            const client = activeClient
             const finalAnswerMessages = buildAgentFinalAnswerMessages(result.finalMessages)
             updateRequestMessage('正在生成最终回答...')
             addTimelineItem({ type: 'answer_streaming', label: '生成最终回答' })
@@ -863,7 +913,7 @@ export function useAiChat() {
               step.type === 'action' && step.toolName === 'read_selection_context')
             useChatStore.getState().updateMessage(assistantMessageId, {
               selectionContextAttempted,
-              inlineSelectionEdit: result.inlineSelectionEdit,
+              inlineSelectionEdit: result.inlineSelectionEdit && lease ? {...result.inlineSelectionEdit, subscriptionGeneration:lease.generation} : result.inlineSelectionEdit,
             })
           }
           addTimelineItem({ type: 'done', label: '生成回答完成' })
@@ -906,25 +956,69 @@ export function useAiChat() {
     [agentMode, ai, ensureClient, agentTaskContext]
   )
 
-  const sendMessage = useCallback(async (content: string, forceAgent?: boolean, contextTags?: ContextTag[], manualCapabilities?: ManualCapability[], reasoningMode?: 'off' | 'on') => {
+  const sendMessage = useCallback(async (content: string, forceAgent?: boolean, contextTags?: ContextTag[], manualCapabilities?: ManualCapability[], reasoningMode?: 'off' | 'on', onAccepted?:OnComposerAccepted,registered?:(ids:AcceptedMessageIds)=>void,expected?:FailedComposerSend) => {
     const state = useChatStore.getState()
     if ((!content.trim() && !contextTags?.length) || state.streaming || activeRequest) return
-    const request = beginForegroundRequest(state.currentSessionId)
+    if(expected && (retryRef.current!==expected || !ownsDraft(expected))){clearFailed();return}
+    const initialGeneration=expected?expected.sourceGeneration:retrySourceWitness()
+    const config=expected?.config??configWitness()
+    clearFailed()
+    const conversation=snapshotConversation()
+    const request = beginForegroundRequest(conversation.sessionId)
+    request.registered=registered
+    let accepted=false, canOfferRetry=true, settle:ReturnType<OnComposerAccepted>=undefined
+    let sourceGeneration=initialGeneration
+    const offConfig=expected?useSettingsStore.subscribe(()=>{if(configWitness()!==config)request.cancel('scope_changed')}):undefined
+    let lease:ForegroundLease | undefined
+    let releaseGuard:(()=>void)|undefined
     try {
       if (!request.isCurrent()) return
       setError(null)
       clearTimeline()
-      await sendRequest(request, content, forceAgent, contextTags, manualCapabilities, reasoningMode)
+      const turn=await captureForegroundTurn(conversation,request.signal)
+      const {source}=turn
+      if(!request.isCurrent())return
+      releaseGuard=guardSource(source,()=>request.cancel('scope_changed'))
+      if(expected && (!retrySourceMatches(expected.sourceGeneration,source) || configWitness()!==expected.config)){
+        canOfferRetry=false;throw new Error('本次失败尝试的来源已变化。草稿已保留，请检查后手动发送。')
+      }
+      sourceGeneration=source?.generation
+      if (source?.billing==='subscription') lease = await openSubscriptionTurn(request.signal,request.sessionId,source)
+      if (!request.isCurrent()) return
+      // A pending check is not permission to replay an edited/retargeted draft.
+      if(expected && (state.currentSessionId!==useChatStore.getState().currentSessionId ||
+        state.messages!==useChatStore.getState().messages || state.draftInput!==useChatStore.getState().draftInput ||
+        state.contextTags!==useChatStore.getState().contextTags || config!==configWitness())){
+        canOfferRetry=false;throw new Error('草稿或对话已变化，未重试。')
+      }
+      accepted=true;settle=onAccepted?.()
+      await sendRequest(request, turn, lease, content, forceAgent, contextTags, manualCapabilities, reasoningMode)
     } catch (err) {
       if (!request.isCurrent()) return
       const message = err instanceof Error ? err.message : String(err)
-      removeMessageById(`assistant-${request.id}`)
-      setError(`请求失败：${message}`)
+      if(accepted)removeMessageById(`assistant-${request.id}`)
+      const error=`请求失败：${message}`;setError(error)
       addTimelineItem({ type: 'error', label: 'AI 请求失败', detail: message })
+      // Only an unaccepted, unchanged composer submission has a provable safe
+      // replay. Unknown/accepted/model/tool/selection errors are not generic sends.
+      if(!accepted && canOfferRetry && onAccepted && !forceAgent && !manualCapabilities?.length &&
+        content===state.draftInput && (contextTags===state.contextTags || !contextTags && !state.contextTags.length)){
+        const f:FailedComposerSend={operation:'send-draft',attemptId:request.id,sessionId:conversation.sessionId,
+          sourceGeneration,config,messages:state.messages,text:content,tags:state.contextTags,reasoning:reasoningMode,
+          error,expires:Date.now()+300_000,accepted:onAccepted}
+        if(ownsDraft(f)){retryRef.current=f;setFailedDraft(f)}
+      }
     } finally {
-      request.finish()
+      offConfig?.()
+      if(typeof settle==='function')settle(request.isCurrent() && Boolean(useChatStore.getState().error))
+      releaseGuard?.();lease?.close(); request.finish()
     }
-  }, [addTimelineItem, clearTimeline, removeMessageById, sendRequest, setError])
+  }, [addTimelineItem, clearFailed, clearTimeline, removeMessageById, sendRequest, setError])
+  const retryFailedDraft=failedDraft && ownsDraft(failedDraft)?()=>{
+    if(retryRef.current!==failedDraft || !ownsDraft(failedDraft)){clearFailed();return}
+    void sendMessage(failedDraft.text,undefined,failedDraft.tags.length?failedDraft.tags:undefined,undefined,
+      failedDraft.reasoning,failedDraft.accepted,undefined,failedDraft)
+  }:undefined
 
   return {
     messages,
@@ -936,6 +1030,7 @@ export function useAiChat() {
     timeline,
     sendMessage,
     retrySelectionAnswer,
+    retryFailedDraft,
     cancelStream,
     setAgentMode,
   }
