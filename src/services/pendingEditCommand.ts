@@ -1,3 +1,4 @@
+import { isCurrentSubscription,validateSubscription } from './subscriptionSession'
 import { useChatStore } from '@/stores/chatStore'
 import { useEditorStore } from '@/stores/editorStore'
 import { isSameFilePath } from '@/services/pathIdentity'
@@ -34,9 +35,10 @@ export async function applyInlineSelectionEditCommand(messageId: string): Promis
   flushEditorInput(proposal.tabId)
   const tab = useEditorStore.getState().tabs.find(current => current.id === proposal.tabId && isSameFilePath(current.filePath, proposal.filePath))
   const version = tab && await createExactContentHash(tab.content).catch(() => undefined)
+  if(proposal.subscriptionGeneration && !await validateSubscription(proposal.subscriptionGeneration))return false
   flushEditorInput(proposal.tabId)
   const latest = useChatStore.getState()
-  if (latest.streaming || latest.currentSessionId !== chat.currentSessionId
+  if (!isCurrentSubscription(proposal.subscriptionGeneration) || latest.streaming || latest.currentSessionId !== chat.currentSessionId
     || latest.messages.find(current => current.id === messageId) !== message) return false
   const currentTab = useEditorStore.getState().tabs.find(current => current.id === proposal.tabId)
   if (!tab || version !== proposal.documentVersion || currentTab?.content !== tab.content

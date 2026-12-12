@@ -1,3 +1,4 @@
+import { validateSubscription,isCurrentSubscription } from './subscriptionSession'
 import type { ActionProposal, ChatMessage } from '@/services/ai/types'
 import { useChatStore } from '@/stores/chatStore'
 import { useReadingArtifactsStore } from '@/stores/readingArtifactsStore'
@@ -97,6 +98,7 @@ export async function executeActionProposalCommand(proposal: ActionProposal): Pr
   if (proposal.kind === 'create_markdown_note' || proposal.kind === 'save_reading_artifact') throw new Error('旧保存提案已停用，请使用回复下方的保存按钮。')
   const executor = actionExecutors.get(proposal.kind)
   if (!executor) throw new Error('行动执行器尚未注册')
+  if (proposal.subscriptionGeneration && (!await validateSubscription(proposal.subscriptionGeneration) || !isCurrentSubscription(proposal.subscriptionGeneration))) throw new Error('订阅连接已变化，请重新提出操作。')
   return executor(proposal, findSourceMessage(proposal))
 }
 

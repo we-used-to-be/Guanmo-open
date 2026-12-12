@@ -199,7 +199,7 @@ async function createNativeRequest(input: string | URL | Request, init?: Request
   }
 }
 
-function invokeStream(request: NativeHttpRequest, signal?: AbortSignal): Promise<Response> {
+function invokeStream(request: NativeHttpRequest, signal?: AbortSignal, subscription?: {generation: string; turn: string}): Promise<Response> {
   return new Promise((resolve, reject) => {
     const channel = new Channel<NativeStreamEvent>()
     let controller: ReadableStreamDefaultController<Uint8Array> | null = null
@@ -300,7 +300,7 @@ function invokeStream(request: NativeHttpRequest, signal?: AbortSignal): Promise
       signal?.removeEventListener('abort', abort)
     }
 
-    invoke('external_http_stream', { request, onEvent: channel })
+    invoke(subscription ? 'subscription_stream' : 'external_http_stream', { request, onEvent: channel, ...subscription })
       .then(() => { if (signal?.aborted) cancelNative() })
       .catch(fail)
   })
@@ -390,4 +390,15 @@ export async function listAuthorizedApiOrigins(): Promise<AuthorizedApiOrigin[]>
 export async function revokeApiOrigin(origin: string): Promise<void> {
   if (!isTauri()) throw new UnsupportedCapabilityError('API 地址授权')
   await invoke('revoke_api_origin', { origin })
+}
+
+/** No user-selected origin or authentication headers are accepted for plan use. */
+export function subscriptionInference(generation: string, turn: string, body: string, signal: AbortSignal): Promise<Response> {
+  if (!isTauri()) throw new UnsupportedCapabilityError('ChatGPT 订阅')
+  signal.throwIfAborted()
+  return invokeStream({ requestId: createRequestId(), url: '', method: '', headers: [], body: Array.from(new TextEncoder().encode(body)) }, signal, { generation, turn }).catch(async error=>{
+    // Renewal may have invalidated the grant before a stream could open.
+    await import('./subscriptionSession').then(m=>m.readAuthority()).catch(()=>{})
+    throw error
+  })
 }
