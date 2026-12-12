@@ -10,11 +10,18 @@ use std::{
     path::{Path, PathBuf},
     sync::Mutex,
 };
-use tauri::{ipc::Channel, Manager};
+use tauri::{
+    ipc::{Channel, Response},
+    Manager,
+};
+use tokio::sync::Semaphore;
 
 const MAX_IMAGE_BYTES: usize = 20 * 1024 * 1024;
 const MAX_LOCAL_BACKGROUNDS: usize = 3;
 static LIBRARY_LOCK: Mutex<()> = Mutex::new(());
+// Admit two bursts of three thumbnails plus the selected image. Only two jobs read at once.
+static READ_REQUESTS: Semaphore = Semaphore::const_new(2 * (MAX_LOCAL_BACKGROUNDS + 1));
+static READ_WORKERS: Semaphore = Semaphore::const_new(2);
 
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -142,16 +149,38 @@ pub fn list_reading_backgrounds(app: tauri::AppHandle) -> Result<BackgroundLibra
 }
 
 #[tauri::command]
-pub fn read_reading_background(
+pub async fn read_reading_background(
     app: tauri::AppHandle,
     id: String,
     thumbnail: bool,
-) -> Result<Vec<u8>, String> {
-    let dir = library_dir(&app)?;
-    let path = if official_url(&id).is_some() && !thumbnail {
+) -> Result<Response, String> {
+    background_response(move || read_library_image(&library_dir(&app)?, &id, thumbnail)).await
+}
+
+async fn background_response(
+    read: impl FnOnce() -> Result<Vec<u8>, String> + Send + 'static,
+) -> Result<Response, String> {
+    let request = READ_REQUESTS
+        .try_acquire()
+        .map_err(|_| "background read queue full")?;
+    let worker = READ_WORKERS
+        .acquire()
+        .await
+        .map_err(|_| "background reader closed")?;
+    tauri::async_runtime::spawn_blocking(move || {
+        // Dropping the waiter cannot cancel a running filesystem call or free its slot.
+        let _permits = (request, worker);
+        read().map(Response::new)
+    })
+    .await
+    .map_err(|_| "background read failed")?
+}
+
+fn read_library_image(dir: &Path, id: &str, thumbnail: bool) -> Result<Vec<u8>, String> {
+    let path = if official_url(id).is_some() && !thumbnail {
         dir.join(format!("{id}.png"))
     } else {
-        let item = read_local_index(&dir)?
+        let item = read_local_index(dir)?
             .into_iter()
             .find(|item| item.id == id)
             .ok_or("background not found")?;
@@ -161,14 +190,16 @@ pub fn read_reading_background(
             dir.join(format!("{}.{}", item.id, item.extension))
         }
     };
-    if let Some(expected_size) = official_size(&id) {
-        if !thumbnail && path.metadata().map(|metadata| metadata.len()).ok() != Some(expected_size)
-        {
-            return Err("official background needs download".into());
-        }
+    let expected = official_size(id);
+    if expected.is_some() && path.metadata().map(|metadata| metadata.len()).ok() != expected {
+        return Err("official background needs download".into());
     }
     let file = fs::File::open(path).map_err(|err| err.to_string())?;
-    crate::read_bytes_with_limit(file, MAX_IMAGE_BYTES as u64)
+    let bytes = crate::read_bytes_with_limit(file, MAX_IMAGE_BYTES as u64)?;
+    if expected.is_some_and(|size| bytes.len() as u64 != size) {
+        return Err("official background needs download".into());
+    }
+    Ok(bytes)
 }
 
 #[tauri::command]
@@ -348,6 +379,107 @@ mod tests {
         assert!(!valid_local_id("../outside"));
         assert!(!valid_extension("../png"));
         assert!(official_url("../outside").is_none());
+    }
+
+    #[test]
+    fn library_reads_require_registration_and_enforce_size_limits() {
+        let dir = std::env::temp_dir().join(format!(
+            "guanmo-background-read-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir(&dir).unwrap();
+        let id = "00000000-0000-0000-0000-000000000001";
+        let path = dir.join(format!("{id}.png"));
+        let thumbnail = [0xff, 0xd8, 0xff];
+        fs::write(dir.join(format!("{id}-thumb.jpg")), thumbnail).unwrap();
+        fs::write(&path, [0x89]).unwrap();
+        assert!(read_library_image(&dir, "../outside", false).is_err());
+        assert!(read_library_image(&dir, id, false).is_err());
+        assert!(read_library_image(&dir, id, true).is_err());
+        let item = LocalBackground {
+            id: id.into(),
+            label: "匿名".into(),
+            extension: "png".into(),
+        };
+        write_local_index(&dir, &[item]).unwrap();
+        assert_eq!(read_library_image(&dir, id, true).unwrap(), thumbnail);
+        for size in [1 << 20, 8 << 20, MAX_IMAGE_BYTES] {
+            let expected = vec![0xab; size];
+            fs::write(&path, &expected).unwrap();
+            assert_eq!(read_library_image(&dir, id, false).unwrap(), expected);
+        }
+        fs::OpenOptions::new()
+            .append(true)
+            .open(path)
+            .unwrap()
+            .write_all(&[1])
+            .unwrap();
+        assert!(read_library_image(&dir, id, false).is_err());
+
+        for (id, size) in [
+            ("snow", 1_967_810),
+            ("sea", 1_851_369),
+            ("stars", 2_089_812),
+        ] {
+            let path = dir.join(format!("{id}.png"));
+            fs::write(&path, [0x89]).unwrap();
+            assert!(read_library_image(&dir, id, false).is_err());
+            fs::write(&path, vec![0x89; size]).unwrap();
+            assert_eq!(read_library_image(&dir, id, false).unwrap().len(), size);
+            assert!(read_library_image(&dir, id, true).is_err());
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn raw_reads_queue_a_gallery_and_keep_permits_until_blocking_work_finishes() {
+        use tauri::ipc::{InvokeResponseBody, IpcResponse};
+        use tokio::sync::oneshot;
+
+        // Hold one slot and cancel the caller of a second, still-blocked read.
+        let held = READ_WORKERS.try_acquire().unwrap();
+        let (started, ready) = oneshot::channel();
+        let (resume, paused) = std::sync::mpsc::channel();
+        let caller = tokio::spawn(background_response(move || {
+            started.send(()).unwrap();
+            paused
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .unwrap();
+            Ok(vec![0])
+        }));
+        ready.await.unwrap();
+        caller.abort();
+        assert!(matches!(caller.await, Err(e) if e.is_cancelled()));
+        assert_eq!(READ_WORKERS.available_permits(), 0);
+
+        let mut gallery = Vec::new();
+        for n in 0..4 {
+            let mut pending = Box::pin(background_response(move || Ok(vec![n, 0, 255])));
+            assert!(futures_util::poll!(&mut pending).is_pending());
+            gallery.push(pending);
+        }
+        let queued = READ_REQUESTS.try_acquire_many(3).unwrap();
+        assert!(
+            matches!(background_response(|| Ok(vec![])).await, Err(e) if e == "background read queue full")
+        );
+        drop(queued);
+        resume.send(()).unwrap();
+        drop(held);
+        for (n, response) in gallery.into_iter().enumerate() {
+            match response.await.unwrap().body().unwrap() {
+                InvokeResponseBody::Raw(bytes) => assert_eq!(bytes, [n as u8, 0, 255]),
+                InvokeResponseBody::Json(_) => panic!("expected raw IPC bytes"),
+            }
+        }
+        assert!(background_response(|| Err("read failed".into()))
+            .await
+            .is_err());
+        let _all = READ_REQUESTS.acquire_many(8).await.unwrap();
+        assert_eq!(READ_WORKERS.available_permits(), 2);
     }
 
     #[test]
