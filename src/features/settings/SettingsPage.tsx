@@ -9,6 +9,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useS
 import { Button, Collapse, Divider, Footer, Icon, Input, Modal, Select, Switch, Tabs } from 'animal-island-ui'
 import appIcon from '@/assets/icon-settings.png'
 
+const SubscriptionSettings = lazy(() => import('./SubscriptionSettings').then(m => ({ default: m.SubscriptionSettings })))
 const MemoryExtractionStatus = import.meta.env.DEV ? lazy(() => import('./MemoryExtractionStatus').then((module) => ({ default: module.MemoryExtractionStatus }))) : null
 const MemoryExtractionSimulator = import.meta.env.DEV ? lazy(() => import('./MemoryExtractionSimulator').then((module) => ({ default: module.MemoryExtractionSimulator }))) : null
 
@@ -799,6 +800,7 @@ function AiSettings({ onOpenKnowledgeManager }: { onOpenKnowledgeManager: () => 
         </Button>
       </SettingField>
 
+      {isTauri() && /Windows/i.test(navigator.userAgent) && <Suspense fallback={null}><SubscriptionSettings /></Suspense>}
       <SectionTitle>对话 API 配置</SectionTitle>
       <SettingField label="协议类型">
         <Select
