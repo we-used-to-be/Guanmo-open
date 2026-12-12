@@ -65,3 +65,8 @@ export async function revokeApiOrigin(_origin: string): Promise<never> {
 export async function externalApiFetch(): Promise<never> {
   throw new UnsupportedCapabilityError('桌面安全配置请求')
 }
+
+/** The desktop subscription never falls back to a browser request. */
+export async function subscriptionInference(): Promise<never> {
+  throw new UnsupportedCapabilityError('ChatGPT 订阅')
+}
