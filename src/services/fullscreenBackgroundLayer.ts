@@ -185,13 +185,16 @@ export async function updateFullscreenBackground(selection: BackgroundSelection)
     const id = selection.scene.startsWith('local:') ? selection.scene.slice(6) : selection.scene
     const bytes = selection.scene === 'custom' && selection.path
       ? await readBinaryFile(selection.path, { maxBytes: 20 * 1024 * 1024 })
-      : new Uint8Array(await readReadingBackground(id))
+      : await readReadingBackground(id)
     if (request !== revision) return
     if (bytes.byteLength > 20 * 1024 * 1024) throw new Error('图片超过 20 MB')
+    const first = bytes instanceof ArrayBuffer ? new Uint8Array(bytes)[0] : bytes[0]
     const extension = selection.scene === 'custom' ? selection.path?.split('.').pop()?.toLowerCase()
-      : bytes[0] === 0xff ? 'jpg' : bytes[0] === 0x47 ? 'gif' : bytes[0] === 0x52 ? 'webp' : bytes[0] === 0x42 ? 'bmp' : 'png'
+      : first === 0xff ? 'jpg' : first === 0x47 ? 'gif' : first === 0x52 ? 'webp' : first === 0x42 ? 'bmp' : 'png'
     const mime = extension === 'jpg' ? 'image/jpeg' : `image/${extension}`
-    const url = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: mime }))
+    // Keep a library buffer intact; a legacy custom view may span only part of its buffer.
+    const part = bytes instanceof ArrayBuffer ? bytes : new Uint8Array(bytes)
+    const url = URL.createObjectURL(new Blob([part], { type: mime }))
     try {
       const image = new Image()
       image.src = url

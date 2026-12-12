@@ -140,9 +140,9 @@ export async function saveFileAs(content: string): Promise<FileHandle | null> {
   return { ...target, content }
 }
 
-export async function listDirectory(dirPath: string, includeFileIdentity = false): Promise<DirEntry[]> {
+export async function listDirectory(dirPath: string, includeFileIdentity = false, includeChildPrefix = false): Promise<DirEntry[]> {
   if (isTauri()) {
-    return readDir(dirPath, includeFileIdentity)
+    return readDir(dirPath, includeFileIdentity, includeChildPrefix)
   }
   if (!supportsBrowserFileSystem()) throw new Error('当前浏览器不支持目录浏览')
   return listBrowserDirectory(dirPath)
