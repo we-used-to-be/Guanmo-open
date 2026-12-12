@@ -34,6 +34,9 @@ tokio-util = "0.7"
 url = "2"
 sqlx = { version = "0.8.6", default-features = false, features = ["runtime-tokio", "sqlite"] }
 sha2 = "0.10.9"
+base64 = "0.22.1"
+ring = "0.17.14"
+uuid = { version = "1.18.1", features = ["v4"] }
 tauri-plugin-notification = "2.3.3"
 # 2.5.x 要求 tauri 2.12+，会连带升级 Tauri 框架；补丁版本固定在 2.4.x。
 tauri-plugin-window-state = "~2.4.1"

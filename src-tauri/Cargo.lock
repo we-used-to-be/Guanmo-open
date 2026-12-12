@@ -1668,8 +1668,10 @@ dependencies = [
 name = "guanmo"
 version = "1.13.1"
 dependencies = [
+ "base64 0.22.1",
  "futures-util",
  "reqwest 0.12.28",
+ "ring",
  "serde",
  "serde_json",
  "sha2",
@@ -1687,6 +1689,7 @@ dependencies = [
  "tokio",
  "tokio-util",
  "url",
+ "uuid",
  "windows 0.61.3",
  "windows-registry",
  "windows-sys 0.60.2",
