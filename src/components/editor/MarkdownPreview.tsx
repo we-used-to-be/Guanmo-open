@@ -1993,7 +1993,7 @@ export const MarkdownPreview = memo(forwardRef(function MarkdownPreview({
       return
     }
     setScrollState((state) => ({ ...state }))
-  }, [estimateBlockHeight, measurementRevision, model, visible.startIndex, visible.endIndex, scrollState.viewportWidth])
+  }, [estimateBlockHeight, measurementRevision, model, visible.startIndex, visible.endIndex, scrollState.viewportWidth, themeId])
 
   // 未挂载搜索目标的单次幂等校正：目标块进入虚拟窗口后，优先按真实 DOM Range
   // 对齐关键词；无精确标注时退回块顶部，不重新计算全文估算位置。
@@ -2834,7 +2834,7 @@ export const MarkdownPreview = memo(forwardRef(function MarkdownPreview({
             const line = getNodeStartLine(node, base)
             const id = line ? `heading-${line}` : createHeadingId(getText(children), headingIds)
             return (
-              <h2 id={id} data-heading-id={id} data-md-line={line} onClick={() => handleHeadingClick(line, onHeadingClick)} className="scroll-mt-6 font-bold mt-8 mb-4 text-gm-text" style={{ fontSize: '1.5em' }}>
+              <h2 id={id} data-heading-id={id} data-md-line={line} onClick={() => handleHeadingClick(line, onHeadingClick)} className="relative scroll-mt-6 font-bold mt-8 mb-4 text-gm-text" style={{ fontSize: '1.5em', paddingInlineStart: '0.55em' }}>
                 {children}
               </h2>
             )
@@ -2845,7 +2845,7 @@ export const MarkdownPreview = memo(forwardRef(function MarkdownPreview({
             const line = getNodeStartLine(node, base)
             const id = line ? `heading-${line}` : createHeadingId(getText(children), headingIds)
             return (
-              <h3 id={id} data-heading-id={id} data-md-line={line} onClick={() => handleHeadingClick(line, onHeadingClick)} className="scroll-mt-6 font-bold mt-6 mb-3 text-gm-text" style={{ fontSize: '1.25em' }}>
+              <h3 id={id} data-heading-id={id} data-md-line={line} onClick={() => handleHeadingClick(line, onHeadingClick)} className="scroll-mt-6 font-semibold mt-7 mb-2 text-gm-text" style={{ fontSize: '1.25em' }}>
                 {children}
               </h3>
             )
@@ -2861,6 +2861,12 @@ export const MarkdownPreview = memo(forwardRef(function MarkdownPreview({
               </h4>
             )
           },
+          h5: ({ node: _node, className, ...props }) => (
+            <h5 {...props} className={`mt-4 mb-2 font-semibold text-gm-text ${className ?? ''}`} />
+          ),
+          h6: ({ node: _node, className, ...props }) => (
+            <h6 {...props} className={`mt-4 mb-2 font-semibold text-gm-text-secondary ${className ?? ''}`} style={{ fontSize: '0.95em', ...props.style }} />
+          ),
           p: ({ children, node, ...props }) => {
             // eslint-disable-next-line react-hooks/rules-of-hooks
             const base = useBlockLineBase()
@@ -2912,7 +2918,14 @@ export const MarkdownPreview = memo(forwardRef(function MarkdownPreview({
               )
             }
             return (
-              <code className="text-gm-accent" style={{ fontSize: 'inherit', lineHeight: 'inherit', fontFamily: 'inherit' }}>
+              <code
+                className="text-gm-accent"
+                style={{
+                  fontSize: 'inherit', lineHeight: 'inherit', fontFamily: 'inherit',
+                  padding: '0.08em 0.28em', borderRadius: 'var(--gm-radius-compact)',
+                  background: 'color-mix(in srgb, currentColor 8%, transparent)',
+                }}
+              >
                 {children}
               </code>
             )
@@ -3516,11 +3529,14 @@ function CodeBlock({
     }
   }
 
+  const plainText = /^(?:text|plaintext)$/i.test(language ?? '')
   const copyButton = (
     <button
       type="button"
       onClick={() => void handleCopy()}
-      className="flex h-6 min-w-6 items-center justify-center border-0 bg-transparent px-1.5 text-micro text-gm-text-tertiary opacity-0 shadow-none transition-opacity hover:text-gm-primary group-hover:opacity-100 focus-visible:opacity-100"
+      className={`flex items-center justify-center border-0 bg-transparent text-micro shadow-none transition-opacity hover:text-gm-primary opacity-0 group-hover:opacity-100 focus-visible:opacity-100 ${plainText
+        ? 'mt-1 mr-1 h-10 w-10 shrink-0 text-gm-text-secondary'
+        : 'h-6 min-w-6 px-1.5 text-gm-text-tertiary'}`}
       title={language ? `复制 ${language} 代码` : '复制代码'}
     >
       {copied ? '已复制' : (
@@ -3533,8 +3549,14 @@ function CodeBlock({
   )
 
   return (
-    <div className="group gm-code-block relative my-4 rounded-lg border border-gm-border overflow-hidden" data-md-line={startLine} data-md-end-line={endLine}>
-      {language ? (
+    <div
+      className="group gm-code-block relative my-4 rounded-lg border border-gm-border overflow-hidden"
+      data-md-line={startLine}
+      data-md-end-line={endLine}
+      style={plainText ? { display: 'flex', flexDirection: 'row-reverse' } : undefined}
+    >
+      {/* Keep the plain-text action first in the tab order, outside the horizontal scroller. */}
+      {plainText ? copyButton : language ? (
         <div className="flex items-center justify-between border-b border-gm-border px-4 py-1.5 text-micro text-gm-text-secondary font-mono">
           <span>{language}</span>
           {copyButton}
@@ -3542,7 +3564,7 @@ function CodeBlock({
       ) : (
         <div className="absolute right-3 top-1 z-10">{copyButton}</div>
       )}
-      <div style={{ fontSize }}>
+      <div className={plainText ? 'min-w-0 flex-1' : undefined} style={{ fontSize }}>
         {children}
       </div>
     </div>
