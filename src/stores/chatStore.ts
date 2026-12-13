@@ -487,6 +487,8 @@ export const useChatStore = create<ChatState>((set, get) => ({
 
     const rows = await loadRecentConversationTurns(state.historyOffset, HISTORY_QA_GROUP_SIZE)
 
+    if (get().currentSessionId !== state.currentSessionId || get().historyOffset !== state.historyOffset) return
+
     if (rows.length === 0) {
       set({ hasMoreHistory: false })
       return
@@ -494,14 +496,23 @@ export const useChatStore = create<ChatState>((set, get) => ({
 
     const historyMessages = await buildCompleteQaMessages(rows)
     const loadedTurnCount = historyMessages.length / 2
-    set((s) => ({
-      messages: [
-        ...historyMessages.filter((msg) => !s.messages.some((current) => current.id === msg.id)),
-        ...s.messages,
-      ],
-      historyOffset: s.historyOffset + loadedTurnCount,
-      hasMoreHistory: loadedTurnCount === HISTORY_QA_GROUP_SIZE,
-    }))
+    set((s) => {
+      if (s.currentSessionId !== state.currentSessionId || s.historyOffset !== state.historyOffset) return s
+      const seen = new Set(s.messages.map((message) => message.id))
+      const uniqueHistory = historyMessages.filter((message) => {
+        if (seen.has(message.id)) return false
+        seen.add(message.id)
+        return true
+      })
+      return {
+        messages: [
+          ...uniqueHistory,
+          ...s.messages,
+        ],
+        historyOffset: s.historyOffset + loadedTurnCount,
+        hasMoreHistory: loadedTurnCount === HISTORY_QA_GROUP_SIZE,
+      }
+    })
   },
 }))
 

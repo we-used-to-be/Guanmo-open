@@ -1165,33 +1165,31 @@ export async function importBackupPayload(payload: BackupPayload): Promise<{ ses
  */
 export async function loadRecentChatTurns(offset: number, limit: number): Promise<Array<ChatMessageRow & { session_title: string }>> {
   if (!isDatabaseReady()) return []
+  // A negative LIMIT means "unlimited" in SQLite.
+  if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit <= 0) return []
   const db = getDatabase()
-  const rows = await db.select<ChatMessageRow>('SELECT *, rowid AS message_order FROM chat_messages')
-  const sessions = await db.select<ChatSessionRow>('SELECT * FROM chat_sessions')
-  const sessionTitles = new Map(sessions.map((session) => [session.id, session.title]))
-  const rowsById = new Map(rows.map((row) => [row.id, row]))
-  const turns = rows
-    .filter((row) => row.role === 'assistant' && row.parent_id)
-    .flatMap((assistant) => {
-      const user = rowsById.get(assistant.parent_id!)
-      if (!user || user.role !== 'user' || user.session_id !== assistant.session_id) return []
-      return [{ user, assistant }]
-    })
-    .sort((a, b) => {
-      if (b.assistant.created_at !== a.assistant.created_at) {
-        return b.assistant.created_at - a.assistant.created_at
-      }
-      if ((b.assistant.message_order ?? 0) !== (a.assistant.message_order ?? 0)) {
-        return (b.assistant.message_order ?? 0) - (a.assistant.message_order ?? 0)
-      }
-      return b.assistant.id.localeCompare(a.assistant.id)
-    })
-    .slice(offset, offset + limit)
-
-  return turns.flatMap(({ user, assistant }) => [user, assistant].map((row) => ({
-    ...row,
-    session_title: sessionTitles.get(row.session_id) || '历史对话',
-  })))
+  // Page lightweight pairs first. The assistant rowid is unique, even for equal timestamps.
+  // UNION ALL preserves the parent once per reply when a question has multiple answers.
+  return db.select<ChatMessageRow & { session_title: string }>(
+    `WITH turns AS (
+       SELECT a.created_at, a.rowid AS assistant_row, u.rowid AS user_row
+       FROM chat_messages a
+       JOIN chat_messages u ON u.id = a.parent_id AND u.session_id = a.session_id AND u.role = 'user'
+       WHERE a.role = 'assistant' AND a.parent_id IS NOT NULL AND a.parent_id <> ''
+       ORDER BY a.created_at DESC, a.rowid DESC
+       LIMIT $1 OFFSET $2
+     ), page_rows AS (
+       SELECT created_at, assistant_row, user_row AS message_row, 0 AS position FROM turns
+       UNION ALL
+       SELECT created_at, assistant_row, assistant_row, 1 FROM turns
+     )
+     SELECT m.*, m.rowid AS message_order, COALESCE(NULLIF(s.title, ''), '历史对话') AS session_title
+     FROM page_rows p
+     JOIN chat_messages m ON m.rowid = p.message_row
+     LEFT JOIN chat_sessions s ON s.id = m.session_id
+     ORDER BY p.created_at DESC, p.assistant_row DESC, p.position ASC`,
+    [limit, offset]
+  )
 }
 
 /**
