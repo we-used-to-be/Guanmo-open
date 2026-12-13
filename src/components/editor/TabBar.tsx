@@ -2,6 +2,7 @@ import { useState, useRef, useCallback, useEffect } from 'react'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
 import { invoke } from '@tauri-apps/api/core'
 import { useEditorStore, type Tab } from '@/stores/editorStore'
+import { useSettingsStore } from '@/stores/settingsStore'
 import { exportMarkdownAsHtml, exportMarkdownAsPdf } from '@/services/markdownExport'
 import { isSameFilePath } from '@/services/pathIdentity'
 import { addFileContextTag, summarizeFileWithAi } from '@/services/aiContext'
@@ -37,6 +38,8 @@ export function TabBar({ onOpenSettings }: TabBarProps) {
   const reorderTabs = useEditorStore((s) => s.reorderTabs)
   const viewMode = useEditorStore((s) => s.viewMode)
   const setViewMode = useEditorStore((s) => s.setViewMode)
+  const singlePreviewWidth = useSettingsStore((s) => s.editor.singlePreviewWidth)
+  const updateEditorSettings = useSettingsStore((s) => s.updateEditorSettings)
   const rightPaneTabId = useEditorStore((s) => s.rightPaneTabId)
   const setRightPaneTabId = useEditorStore((s) => s.setRightPaneTabId)
   const favorites = useEditorStore((s) => s.favorites)
@@ -590,6 +593,24 @@ export function TabBar({ onOpenSettings }: TabBarProps) {
             Diff 对比
           </ContextMenuItem>
           <ContextMenuSeparator />
+          {viewMode === 'preview' && (
+            <>
+              <ContextMenuGroupTitle>单栏预览宽度</ContextMenuGroupTitle>
+              <ContextMenuItem role="menuitemradio" selected={singlePreviewWidth === 'reading'} onClick={() => {
+                updateEditorSettings({ singlePreviewWidth: 'reading' })
+                setMoreMenu(null)
+              }}>
+                适合阅读
+              </ContextMenuItem>
+              <ContextMenuItem role="menuitemradio" selected={singlePreviewWidth === 'fill'} onClick={() => {
+                updateEditorSettings({ singlePreviewWidth: 'fill' })
+                setMoreMenu(null)
+              }}>
+                铺满窗口
+              </ContextMenuItem>
+              <ContextMenuSeparator />
+            </>
+          )}
           {showRefresh && <>
             <ContextMenuGroupTitle>其他</ContextMenuGroupTitle>
             <ContextMenuItem onClick={requestRefresh} disabled={!activeFilePath}>

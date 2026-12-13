@@ -1325,6 +1325,15 @@ function EditorSettings() {
           onChange={(v) => updateEditorSettings({ tabSize: parseInt(v) })}
         />
       </SettingField>
+      <SettingField label="单栏预览宽度">
+        <SegmentedTabs
+          ariaLabel="单栏预览宽度"
+          className="w-[168px]"
+          items={[{ value: 'reading', label: '适合阅读' }, { value: 'fill', label: '铺满窗口' }]}
+          value={editor.singlePreviewWidth}
+          onChange={(singlePreviewWidth) => updateEditorSettings({ singlePreviewWidth })}
+        />
+      </SettingField>
       <Sep />
       <SectionTitle>行为</SectionTitle>
       <SettingField label="目录样式">

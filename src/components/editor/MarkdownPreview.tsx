@@ -144,6 +144,10 @@ function normalizeMeasuredBlockHeight(height: number): number {
   return Math.round(height * deviceScale) / deviceScale
 }
 
+function getPreviewViewportWidth(container: HTMLElement, root: HTMLElement | null): number {
+  return (container.hasAttribute('data-preview-single') && root?.clientWidth) || container.clientWidth
+}
+
 /** 最近一次鼠标按下的预览实例（Ctrl+A / Ctrl+C 仅作用于该实例） */
 let activePreviewRoot: HTMLElement | null = null
 const DRAG_AUTOSCROLL_EDGE = 48
@@ -830,7 +834,7 @@ export const MarkdownPreview = memo(forwardRef(function MarkdownPreview({
       const nextState = {
         scrollTop: container.scrollTop,
         viewportHeight: container.clientHeight || scrollStateRef.current.viewportHeight,
-        viewportWidth: container.clientWidth,
+        viewportWidth: getPreviewViewportWidth(container, rootRef.current),
       }
       scrollStateRef.current = nextState
       setScrollState(nextState)
@@ -1368,13 +1372,15 @@ export const MarkdownPreview = memo(forwardRef(function MarkdownPreview({
         }
         userScroll.activeUntil = now + USER_SCROLL_ACTIVITY_MS
       }
-      const nextState = { scrollTop: el.scrollTop, viewportHeight: el.clientHeight, viewportWidth: el.clientWidth }
+      const viewportWidth = getPreviewViewportWidth(el, rootRef.current)
+      const nextState = { scrollTop: el.scrollTop, viewportHeight: el.clientHeight, viewportWidth }
       const currentWidth = scrollStateRef.current.viewportWidth
-      if (resizeInProgressRef.current && currentWidth === el.clientWidth && el.scrollTop !== previousScrollTop) {
+      if (resizeInProgressRef.current && currentWidth === viewportWidth && el.scrollTop !== previousScrollTop) {
         resizeAnchorRef.current = null
         resizeInProgressRef.current = false
       }
-      if (currentWidth !== 0 && currentWidth !== el.clientWidth) {
+      if (currentWidth !== 0 && currentWidth !== viewportWidth) {
+        pendingObservedHeights.clear()
         cancelProgrammaticScroll()
         resizeInProgressRef.current = true
         if (resizeTimer) clearTimeout(resizeTimer)
@@ -1480,8 +1486,8 @@ export const MarkdownPreview = memo(forwardRef(function MarkdownPreview({
       })
     }
     const blockRo = new ResizeObserver((entries) => {
-      if (scrollStateRef.current.viewportWidth !== 0 && scrollStateRef.current.viewportWidth !== el.clientWidth) {
-        pendingObservedHeights.clear()
+      const currentWidth = scrollStateRef.current.viewportWidth
+      if (currentWidth !== 0 && currentWidth !== getPreviewViewportWidth(el, rootRef.current)) {
         update()
         return
       }
@@ -1989,7 +1995,11 @@ export const MarkdownPreview = memo(forwardRef(function MarkdownPreview({
       if (changedBeforeAnchor && !headingScrollCancelRef.current && !pendingSearchCorrectionRef.current && !userScrollingDown && anchorDelta !== 0) {
         container.scrollTop = Math.max(0, container.scrollTop + anchorDelta)
       }
-      setScrollState({ scrollTop: container.scrollTop, viewportHeight: container.clientHeight, viewportWidth: container.clientWidth })
+      setScrollState({
+        scrollTop: container.scrollTop,
+        viewportHeight: container.clientHeight,
+        viewportWidth: getPreviewViewportWidth(container, rootRef.current),
+      })
       return
     }
     setScrollState((state) => ({ ...state }))

@@ -374,6 +374,15 @@ function WebEditorSettings() {
       <SettingField label="字号"><SettingSlider label="字号" value={editor.fontSize} min={10} max={24} step={1} onChange={(value) => updateEditorSettings({ fontSize: Math.round(value) })} format={(value) => `${value}px`} debounceMs={150} /></SettingField>
       <SettingField label="行高"><SettingSlider label="行高" value={editor.lineHeight} min={1.2} max={2} step={0.05} onChange={(value) => updateEditorSettings({ lineHeight: value })} format={(value) => value.toFixed(2)} debounceMs={150} /></SettingField>
       <SettingField label="Tab 大小"><Select options={[{ key: '2', label: '2 空格' }, { key: '4', label: '4 空格' }]} value={String(editor.tabSize)} onChange={(value) => updateEditorSettings({ tabSize: Number(value) })} /></SettingField>
+      <SettingField label="单栏预览宽度">
+        <SegmentedTabs
+          ariaLabel="单栏预览宽度"
+          className="w-[168px]"
+          items={[{ value: 'reading', label: '适合阅读' }, { value: 'fill', label: '铺满窗口' }]}
+          value={editor.singlePreviewWidth}
+          onChange={(singlePreviewWidth) => updateEditorSettings({ singlePreviewWidth })}
+        />
+      </SettingField>
       <Sep />
       <SectionTitle>行为</SectionTitle>
       <SettingField label="目录样式"><SegmentedTabs ariaLabel="目录样式" className="w-[168px]" items={[{ value: 'list', label: '列表' }, { value: 'overview', label: '浮动目录' }]} value={editor.tocStyle} onChange={(tocStyle) => updateEditorSettings({ tocStyle })} /></SettingField>

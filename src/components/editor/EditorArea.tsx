@@ -164,6 +164,7 @@ export function EditorArea({ databaseReady = true }: EditorAreaProps) {
   const editorLineNumbers = useSettingsStore((s) => s.editor.lineNumbers)
   const syncScroll = useSettingsStore((s) => s.editor.syncScroll)
   const inlinePreviewEdit = useSettingsStore((s) => s.editor.inlinePreviewEdit)
+  const singlePreviewWidth = useSettingsStore((s) => s.editor.singlePreviewWidth)
   const modePerformancePolicy = useSettingsStore((s) => s.editor.modePerformancePolicy)
   const { prewarm: modePrewarm, resource: modeResourcePolicy } = useMemo(
     () => mapPerformancePolicy(modePerformancePolicy),
@@ -1909,7 +1910,7 @@ export function EditorArea({ databaseReady = true }: EditorAreaProps) {
                 ref={leftPreviewRef}
                 data-reading-surface="left" data-reading-tab={activeTab?.id} data-reading-stale={activePreview.pending || activePreview.content !== activeTab?.content}
                 data-product-tour="preview-area"
-                data-preview-single={!isFullscreen && viewMode === 'preview' ? '' : undefined}
+                data-preview-single={!isFullscreen && viewMode === 'preview' ? singlePreviewWidth : undefined}
                 className={`${leftPreviewVisible ? 'min-w-0 flex-1' : 'hidden'} ${viewMode === 'dual-preview' ? 'border-r border-gm-border-subtle' : ''} ${viewMode === 'edit-preview' ? 'gm-preview-heading-clickable' : ''} ${isFullscreen ? 'gm-fullscreen-preview-content py-6' : 'p-6'} ${isFullscreen && viewMode === 'edit-preview' ? 'gm-fullscreen-content-split-right' : isFullscreen && viewMode === 'dual-preview' ? 'gm-fullscreen-content-split-left' : ''} ${fullscreenTocExpanded && viewMode !== 'dual-preview' ? `gm-fullscreen-toc-adjacent ${fullscreenTocWidthClass}` : ''} overflow-y-auto overflow-x-hidden select-text bg-gm-surface relative`}
                 style={{ overflowAnchor: 'none', ...(!isFullscreen && leftPreviewMasked ? { visibility: 'hidden' } : {}) }}
                 data-preview-masked={isFullscreen && leftPreviewMasked ? '' : undefined}

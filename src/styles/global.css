@@ -1764,7 +1764,7 @@ html[data-gm-runtime='web'] .gm-settings-tabs--web > div:nth-child(2) {
 }
 
 /* Center the reading column, not its scroll pane or text. Keep the pane's p-6 on narrow screens. */
-[data-preview-single] > .gm-markdown-preview {
+[data-preview-single='reading'] > .gm-markdown-preview {
   max-width: 58rem;
   margin-inline: auto;
 }

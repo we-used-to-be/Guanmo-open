@@ -34,6 +34,7 @@ export type { NonDarkThemeId, ThemeId }
 
 interface EditorSettings {
   tocStyle: 'list' | 'overview'
+  singlePreviewWidth: 'reading' | 'fill'
   previewScrollDamping: number
   fontSize: number
   lineHeight: number
@@ -156,6 +157,7 @@ function resolveFullscreenBackgroundScene(value: unknown): AppearanceSettings['f
 
 const DEFAULT_EDITOR_SETTINGS: EditorSettings = {
   tocStyle: 'list',
+  singlePreviewWidth: 'reading',
   previewScrollDamping: PREVIEW_SCROLL_DAMPING.default,
   fontSize: 14,
   lineHeight: 1.65,
@@ -565,7 +567,13 @@ export const useSettingsStore = create<SettingsState>()(
               fullscreenContentPadding: legacyFullscreenContentPadding,
               ...cleanSaved
             } = savedEditor as Record<string, unknown>
-            const mergedEditor = { ...current.editor, ...cleanSaved, tocStyle: cleanSaved.tocStyle === 'overview' || cleanSaved.tocStyle === 'wheel' ? 'overview' as const : 'list' as const, previewScrollDamping: normalizePreviewScrollDamping(cleanSaved.previewScrollDamping) }
+            const mergedEditor = {
+              ...current.editor,
+              ...cleanSaved,
+              tocStyle: cleanSaved.tocStyle === 'overview' || cleanSaved.tocStyle === 'wheel' ? 'overview' as const : 'list' as const,
+              singlePreviewWidth: cleanSaved.singlePreviewWidth === 'fill' ? 'fill' as const : 'reading' as const,
+              previewScrollDamping: normalizePreviewScrollDamping(cleanSaved.previewScrollDamping),
+            }
             const fullscreenContentPaddingPercent = resolveFullscreenContentPaddingPercent(
               cleanSaved.fullscreenContentPaddingPercent,
               legacyFullscreenContentPadding,

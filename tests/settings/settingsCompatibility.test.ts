@@ -78,6 +78,15 @@ describe('设置兼容', () => {
     expect(restored.getState().editor.previewScrollDamping).toBe(90)
   })
 
+  it('普通单栏预览默认适合阅读，保存的行宽选择可在重新加载后恢复', async () => {
+    const store = await loadSettingsStore({ editor: { fontSize: 18 } })
+    expect(store.getState().editor.singlePreviewWidth).toBe('reading')
+    store.getState().updateEditorSettings({ singlePreviewWidth: 'fill' })
+
+    const restored = await loadSettingsStore(undefined, localStorage.getItem('guanmo-settings')!)
+    expect(restored.getState().editor).toMatchObject({ singlePreviewWidth: 'fill', fontSize: 18 })
+  })
+
   it('将旧版全屏像素边距迁移为百分比', async () => {
     const store = await loadSettingsStore({ editor: { fullscreenContentPadding: 88 } })
     expect(store.getState().editor.fullscreenContentPaddingPercent).toBe(7)

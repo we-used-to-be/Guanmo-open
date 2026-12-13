@@ -167,6 +167,31 @@ describe('MarkdownPreview Front Matter 布局', () => {
     expect(heightReads.get('frontmatter')).toBeGreaterThan(readsAtFullWidth)
   })
 
+  it('普通单栏正文变宽而滚动容器宽度不变时重新测量并保持顶部块', () => {
+    let contentWidth = 928
+    const host = createPreviewHost(() => 1400)
+    host.dataset.previewSingle = 'reading'
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.classList.contains('gm-markdown-preview') ? contentWidth : 0
+    })
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const height = this.dataset.mdBlockIndex === '0' ? (contentWidth === 928 ? 128 : 64) : 32
+      return rect(contentWidth, height)
+    })
+    render(<MarkdownPreview content={'长段落\n\n下一段'} />, { container: host })
+    const first = host.querySelector<HTMLElement>('[data-md-block-index="0"]')!
+    const second = host.querySelector<HTMLElement>('[data-md-block-index="1"]')!
+    expect(second.style.top).toBe('128px')
+    host.scrollTop = 136
+
+    host.dataset.previewSingle = 'fill'
+    contentWidth = 1352
+    TestResizeObserver.instances.find((observer) => observer.targets.has(first))!.trigger()
+
+    expect(second.style.top).toBe('64px')
+    expect(host.scrollTop).toBe(72)
+  })
+
   it('宽度变化后保持原顶部块及其块内偏移', () => {
     let viewportWidth = 600
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
