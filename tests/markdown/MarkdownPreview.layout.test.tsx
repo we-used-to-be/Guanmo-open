@@ -1,6 +1,7 @@
 import { act, render } from '@testing-library/react'
 import { createRef, Profiler } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { useSettingsStore } from '@/stores/settingsStore'
 import { MarkdownPreview } from '@/components/editor/MarkdownPreview'
 import type { MarkdownPreviewHandle } from '@/components/editor/markdownPreviewTypes'
 
@@ -104,6 +105,26 @@ describe('MarkdownPreview Front Matter 布局', () => {
       ['10', '10'],
     ])
     expect(Number.parseFloat(blocks[1].style.top)).toBeGreaterThan(0)
+  })
+
+  it('切换主题时即使尺寸未变也保留折行段落实测高度', () => {
+    const host = createPreviewHost(() => 706)
+    const appearance = useSettingsStore.getState().appearance
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      return rect(706, this.dataset.mdBlockIndex === '0' ? 132 : 33)
+    })
+    const content = ['`' + 'LongName'.repeat(16) + '`', '下一段'].join('\n\n')
+    render(<MarkdownPreview content={content} />, { container: host })
+    const nextTop = () => host.querySelector<HTMLElement>('[data-md-block-index="1"]')?.style.top
+    expect(nextTop()).toBe('132px')
+    try {
+      const themeId = appearance.themeId === 'dark' ? 'light' : 'dark'
+      act(() => { useSettingsStore.setState({ appearance: { ...appearance, themeId } }) })
+      expect(nextTop()).toBe('132px')
+    } finally {
+      act(() => { useSettingsStore.setState({ appearance }) })
+    }
+    expect(nextTop()).toBe('132px')
   })
 
   it('宽度连续变化时在布局阶段重新测量已挂载块', () => {

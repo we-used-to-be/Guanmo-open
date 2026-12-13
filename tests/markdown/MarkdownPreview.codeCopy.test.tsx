@@ -15,20 +15,41 @@ afterEach(() => {
 })
 
 describe('MarkdownPreview 代码块复制', () => {
-  it.each(['c++', 'c#', 'text', 'http'])('显示标准围栏 %s 的完整语言名并复制内容', (language) => {
+  it.each(['c++', 'c#', 'http', 'typescript'])('显示标准围栏 %s 的完整语言名并复制内容', (language) => {
     const writeText = vi.fn().mockResolvedValue(undefined)
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
     const content = `\`\`\`${language}\nexample\n\`\`\``
     render(<MarkdownPreview content={content} />)
+    expect(screen.getByText(language)).toBeInTheDocument()
+    expect(screen.getByTitle(`复制 ${language} 代码`)).toHaveClass('opacity-0')
     fireEvent.click(screen.getByTitle(`复制 ${language} 代码`))
     expect(writeText).toHaveBeenCalledWith('example')
+  })
+  it.each(['text', 'plaintext', 'PlainText'])('%s 无标题栏，复制按钮在悬停或键盘聚焦时显示且独立于滚动区，保留源码及行内代码边界', async (language) => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+    const content = ['行内 `value`', '', '```' + language, '  first', 'second', '```'].join('\n')
+    const { container } = render(<MarkdownPreview content={content} />)
+    expect(screen.queryByText(language)).toBeNull()
+    expect(container.querySelector('p code')).toHaveTextContent('value')
+    expect(container.querySelector('p code')).toHaveStyle({ borderRadius: 'var(--gm-radius-compact)' })
+    expect(container.querySelector('pre code')).not.toHaveStyle({ borderRadius: 'var(--gm-radius-compact)' })
+    const button = screen.getByRole('button', { name: `复制 ${language} 代码` })
+    expect(button.tabIndex).toBe(0)
+    expect(button).toHaveClass('opacity-0', 'group-hover:opacity-100', 'focus-visible:opacity-100')
+    expect(button.parentElement).toHaveClass('group')
+    expect(button.parentElement).toBe(container.querySelector('.gm-code-block'))
+    expect(button.parentElement).toHaveStyle({ display: 'flex', flexDirection: 'row-reverse' })
+    fireEvent.click(button)
+    expect(writeText).toHaveBeenCalledWith('  first\nsecond')
+    expect(await screen.findByText('已复制')).toBe(button)
   })
   it.each(['Patch', 'js', 'text', 'http'])('保留围栏外的 %s 正文和独立源码映射', (label) => {
     const fence = '```\nexample content\n```'
     const content = `${label}\n\n${fence}`
     render(<MarkdownPreview content={content} />)
     expect(screen.getByText(label).closest('p')).not.toBeNull()
-    expect(screen.getByTitle('复制代码')).toBeInTheDocument()
+    expect(screen.getByTitle('复制代码')).toHaveClass('opacity-0')
     const model = createMarkdownPreviewModel(content)
     expect(model.blocks.map((block) => block.rawSource)).toEqual([label, fence])
     expect(model.blocks.map((block) => block.textSegments.map((segment) => segment.text).join(''))).toEqual([label, 'example content'])
