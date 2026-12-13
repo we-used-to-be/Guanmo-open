@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const adapter = vi.hoisted(() => ({ execute: vi.fn(), select: vi.fn(), ready: vi.fn() }))
 vi.mock('@/services/database/db', () => ({ isDatabaseReady: adapter.ready, getDatabase: () => adapter }))
-import { acquireMemoryWindow, countPendingMemoryWindowSources, deferMemoryWindow, finishMemoryWindow,
+import { acquireMemoryWindow, countV3RecoveryPage, countPendingMemoryWindowSources, deferMemoryWindow, finishMemoryWindow,
   getMemoryWindowGroupForSource, getMemoryWindowRetryAt, isMemoryWindowLeaseCurrent, reserveMemoryWindowFormatRepair,
   listPendingMemoryWindowGroups, listPendingMemoryWindowGroupsPage } from '@/services/memory/memoryWindowLedger'
 import type { MemoryWindowGroup } from '@/services/memory/memoryWindowLedger'
@@ -274,5 +274,58 @@ describe('durable v3 global window ledger', () => {
     expect(second.nextCursor).toBeNull()
     const total = [...first.groups, ...second.groups].reduce((sum, item) => sum + item.pendingCount, 0)
     expect(total).toBe(513)
+  })
+})
+
+describe('v3 recovery page counts', () => {
+  const item = (sessionId: string, epoch = 0, scopeKey: string | null = null) => ({
+    group: { ...globalGroup, sessionId, epoch, scopeKey }, pendingCount: 1, lastActivityAt: now,
+  })
+  const page = [item('z'), item('z', 1), item('中"\\\n🙂'), item('missing')]
+
+  it('matches existing SQL counts, including rows that cannot independently form a valid group', async () => {
+    const insert = db.prepare('INSERT INTO settings(key,value) VALUES (?,?)')
+    const rows = [
+      {}, { epoch: 1 }, { sessionId: page[2].group.sessionId }, { sessionId: 'other' },
+      { epoch: '0' }, { scopeKey: '' }, { scopeKey: 'project' }, { version: 2 }, { status: 'finished' },
+      { sourceFingerprint: 'bad' }, { scopeKey: undefined }, { epoch: 2 }, { sessionId: 'Z' },
+    ]
+    rows.forEach((fields, i) => insert.run('memory-extraction:v3:intake:' + i, JSON.stringify({
+      version: 3, sessionId: 'z', scopeKey: null, epoch: 0, status: 'pending', sourceId: String(i),
+      sourceFingerprint: 'b'.repeat(64), sequence: i + 1, createdAt: now, ...fields,
+    })))
+    insert.run('memory-extraction:v3:intake:bad', '{')
+    insert.run('memory-extraction:v2:intake:mismatch', JSON.stringify({ version: 3, sessionId: 'z', epoch: 0, status: 'pending' }))
+    const old = await Promise.all(page.map(({ group }) => countPendingMemoryWindowSources(group)))
+    expect(old).toEqual([3, 1, 1, 0])
+    const pending = await listPendingMemoryWindowGroupsPage(3)
+    expect(pending.groups.find(({ group }) => group.sessionId === 'z' && group.epoch === 0 && group.scopeKey === null)?.pendingCount).toBe(1)
+    adapter.select.mockClear()
+    expect(await countV3RecoveryPage(page)).toEqual(old)
+    expect(adapter.select).toHaveBeenCalledTimes(1)
+    const [sql, params] = adapter.select.mock.calls[0]
+    expect(sql).not.toContain(page[2].group.sessionId)
+    expect(params).toEqual([JSON.stringify(page.map(({ group }) => [group.sessionId, group.epoch]))])
+  })
+
+  it('leaves small, mixed, unsafe and over-budget pages on the old path without issuing a query', async () => {
+    for (const groups of [[], page.slice(0, 1), page.slice(0, 3), [...page, { ...item('old'), group }],
+      [...page, item('p', 0, 'project')], [...page, item('a\0b')], [...page, item('\ud800')], [...page, page[0]],
+      Array.from({ length: 512 }, (_, i) => item('字'.repeat(90) + i)),
+    ]) expect(await countV3RecoveryPage(groups)).toBeNull()
+    expect(adapter.select).not.toHaveBeenCalled()
+  })
+
+  it('falls back only for unavailable json_each; errors and partial malformed responses fail closed', async () => {
+    adapter.select.mockRejectedValueOnce(new Error('no such table: json_each'))
+    expect(await countV3RecoveryPage(page)).toBeNull()
+    adapter.select.mockRejectedValueOnce(new Error('database is locked'))
+    await expect(countV3RecoveryPage(page)).rejects.toThrow('database is locked')
+    const row = { session_id: 'z', epoch: 0, count: 8 }
+    for (const response of [null, undefined, [row, row], [row, null], [{ ...row, epoch: '0' }],
+      [{ ...row, session_id: 'unknown' }], [{ ...row, count: -1 }], [{ ...row, count: 2 ** 53 }]]) {
+      adapter.select.mockResolvedValueOnce(response)
+      await expect(countV3RecoveryPage(page)).rejects.toThrow('invalid_memory_recovery_counts')
+    }
   })
 })
