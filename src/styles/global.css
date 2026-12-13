@@ -1763,6 +1763,12 @@ html[data-gm-runtime='web'] .gm-settings-tabs--web > div:nth-child(2) {
   color: var(--gm-text);
 }
 
+/* Center the reading column, not its scroll pane or text. Keep the pane's p-6 on narrow screens. */
+[data-preview-single] > .gm-markdown-preview {
+  max-width: 58rem;
+  margin-inline: auto;
+}
+
 /* 正文容器接管复制焦点时不绘制整篇外框，内部控件仍保留焦点提示。 */
 .gm-markdown-preview:focus-visible {
   outline: none;
@@ -1853,11 +1859,20 @@ html[data-gm-runtime='web'] .gm-settings-tabs--web > div:nth-child(2) {
   padding-right: max(16px, calc(var(--gm-fullscreen-content-padding-percent, 7%) - var(--gm-markdown-toc-width)));
 }
 
-.gm-markdown-preview h1,
-.gm-markdown-preview h2,
-.gm-markdown-preview h3,
-.gm-markdown-preview h4 {
+.gm-markdown-preview :is(h1, h2, h3, h4) {
   color: var(--gm-markdown-heading);
+}
+
+.gm-markdown-preview h2::before {
+  content: '';
+  position: absolute;
+  inset-inline-start: 0;
+  top: calc(0.5lh - 0.45em);
+  width: 3px;
+  height: 0.9em;
+  background: var(--gm-primary);
+  opacity: 0.55;
+  pointer-events: none;
 }
 
 .gm-tooltip {
@@ -1912,10 +1927,11 @@ html[data-gm-runtime='web'] .gm-settings-tabs--web > div:nth-child(2) {
   color: var(--gm-primary);
 }
 
-.gm-markdown-preview p,
-.gm-markdown-preview li {
+.gm-markdown-preview :is(p, li) {
   color: var(--gm-text);
   white-space: normal;
+  /* Break oversized inline tokens without shrinking nested tables' intrinsic widths. */
+  overflow-wrap: break-word;
 }
 
 .gm-markdown-preview li > p {
@@ -2072,6 +2088,13 @@ html[data-gm-runtime='web'] .gm-settings-tabs--web > div:nth-child(2) {
 .gm-code-block {
   background: var(--gm-code-bg);
   color: var(--gm-code-text);
+}
+
+/* Only plain-text fences place their copy button directly beside the scroller. */
+@media (hover: none) {
+  .gm-code-block > button {
+    opacity: 1;
+  }
 }
 
 .gm-code-block .hljs {
