@@ -1,5 +1,5 @@
 import { motion } from 'motion/react'
-import { useCallback, useLayoutEffect, useRef, type FocusEvent, type ReactNode } from 'react'
+import { useCallback, useLayoutEffect, useRef, useState, type CSSProperties, type FocusEvent, type ReactNode } from 'react'
 import { createMorphingVisibilityMotion, useMorphingMotion, type MorphingContentMotion, type MorphingVisibilityMotion } from '@/components/common/useMorphingMotion'
 import {
   getReadingMarkToolbarLayout,
@@ -57,6 +57,7 @@ export function ReadingMarkToolbarShell({
   renderContent,
 }: ReadingMarkToolbarShellProps) {
   const toolbarRef = useRef<HTMLDivElement | null>(null)
+  const [stableReady, setStableReady] = useState(true)
   const pointerLeaveHandledRef = useRef(false)
   const modeRef = useRef(mode)
   modeRef.current = mode
@@ -72,6 +73,43 @@ export function ReadingMarkToolbarShell({
     { ...previousLayout, left: position.left, top: position.top },
     { ...layout, left: position.left, top: position.top },
   )
+  const folded = getReadingMarkToolbarLayout('colors', false, false, variant)
+  const open = getReadingMarkToolbarLayout('colors', true, false, variant)
+  const foldedPosition = getReadingMarkToolbarPosition(anchor, folded)
+  const openPosition = getReadingMarkToolbarPosition(anchor, open)
+  const leftCut = foldedPosition.left - folded.width / 2 - (openPosition.left - open.width / 2)
+  const topCut = foldedPosition.top - openPosition.top
+  const rightCut = open.width - folded.width - leftCut
+  const bottomCut = open.height - folded.height - topCut
+  const canUseStableColors = mode === 'colors' && !deleteConfirm && !layoutDeleteConfirm
+    && !className?.split(/\s+/).includes('is-conflict')
+    && Math.min(leftCut, topCut, rightCut, bottomCut) >= -0.001
+    && window.innerWidth >= open.width + 16
+  const stableColors = canUseStableColors && stableReady
+  useLayoutEffect(() => {
+    if (!canUseStableColors) setStableReady(false)
+  }, [canUseStableColors])
+  const px = (value: number) => `${Math.max(0, value)}px`
+  const cut = (visible: boolean) => ({
+    '--rm-l': px(visible ? 0 : leftCut), '--rm-r': px(visible ? 0 : rightCut),
+    '--rm-t': px(visible ? 0 : topCut), '--rm-b': px(visible ? 0 : bottomCut),
+  })
+  const frame = {
+    width: open.width, height: open.height, padding: open.padding, borderRadius: open.borderRadius,
+    left: foldedPosition.left, top: foldedPosition.top,
+  }
+  const surface = stableColors ? {
+    initial: { ...frame, ...cut(expanded) },
+    animate: { ...frame, ...cut(expanded) },
+    transition: morphingMotion.surface.transition,
+  } : morphingMotion.surface
+  const stageStyle = stableColors ? {
+    left: foldedPosition.left, top: foldedPosition.top,
+    '--rm-dx': `${openPosition.left - foldedPosition.left}px`,
+    '--rm-dy': `${openPosition.top - foldedPosition.top}px`,
+    '--rm-trigger-x': `${foldedPosition.left - openPosition.left}px`,
+    '--rm-trigger-y': `${foldedPosition.top + folded.height / 2 - openPosition.top - open.height / 2}px`,
+  } as CSSProperties : { left: position.left, top: position.top }
   useLayoutEffect(() => {
     onReducedMotionChange?.(morphingMotion.reducedMotion)
   }, [morphingMotion.reducedMotion, onReducedMotionChange])
@@ -119,6 +157,7 @@ export function ReadingMarkToolbarShell({
 
   const toolbarClassName = [
     'gm-reading-mark-toolbar',
+    stableColors ? 'is-stable-colors' : '',
     annotationHoverOverlay ? 'gm-annotation-hover-overlay' : '',
     mode === 'text' ? 'is-text' : '',
     expanded ? 'is-expanded' : '',
@@ -131,8 +170,11 @@ export function ReadingMarkToolbarShell({
       ref={toolbarRef}
       className={toolbarClassName}
       data-annotation-hover-overlay={annotationHoverOverlay ? 'true' : undefined}
-      style={{ left: position.left, top: position.top }}
-      {...morphingMotion.surface}
+      style={stageStyle}
+      {...surface}
+      onAnimationComplete={() => {
+        if (canUseStableColors && !stableReady) setStableReady(true)
+      }}
       onPointerEnter={handlePointerEnter}
       onPointerLeave={handlePointerLeave}
       onMouseEnter={handleHoverEnter}

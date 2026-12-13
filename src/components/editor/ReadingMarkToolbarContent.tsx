@@ -126,7 +126,7 @@ export function ReadingMarkToolbarContent({
   const previousModeRef = useRef(mode)
   const modeRef = useRef(mode)
   const delayedFocusRef = useRef<number | null>(null)
-  const enteringColors = mode === 'colors' && previousModeRef.current === 'text'
+  const enteringColors = expanded && mode === 'colors' && previousModeRef.current === 'text'
   useLayoutEffect(() => {
     if (enteringColors) {
       const focusColor = () => {
@@ -135,11 +135,14 @@ export function ReadingMarkToolbarContent({
       }
       focusColor()
       if (delayedFocusRef.current !== null) window.clearTimeout(delayedFocusRef.current)
-      delayedFocusRef.current = window.setTimeout(focusColor, 240)
+      delayedFocusRef.current = window.setTimeout(() => {
+        if (document.activeElement === document.body) focusColor()
+      }, 240)
     }
     previousModeRef.current = mode
     modeRef.current = mode
-  }, [colorActionRef, enteringColors, mode])
+    if (!expanded && delayedFocusRef.current !== null) window.clearTimeout(delayedFocusRef.current)
+  }, [colorActionRef, enteringColors, expanded, mode])
   useLayoutEffect(() => () => {
     if (delayedFocusRef.current !== null) window.clearTimeout(delayedFocusRef.current)
   }, [])
@@ -217,6 +220,7 @@ export function ReadingMarkToolbarContent({
           key="color-actions"
           className="gm-reading-mark-toolbar-view"
           {...colorContentMotion}
+          initial={enteringColors ? false : colorContentMotion.initial}
         >
           <motion.button
             type="button"
