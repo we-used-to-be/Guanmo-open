@@ -1909,6 +1909,7 @@ export function EditorArea({ databaseReady = true }: EditorAreaProps) {
                 ref={leftPreviewRef}
                 data-reading-surface="left" data-reading-tab={activeTab?.id} data-reading-stale={activePreview.pending || activePreview.content !== activeTab?.content}
                 data-product-tour="preview-area"
+                data-preview-single={!isFullscreen && viewMode === 'preview' ? '' : undefined}
                 className={`${leftPreviewVisible ? 'min-w-0 flex-1' : 'hidden'} ${viewMode === 'dual-preview' ? 'border-r border-gm-border-subtle' : ''} ${viewMode === 'edit-preview' ? 'gm-preview-heading-clickable' : ''} ${isFullscreen ? 'gm-fullscreen-preview-content py-6' : 'p-6'} ${isFullscreen && viewMode === 'edit-preview' ? 'gm-fullscreen-content-split-right' : isFullscreen && viewMode === 'dual-preview' ? 'gm-fullscreen-content-split-left' : ''} ${fullscreenTocExpanded && viewMode !== 'dual-preview' ? `gm-fullscreen-toc-adjacent ${fullscreenTocWidthClass}` : ''} overflow-y-auto overflow-x-hidden select-text bg-gm-surface relative`}
                 style={{ overflowAnchor: 'none', ...(!isFullscreen && leftPreviewMasked ? { visibility: 'hidden' } : {}) }}
                 data-preview-masked={isFullscreen && leftPreviewMasked ? '' : undefined}
