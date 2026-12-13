@@ -11,7 +11,11 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { cpus, release } from 'node:os'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { normalizeFilePath } from '@/services/pathIdentity'
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
+import { edgeCases, edgeDatabase } from '../tests/rag/fixtures/coldProbeCases'
 import { DB_SCHEMA } from '@/services/database/schema'
 import { loadDocumentByFilePath, loadDocumentIndexMetadata } from '@/services/database/persistence'
 import { chunkMarkdown } from '@/services/rag/chunker'
@@ -28,13 +32,15 @@ const timed = 10
 const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value))
 const digest = (input: string) => createHash('sha256').update(input).digest('hex')
 
-function summarize(rawMs: number[]) {
+export function summarize(rawMs: number[]) {
   const [firstMs, ...samplesMs] = rawMs
   const sorted = samplesMs.slice(warmups).sort((a, b) => a - b)
+  const size = sorted.length
+  assert.ok(size > 0 && sorted.every(Number.isFinite), 'Invalid profile samples')
   return {
     firstMs, warmupMs: samplesMs.slice(0, warmups), samplesMs: samplesMs.slice(warmups),
-    medianMs: (sorted[timed / 2 - 1] + sorted[timed / 2]) / 2,
-    p95Ms: sorted[Math.ceil(0.95 * timed) - 1], maxMs: sorted[timed - 1],
+    medianMs: (sorted[Math.floor((size - 1) / 2)] + sorted[Math.floor(size / 2)]) / 2,
+    p95Ms: sorted[Math.ceil(0.95 * size) - 1], maxMs: sorted[size - 1],
   }
 }
 
@@ -73,16 +79,20 @@ export const getDatabase = () => ({
   },
 })
 
-function seedDatabase(doc: Document, count: number) {
+function seedDatabase(doc: Document, count: number, peer = false) {
   const temp = new DatabaseSync(':memory:')
   db = temp
   temp.exec(DB_SCHEMA)
-  const insert = temp.prepare('INSERT INTO documents(id,file_path,title,content,content_hash,last_modified) VALUES(?,?,?,?,?,?)')
+  const insert = temp.prepare('INSERT INTO documents(id,file_path,title,content,content_hash,last_modified,created_at) VALUES(?,?,?,?,?,?,?)')
   // Extra rows represent unrelated metadata; no unrelated vectors or bodies needed.
   for (let i = 1; i < count; i++) {
-    insert.run(`doc-${i}`, `X:/fixture/${i}.md`, `${i}.md`, '', digest(''), clock)
+    if (peer && i === 1) {
+      insert.run('peer', 'X:/fixture/peer.md', 'peer.md', '', digest(''), clock, clock)
+      continue
+    }
+    insert.run(`doc-${i}`, `X:/fixture/${i}.md`, `${i}.md`, '', digest(''), clock, clock)
   }
-  insert.run(doc.id, doc.filePath, doc.title, doc.content, doc.contentHash!, doc.lastModified)
+  insert.run(doc.id, doc.filePath, doc.title, doc.content, doc.contentHash!, doc.lastModified, clock)
   const chunk = temp.prepare(`INSERT INTO chunks
     (id,document_id,content,content_hash,chunk_index,start_line,end_line,title_path,heading,source_type,created_at,updated_at)
     VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`)
@@ -193,6 +203,102 @@ async function delta(n: number, change: 'edit' | 'repeat') {
   }
 }
 
+function probeRequest(doc: Document) {
+  return {
+    filePath: doc.filePath, normalizedPath: normalizeFilePath(doc.filePath), title: doc.title,
+    contentHash: doc.contentHash!, embeddingModel: 'fixture-a', preprocessVersion: EMBEDDING_PREPROCESS_VERSION,
+  }
+}
+
+// No native result is fabricated: the fixed response *shape* is only used for a byte budget.
+async function coldMetadata(doc: Document, count: number) {
+  const request = probeRequest(doc)
+  const { filePath, contentHash, title, embeddingModel, preprocessVersion } = request
+  const readMetadata = async () => {
+    const metadata = await loadDocumentIndexMetadata(filePath, embeddingModel, preprocessVersion)
+    const unchanged = canSkipDocumentIndexMetadata(metadata, contentHash, embeddingModel, title)
+    return { metadata, unchanged }
+  }
+  const raw: number[] = []
+  const timedCold = 40
+  const totalChunks = doc.chunks.length
+  const counts = { totalChunks, embeddedChunks: totalChunks, compatibleChunks: totalChunks }
+  for (let i = 0; i < 1 + warmups + timedCold; i++) {
+    const started = performance.now()
+    const { unchanged, metadata } = await readMetadata()
+    raw.push(performance.now() - started)
+    assert.equal(unchanged, true)
+    assert.ok(metadata)
+    assert.equal(metadata.id, doc.id)
+    assert.equal(metadata.totalChunks, totalChunks)
+    assert.equal(metadata.embeddedChunks, totalChunks)
+    assert.equal(metadata.compatibleChunks, totalChunks)
+  }
+  const reads: Select[] = []
+  trace = reads
+  try {
+    await readMetadata()
+    assert.equal(reads.length, 2)
+    assert.equal(reads[0].rows.length, count)
+    const initialReads = reads.length
+    assert.equal(canSkipDocumentIndex(doc, contentHash, embeddingModel, title), true)
+    assert.equal(reads.length, initialReads)
+  } finally {
+    trace = undefined
+  }
+  return {
+    count, counts, fixtureSHA256: contentHash,
+    metadata: summarize(raw), legacyPayload: payload(reads, doc),
+    probeShapeEstimate: {
+      inputJSONBytes: bytes({ request }),
+      outputJSONBytes: bytes({ unchanged: true, documentId: doc.id, revision: '0'.repeat(64), counts }),
+    },
+  }
+}
+
+// Never open a supplied DB. Only create synthetic snapshots in a *new* directory.
+export async function exportColdFixtures(directory: string) {
+  const { backup } = await import('node:sqlite')
+  if (typeof backup !== 'function') throw new Error('Requires node:sqlite backup')
+  mkdirSync(directory, { mode: 0o700 })
+  const edges = edgeDatabase()
+  try {
+    await backup(edges, join(directory, 'edge.db'))
+    writeFileSync(join(directory, 'edge.json'), JSON.stringify(edgeCases()), { flag: 'wx' })
+  } finally {
+    edges.close()
+  }
+  const cases = []
+  for (const kib of [4, 32]) {
+    const doc = await indexed(sizedMarkdown(kib * 1024))
+    for (const count of [20, 200, 2000]) {
+      try {
+        seedDatabase(doc, count, true)
+        const file = join(directory, kib + '-' + count)
+        await backup(db!, file + '.db')
+        db!.close()
+        db = undefined
+        db = new DatabaseSync(file + '.db', { readOnly: true })
+        cases.push({ kib, ...await coldMetadata(doc, count) })
+        writeFileSync(file + '.json', JSON.stringify(probeRequest(doc)), { flag: 'wx' })
+      } finally {
+        db?.close()
+        db = undefined
+      }
+    }
+  }
+  return {
+    seed, node: process.version, sqlite: process.versions.sqlite, platform: [process.platform, release(), process.arch],
+    method: [
+      'Unchanged cold metadata only (no document Map); same-model target inserted last; unrelated rows metadata-only.',
+      'Node single read-only file connection, actual TS helpers + SQLite. First, two warmups, 40 serial, median and nearest rank P95.',
+      'Not OS cold. Hash precomputed. Payloads are JSON estimates excluding IPC envelopes; probeShapeEstimate uses fixed-width fields.',
+      'No Rust, Tauri, WebView2, contention or OS process measurement here. Never infer speedups from JSON lengths.',
+    ],
+    cases,
+  }
+}
+
 export async function runProfile() {
   const inputs = []
   const smallCases = []
@@ -227,7 +333,7 @@ export async function runProfile() {
     method: [
       'First per stage, then 2 warmups + 10 timed; median of middle two, nearest rank P95 (=max for 10). Not process cold.',
       'S/L synthesize explicit chunkMarkdown. Automatic 99999/100000 scheduling NOT TESTED.',
-      'Delta: edit or repeated-text insertion. Alternating arms include input hashes except model=null. No embedding service.',
+      'Delta: oldPair = current checkout reconciler, NOT a frozen legacy oracle; bucketPair = experimental control. Edit or repeated-text insertion. Alternating arms include input hashes except model=null. No embedding service.',
       'Cold = no document Map. Query count and rows from persistence.ts reads on Node in-memory SQLite, not SQLx.',
       'Hot predicate excludes Map lookup and subsequent writes. Vector decode is contained in cold load; do not add.',
       'UTF-8 estimates: query/values and row arrays, persistDocument request, refreshNativeRagIndexDocument path.',

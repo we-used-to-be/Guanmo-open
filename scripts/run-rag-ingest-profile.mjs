@@ -1,5 +1,7 @@
 // From the repository root, Node >=22.13 (built-in node:sqlite):
 // node scripts/run-rag-ingest-profile.mjs > ingest.json
+// Cold read-only profile + synthetic SQLite snapshots (tested on Node 24.24 with node:sqlite backup):
+// node scripts/run-rag-ingest-profile.mjs --cold-fixtures NEW_DIRECTORY > cold.json
 import { Buffer } from 'node:buffer'
 import console from 'node:console'
 import process from 'node:process'
@@ -30,11 +32,16 @@ const result = await build({
 const sha = path => createHash('sha256').update(readFileSync(path)).digest('hex')
 const encoded = Buffer.from(result.outputFiles[0].contents).toString('base64')
 try {
-  const { runProfile } = await import(`data:text/javascript;base64,${encoded}`)
-  const report = await runProfile()
+  const { runProfile, exportColdFixtures } = await import(`data:text/javascript;base64,${encoded}`)
+  const [mode, directory, extra] = process.argv.slice(2)
+  if (extra !== undefined || (mode !== undefined && !(mode === '--cold-fixtures' && directory))) {
+    throw new TypeError('Invalid profile options')
+  }
+  const report = mode ? await exportColdFixtures(directory) : await runProfile()
   console.log(JSON.stringify({
     ...report,
     esbuild: version,
+    ...(mode && { edgeSHA256: sha('tests/rag/fixtures/coldProbeCases.ts') }),
     generatorSHA256: sha('tests/rag/fixtures/ingestCases.ts'),
     profileSHA256: sha(entry),
     runnerSHA256: sha('scripts/run-rag-ingest-profile.mjs'),
