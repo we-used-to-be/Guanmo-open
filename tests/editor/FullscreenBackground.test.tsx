@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { FullscreenControlBar } from '@/components/editor/FullscreenControlBar'
 import { useEditorStore } from '@/stores/editorStore'
 import { useSettingsStore } from '@/stores/settingsStore'
-import { fadeOutFullscreenBackground, releaseFullscreenBackground, restoreFullscreenBackground } from '@/services/fullscreenBackgroundLayer'
+import { fadeOutFullscreenBackground, releaseFullscreenBackground, restoreFullscreenBackground, updateFullscreenBackground } from '@/services/fullscreenBackgroundLayer'
 
 const fileDialog = vi.hoisted(() => vi.fn())
 const listBackgrounds = vi.hoisted(() => vi.fn())
@@ -11,11 +11,12 @@ const importBackground = vi.hoisted(() => vi.fn())
 const deleteBackground = vi.hoisted(() => vi.fn())
 const downloadBackground = vi.hoisted(() => vi.fn())
 const readBackground = vi.hoisted(() => vi.fn())
+const readLegacy = vi.hoisted(() => vi.fn())
 
 vi.mock('@/hooks/useFullscreen', () => ({ useFullscreen: () => ({ exitFullscreen: vi.fn() }) }))
 vi.mock('@/hooks/useTauri', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/hooks/useTauri')>(), isTauri: () => true,
-  openFileDialog: fileDialog, readBinaryFile: vi.fn(),
+  openFileDialog: fileDialog, readBinaryFile: readLegacy,
 }))
 vi.mock('@/services/fullscreenBackgrounds', () => ({
   OFFICIAL_BACKGROUNDS: [
@@ -166,7 +167,7 @@ describe('Fullscreen background', () => {
 
   it.each([0, 1, 2, 3])('shows exactly %i imported cards', async (count) => {
     listBackgrounds.mockResolvedValue({ downloadedOfficialIds: [], localBackgrounds: local(count) })
-    readBackground.mockResolvedValue([0xff, 0xd8, 0xff])
+    readBackground.mockResolvedValue(new Uint8Array([0xff, 0xd8, 0xff]).buffer)
     vi.stubGlobal('URL', class extends URL {
       static createObjectURL = vi.fn(() => 'blob:thumbnail')
       static revokeObjectURL = vi.fn()
@@ -178,6 +179,183 @@ describe('Fullscreen background', () => {
     if (count === 0) expect(screen.getByText('还没有导入背景')).toBeTruthy()
     expect(readBackground.mock.calls.every(([, thumbnail]) => thumbnail === true)).toBe(true)
     expect((screen.getByRole('button', { name: '导入' }) as HTMLButtonElement).disabled).toBe(count === 3)
+  })
+
+  it('discards late thumbnails after unmount and revokes those already created', async () => {
+    const thumbnail = new Uint8Array([0xff, 0xd8, 0xff]).buffer
+    let finish!: (value: ArrayBuffer) => void
+    const pending = new Promise<ArrayBuffer>(resolve => { finish = resolve })
+    listBackgrounds.mockResolvedValue({ downloadedOfficialIds: [], localBackgrounds: local(3) })
+    readBackground.mockResolvedValueOnce(thumbnail).mockRejectedValueOnce(new Error('missing')).mockReturnValueOnce(pending)
+    vi.stubGlobal('URL', class extends URL {
+      static createObjectURL = vi.fn(() => 'blob:thumb-one')
+      static revokeObjectURL = vi.fn()
+    })
+    const { unmount } = render(<FullscreenControlBar {...props} />)
+    fireEvent.click(screen.getByTitle('设置阅读背景'))
+    await waitFor(() => expect(URL.createObjectURL).toHaveBeenCalledTimes(1))
+    expect(readBackground).toHaveBeenCalledTimes(3)
+    expect(vi.mocked(URL.createObjectURL).mock.calls[0][0]).toMatchObject({ size: 3, type: 'image/jpeg' })
+    unmount()
+    finish(thumbnail)
+    await pending
+    expect(vi.mocked(URL.revokeObjectURL).mock.calls.map(([url]) => url)).toEqual(['blob:thumb-one'])
+    expect(URL.createObjectURL).toHaveBeenCalledTimes(1)
+  })
+
+  it('finishes the initial background when protection changes during tone sampling', async () => {
+    await releaseFullscreenBackground()
+    readBackground.mockResolvedValue(new Uint8Array([137, 80, 78, 71]).buffer)
+    vi.stubGlobal('URL', class extends URL {
+      static createObjectURL = vi.fn(() => 'blob:tone-race')
+      static revokeObjectURL = vi.fn()
+    })
+    vi.stubGlobal('Image', class { naturalWidth = 100; naturalHeight = 100; decode = async () => {} })
+    let finish!: (value: ImageBitmap) => void
+    const bitmap = vi.fn(() => new Promise<ImageBitmap>(resolve => { finish = resolve }))
+    vi.stubGlobal('createImageBitmap', bitmap)
+    const canvas = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+      drawImage: vi.fn(),
+      getImageData: () => ({ data: new Uint8ClampedArray(24 * 24 * 4).fill(255) }),
+    } as unknown as CanvasRenderingContext2D)
+    try {
+      const selection = { enabled: true, scene: 'snow', path: null, protection: 0 }
+      const pending = updateFullscreenBackground(selection)
+      await waitFor(() => expect(bitmap).toHaveBeenCalled())
+      await updateFullscreenBackground({ ...selection, protection: 80 })
+      finish({ close: vi.fn() } as unknown as ImageBitmap)
+      await pending
+      expect(document.documentElement.dataset.fullscreenBackgroundReady).toBe('true')
+      expect(document.documentElement.dataset.fullscreenReadingTone).toBe('light')
+      expect(document.documentElement.style.getPropertyValue('--gm-fullscreen-reading-shade')).toBe('15%')
+    } finally {
+      canvas.mockRestore()
+      await releaseFullscreenBackground()
+    }
+  })
+
+  it('keeps the sampled tone when fullscreen exit is cancelled during fade-out', async () => {
+    await releaseFullscreenBackground()
+    readBackground.mockResolvedValue(new Uint8Array([137, 80, 78, 71]).buffer)
+    vi.stubGlobal('URL', class extends URL {
+      static createObjectURL = vi.fn(() => 'blob:cancelled-exit')
+      static revokeObjectURL = vi.fn()
+    })
+    vi.stubGlobal('Image', class { naturalWidth = 100; naturalHeight = 100; decode = async () => {} })
+    let finish!: (value: ImageBitmap) => void
+    const bitmap = vi.fn(() => new Promise<ImageBitmap>(resolve => { finish = resolve }))
+    vi.stubGlobal('createImageBitmap', bitmap)
+    const canvas = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+      drawImage: vi.fn(),
+      getImageData: () => ({ data: new Uint8ClampedArray(24 * 24 * 4).fill(255) }),
+    } as unknown as CanvasRenderingContext2D)
+    try {
+      const pending = updateFullscreenBackground({ enabled: true, scene: 'snow', path: null, protection: 80 })
+      await waitFor(() => expect(bitmap).toHaveBeenCalled())
+      const fade = fadeOutFullscreenBackground()
+      await waitFor(() => expect(document.documentElement.style.getPropertyValue('--gm-fullscreen-background-visible')).toBe('0%'))
+      finish({ close: vi.fn() } as unknown as ImageBitmap)
+      await pending
+      restoreFullscreenBackground()
+      await fade
+      expect(document.documentElement.dataset.fullscreenReadingTone).toBe('light')
+      expect(document.documentElement.style.getPropertyValue('--gm-fullscreen-background-visible')).toBe('100%')
+    } finally {
+      canvas.mockRestore()
+      await releaseFullscreenBackground()
+    }
+  })
+
+  it('keeps the current tone when a replacement background fails', async () => {
+    await releaseFullscreenBackground()
+    readBackground.mockResolvedValue(new Uint8Array([137, 80, 78, 71]).buffer)
+    vi.stubGlobal('URL', class extends URL {
+      static createObjectURL = vi.fn(() => 'blob:cancelled-exit')
+      static revokeObjectURL = vi.fn()
+    })
+    vi.stubGlobal('Image', class { naturalWidth = 100; naturalHeight = 100; decode = async () => {} })
+    let finish!: (value: ImageBitmap) => void
+    const bitmap = vi.fn(() => new Promise<ImageBitmap>(resolve => { finish = resolve }))
+    vi.stubGlobal('createImageBitmap', bitmap)
+    const canvas = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+      drawImage: vi.fn(),
+      getImageData: () => ({ data: new Uint8ClampedArray(24 * 24 * 4).fill(255) }),
+    } as unknown as CanvasRenderingContext2D)
+    try {
+      const pending = updateFullscreenBackground({ enabled: true, scene: 'snow', path: null, protection: 80 })
+      await waitFor(() => expect(bitmap).toHaveBeenCalled())
+      readBackground.mockRejectedValueOnce(new Error('unavailable'))
+      await updateFullscreenBackground({ enabled: true, scene: 'sea', path: null, protection: 80 })
+      finish({ close: vi.fn() } as unknown as ImageBitmap)
+      await pending
+      expect(document.documentElement.dataset.fullscreenReadingTone).toBe('light')
+      expect(document.documentElement.style.getPropertyValue('--gm-fullscreen-background-visible')).toBe('100%')
+    } finally {
+      canvas.mockRestore()
+      await releaseFullscreenBackground()
+    }
+  })
+
+  it('uses raw bytes for the latest scene only and keeps legacy paths limited to the requested view', async () => {
+    await releaseFullscreenBackground()
+    const selection = { enabled: true, scene: 'snow', path: null, protection: 0 }
+    const parts: BlobPart[] = []
+    vi.stubGlobal('Blob', class extends Blob {
+      constructor(data: BlobPart[], options: BlobPropertyBag) {
+        super(data, options)
+        parts.push(data[0])
+      }
+    })
+    vi.stubGlobal('URL', class extends URL {
+      static createObjectURL = vi.fn(() => `blob:binary-${parts.length}`)
+      static revokeObjectURL = vi.fn()
+    })
+    let finish!: (value: ArrayBuffer) => void
+    const jpeg = new Uint8Array([0xff, 0xd8, 0xff]).buffer
+    readBackground.mockReturnValueOnce(new Promise<ArrayBuffer>(resolve => { finish = resolve })).mockResolvedValueOnce(jpeg)
+    const old = updateFullscreenBackground(selection)
+    await waitFor(() => expect(readBackground).toHaveBeenCalledWith('snow'))
+    await updateFullscreenBackground({ ...selection, scene: 'local:recent' })
+    finish(new Uint8Array([137, 80, 78, 71]).buffer)
+    await old
+    expect(readBackground).toHaveBeenCalledWith('recent')
+    expect(parts).toHaveLength(1)
+    expect(parts[0]).toBe(jpeg)
+    expect(vi.mocked(URL.createObjectURL).mock.calls[0][0]).toMatchObject({ type: 'image/jpeg', size: 3 })
+    await releaseFullscreenBackground()
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:binary-1')
+
+    readLegacy.mockResolvedValueOnce(new Uint8Array([123, 0x47, 0x49, 0x46, 123]).subarray(1, 4))
+    const path = 'C:\\Pictures\\legacy.gif'
+    await updateFullscreenBackground({ ...selection, scene: 'custom', path })
+    expect(readLegacy).toHaveBeenCalledWith(path, { maxBytes: 20 * 1024 * 1024 })
+    expect(vi.mocked(URL.createObjectURL).mock.calls[1][0]).toMatchObject({ type: 'image/gif', size: 3 })
+    await releaseFullscreenBackground()
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:binary-2')
+  })
+
+  it('revokes HD object URLs on failed decoding and when a pending decode is superseded', async () => {
+    await releaseFullscreenBackground()
+    const selection = { enabled: true, scene: 'snow', path: null, protection: 0 }
+    readBackground.mockResolvedValue(new Uint8Array([137, 80, 78, 71]).buffer)
+    let created = 0
+    vi.stubGlobal('URL', class extends URL {
+      static createObjectURL = vi.fn(() => `blob:decode-${++created}`)
+      static revokeObjectURL = vi.fn()
+    })
+    let finish!: () => void
+    const decode = vi.fn().mockRejectedValueOnce(new Error('invalid image'))
+      .mockReturnValueOnce(new Promise<void>(resolve => { finish = resolve }))
+    vi.stubGlobal('Image', class { decode = decode })
+    await updateFullscreenBackground(selection)
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:decode-1')
+    const old = updateFullscreenBackground(selection)
+    await waitFor(() => expect(decode).toHaveBeenCalledTimes(2))
+    await releaseFullscreenBackground()
+    finish()
+    await old
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:decode-2')
+    expect(document.documentElement.dataset.fullscreenBackgroundReady).toBeUndefined()
   })
 
   it('recognizes an official preset already downloaded before opening the panel', async () => {
@@ -201,7 +379,7 @@ describe('Fullscreen background', () => {
   it('imports to the owned library and falls back when deleting the selected image', async () => {
     let items = local(0)
     listBackgrounds.mockImplementation(async () => ({ downloadedOfficialIds: [], localBackgrounds: items }))
-    readBackground.mockResolvedValue([0xff, 0xd8, 0xff])
+    readBackground.mockResolvedValue(new Uint8Array([0xff, 0xd8, 0xff]).buffer)
     fileDialog.mockResolvedValue('C:\\Pictures\\reading.png')
     importBackground.mockImplementation(async () => { items = local(1); return items[0] })
     deleteBackground.mockImplementation(async () => { items = local(0) })
@@ -230,7 +408,7 @@ describe('Fullscreen background', () => {
       onProgress(42)
       return new Promise<void>((resolve) => { finish = resolve })
     })
-    readBackground.mockResolvedValue([137, 80, 78, 71])
+    readBackground.mockResolvedValue(new Uint8Array([137, 80, 78, 71]).buffer)
     render(<FullscreenControlBar {...props} />)
     fireEvent.click(screen.getByTitle('设置阅读背景'))
     fireEvent.click(screen.getByRole('button', { name: '下载雪山背景' }))
@@ -253,7 +431,7 @@ describe('Fullscreen background', () => {
   it('keeps the old image during a scene fade and fades out when disabled', async () => {
     useEditorStore.getState().setViewMode('preview')
     listBackgrounds.mockResolvedValue({ downloadedOfficialIds: ['snow', 'sea'], localBackgrounds: [] })
-    readBackground.mockResolvedValue([137, 80, 78, 71])
+    readBackground.mockResolvedValue(new Uint8Array([137, 80, 78, 71]).buffer)
     let imageNumber = 0
     vi.stubGlobal('URL', class extends URL {
       static createObjectURL = vi.fn(() => `blob:scene-${++imageNumber}`)
@@ -282,7 +460,7 @@ describe('Fullscreen background', () => {
   it('keeps the decoded image while an exit fade can still be canceled', async () => {
     useEditorStore.getState().setViewMode('preview')
     listBackgrounds.mockResolvedValue({ downloadedOfficialIds: ['snow'], localBackgrounds: [] })
-    readBackground.mockResolvedValue([137, 80, 78, 71])
+    readBackground.mockResolvedValue(new Uint8Array([137, 80, 78, 71]).buffer)
     let imageNumber = 0
     vi.stubGlobal('URL', class extends URL {
       static createObjectURL = vi.fn(() => `blob:exit-cancel-${++imageNumber}`)
@@ -309,7 +487,7 @@ describe('Fullscreen background', () => {
   it('completes the exit fade immediately when reduced motion is enabled', async () => {
     useEditorStore.getState().setViewMode('preview')
     listBackgrounds.mockResolvedValue({ downloadedOfficialIds: ['snow'], localBackgrounds: [] })
-    readBackground.mockResolvedValue([137, 80, 78, 71])
+    readBackground.mockResolvedValue(new Uint8Array([137, 80, 78, 71]).buffer)
     vi.stubGlobal('URL', class extends URL {
       static createObjectURL = vi.fn(() => 'blob:reduced-motion')
       static revokeObjectURL = vi.fn()
@@ -335,7 +513,7 @@ describe('Fullscreen background', () => {
   })
 
   it('shows one decoded background across all view modes after the fullscreen transition', async () => {
-    readBackground.mockResolvedValue([137, 80, 78, 71])
+    readBackground.mockResolvedValue(new Uint8Array([137, 80, 78, 71]).buffer)
     vi.stubGlobal('URL', class extends URL {
       static createObjectURL = vi.fn(() => 'blob:deferred-background')
       static revokeObjectURL = vi.fn()
@@ -359,7 +537,7 @@ describe('Fullscreen background', () => {
   it('releases the decoded image after the fullscreen transition', async () => {
     useEditorStore.getState().setViewMode('preview')
     useSettingsStore.getState().updateAppearanceSettings({ fullscreenBackgroundScene: 'snow', fullscreenBackgroundEnabled: true })
-    readBackground.mockResolvedValue([137, 80, 78, 71])
+    readBackground.mockResolvedValue(new Uint8Array([137, 80, 78, 71]).buffer)
     let imageNumber = 0
     vi.stubGlobal('URL', class extends URL {
       static createObjectURL = vi.fn(() => `blob:exit-${++imageNumber}`)

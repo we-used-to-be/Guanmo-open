@@ -310,23 +310,67 @@ export async function listReadingBackgrounds(): Promise<BackgroundLibraryRecord>
   return invoke<BackgroundLibraryRecord>('list_reading_backgrounds')
 }
 
-export async function readReadingBackground(id: string, thumbnail = false): Promise<number[]> {
-  if (!isTauri()) throw new Error('Not running in Tauri')
+const MAX_BACKGROUND_BYTES = 20 * 1024 * 1024
+const backgroundReads = new Map<string, Promise<ArrayBuffer>>()
+const thumbnailReads = new Map<string, Promise<ArrayBuffer>>()
+
+function invalidateBackgroundReads(id: string): void {
+  backgroundReads.delete(id)
+  thumbnailReads.delete(id)
+}
+
+function backgroundBuffer(bytes: unknown): ArrayBuffer {
+  if (bytes instanceof ArrayBuffer && bytes.byteLength > 0 && bytes.byteLength <= MAX_BACKGROUND_BYTES) {
+    return bytes
+  }
+  // Tauri can serialize Raw as a byte array in its postMessage fallback.
+  if (Array.isArray(bytes) && bytes.length > 0 && bytes.length <= MAX_BACKGROUND_BYTES) {
+    const result = new Uint8Array(bytes.length)
+    for (let i = 0; i < result.length; i++) {
+      const byte = bytes[i]
+      if (!Object.prototype.hasOwnProperty.call(bytes, i) || !Number.isInteger(byte) || byte < 0 || byte > 255) {
+        throw new Error('无效的背景图片数据')
+      }
+      result[i] = byte
+    }
+    return result.buffer
+  }
+  throw new Error('无效的背景图片数据')
+}
+
+export async function readReadingBackground(id: string, thumbnail = false): Promise<ArrayBuffer> {
+  if (!isTauri()) {
+    const { UnsupportedCapabilityError } = await import('@/services/externalHttp')
+    throw new UnsupportedCapabilityError('阅读背景库')
+  }
   const { invoke } = await import('@tauri-apps/api/core')
-  return invoke<number[]>('read_reading_background', { id, thumbnail })
+  // Protection changes supersede the visual revision, not the pending file read.
+  const reads = thumbnail ? thumbnailReads : backgroundReads
+  const pending = reads.get(id)
+  if (pending) return pending
+  const read = invoke<unknown>('read_reading_background', { id, thumbnail }).then(backgroundBuffer)
+  reads.set(id, read)
+  try {
+    return await read
+  } finally {
+    if (reads.get(id) === read) reads.delete(id)
+  }
 }
 
 export async function importReadingBackgroundFile(path: string, id: string, thumbnail: number[]): Promise<LocalBackgroundRecord> {
   if (!isTauri()) throw new Error('Not running in Tauri')
   await waitForFileAccessRestore()
   const { invoke } = await import('@tauri-apps/api/core')
-  return invoke<LocalBackgroundRecord>('import_reading_background', { path: toNativeFilePath(path), id, thumbnail })
+  const record = await invoke<LocalBackgroundRecord>('import_reading_background', { path: toNativeFilePath(path), id, thumbnail })
+  invalidateBackgroundReads(record.id)
+  return record
 }
 
 export async function deleteReadingBackground(id: string): Promise<void> {
   if (!isTauri()) throw new Error('Not running in Tauri')
   const { invoke } = await import('@tauri-apps/api/core')
-  return invoke<void>('delete_reading_background', { id })
+  await invoke<void>('delete_reading_background', { id })
+  invalidateBackgroundReads(id)
 }
 
 export async function downloadReadingBackground(id: string, onProgress: (percent: number) => void): Promise<void> {
@@ -334,7 +378,8 @@ export async function downloadReadingBackground(id: string, onProgress: (percent
   const { Channel, invoke } = await import('@tauri-apps/api/core')
   const progress = new Channel<number>()
   progress.onmessage = onProgress
-  return invoke<void>('download_reading_background', { id, progress })
+  await invoke<void>('download_reading_background', { id, progress })
+  invalidateBackgroundReads(id)
 }
 
 export async function createTextFile(path: string): Promise<void> {
@@ -350,19 +395,32 @@ export interface DirEntry {
   isDirectory: boolean
   isFile: boolean
   fileIdentity?: string
+  childPrefix?: string
 }
 
-export async function readDir(path: string, includeFileIdentity = false): Promise<DirEntry[]> {
+export async function readDir(path: string, includeFileIdentity = false, includeChildPrefix = false): Promise<DirEntry[]> {
   if (!isTauri()) throw new Error('Not running in Tauri')
   await waitForFileAccessRestore()
   const nativePath = toNativeFilePath(path)
   const { invoke } = await import('@tauri-apps/api/core')
-  const entries = await invoke<DirEntry[]>('read_dir_by_path', { path: nativePath, ...(includeFileIdentity ? { includeFileIdentity } : {}) })
+  const listing = await invoke<DirEntry[] | { entries: DirEntry[]; childPrefix: string }>('read_dir_by_path', {
+    path: nativePath,
+    ...(includeFileIdentity ? { includeFileIdentity } : {}),
+    ...(includeChildPrefix ? { includeChildPrefix } : {}),
+  })
+  const entries = Array.isArray(listing) ? listing : listing.entries
+  const prefix = includeChildPrefix && !Array.isArray(listing) ? listing.childPrefix : undefined
+  const expected = nativePath.endsWith('/') || nativePath.endsWith('\\')
+    ? nativePath : nativePath + (nativePath.startsWith('/') ? '/' : '\\')
   return entries.map((e) => ({
     name: e.name,
     isDirectory: e.isDirectory,
     isFile: e.isFile,
     ...(e.fileIdentity ? { fileIdentity: e.fileIdentity } : {}),
+    // Unusual names and long Windows paths retain the platform join fallback.
+    ...(prefix && prefix === expected && e.name && !/[\\/:\uFFFD]|[. ]$/.test(e.name)
+      && (!prefix.endsWith('\\') || prefix.length + e.name.length < 260)
+      ? { childPrefix: prefix } : {}),
   }))
 }
 

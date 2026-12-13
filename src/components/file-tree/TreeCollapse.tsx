@@ -28,12 +28,15 @@ function TreeCollapseContent({ children, className, reducedMotion }: {
   )
 }
 
-export function TreeCollapse({ open, children, className, reducedMotion }: {
+export function TreeCollapse({ open, children, className, reducedMotion, retainContent = false }: {
   open: boolean
   children: ReactNode
   className?: string
   reducedMotion: boolean
+  retainContent?: boolean
 }) {
+  if (retainContent) return <div className={className} hidden={!open}>{children}</div>
+
   return (
     <AnimatePresence initial={false}>
       {open && (

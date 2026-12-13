@@ -230,6 +230,13 @@ export function WorkspaceRoots({ onOpenFile }: WorkspaceRootsProps) {
     toast.success('已移除工作区，本地文件未删除')
   }, [removeWorkspace, setSummary])
 
+  const refreshWorkspaceRootRef = useRef(refreshWorkspaceRoot)
+  refreshWorkspaceRootRef.current = refreshWorkspaceRoot
+  const workspaceActions = useMemo(() => new Map(workspaceRoots.map((root) => [root.id, {
+    refresh: (recoverRenames?: boolean) => { void refreshWorkspaceRootRef.current(root.id, recoverRenames) },
+    close: () => handleRemove(root.id),
+  }])), [workspaceRoots, handleRemove])
+
   const beginRelocation = useCallback(async (id: string, oldPath: string) => {
     const sequence = ++relocationSequence.current
     try {
@@ -535,7 +542,7 @@ export function WorkspaceRoots({ onOpenFile }: WorkspaceRootsProps) {
                       <ArrowRight size={13} className="shrink-0 text-gm-text-tertiary" aria-hidden="true" />
                     </button>
                   )}
-                  <TreeCollapse open={expanded} reducedMotion={reducedMotion} className="pt-1">
+                  <TreeCollapse open={expanded} reducedMotion={reducedMotion} retainContent={(tree?.nodes.length ?? 0) >= 500} className="pt-1">
                       {rootSummaries[root.id] && (
                         <div className="mb-1 rounded-lg border border-gm-border bg-gm-surface-elevated px-2 py-1.5 text-micro text-gm-text-tertiary break-words whitespace-pre-line">
                           {rootSummaries[root.id]}
@@ -548,8 +555,8 @@ export function WorkspaceRoots({ onOpenFile }: WorkspaceRootsProps) {
                           nodes={tree?.nodes ?? []}
                           onOpenFile={onOpenFile}
                           workspacePath={root.path}
-                          onRefreshWorkspace={(recoverRenames) => void refreshWorkspaceRoot(root.id, recoverRenames)}
-                          onCloseWorkspace={() => handleRemove(root.id)}
+                          onRefreshWorkspace={workspaceActions.get(root.id)?.refresh}
+                          onCloseWorkspace={workspaceActions.get(root.id)?.close}
                         />
                       )}
                   </TreeCollapse>

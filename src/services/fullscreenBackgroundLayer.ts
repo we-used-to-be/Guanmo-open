@@ -11,7 +11,7 @@ type BackgroundSelection = {
   protection: number
 }
 
-function sampleReadingTone(image: HTMLImageElement): 'dark' | 'light' | undefined {
+async function sampleReadingTone(image: HTMLImageElement, blob: Blob): Promise<'dark' | 'light' | undefined> {
   if (!image.naturalWidth || !image.naturalHeight) return
   try {
     const canvas = document.createElement('canvas')
@@ -22,7 +22,16 @@ function sampleReadingTone(image: HTMLImageElement): 'dark' | 'light' | undefine
     const scale = Math.max(clientWidth / image.naturalWidth, clientHeight / image.naturalHeight)
     const width = clientWidth * 0.76 / scale
     const height = clientHeight / scale
-    ctx.drawImage(image, (image.naturalWidth - width) / 2, (image.naturalHeight - height) / 2, width, height, 0, 0, 24, 24)
+    const left = (image.naturalWidth - width) / 2
+    const top = (image.naturalHeight - height) / 2
+    if (typeof createImageBitmap === 'function') {
+      const bitmap = await createImageBitmap(blob, Math.round(left), Math.round(top), Math.round(width), Math.round(height), {
+        resizeWidth: 24, resizeHeight: 24, resizeQuality: 'low',
+      })
+      try { ctx.drawImage(bitmap, 0, 0) } finally { bitmap.close() }
+    } else {
+      ctx.drawImage(image, left, top, width, height, 0, 0, 24, 24)
+    }
     const { data } = ctx.getImageData(0, 0, 24, 24)
     let lightPixels = 0
     for (let i = 0; i < data.length; i += 4) {
@@ -185,13 +194,17 @@ export async function updateFullscreenBackground(selection: BackgroundSelection)
     const id = selection.scene.startsWith('local:') ? selection.scene.slice(6) : selection.scene
     const bytes = selection.scene === 'custom' && selection.path
       ? await readBinaryFile(selection.path, { maxBytes: 20 * 1024 * 1024 })
-      : new Uint8Array(await readReadingBackground(id))
+      : await readReadingBackground(id)
     if (request !== revision) return
     if (bytes.byteLength > 20 * 1024 * 1024) throw new Error('图片超过 20 MB')
+    const first = bytes instanceof ArrayBuffer ? new Uint8Array(bytes)[0] : bytes[0]
     const extension = selection.scene === 'custom' ? selection.path?.split('.').pop()?.toLowerCase()
-      : bytes[0] === 0xff ? 'jpg' : bytes[0] === 0x47 ? 'gif' : bytes[0] === 0x52 ? 'webp' : bytes[0] === 0x42 ? 'bmp' : 'png'
+      : first === 0xff ? 'jpg' : first === 0x47 ? 'gif' : first === 0x52 ? 'webp' : first === 0x42 ? 'bmp' : 'png'
     const mime = extension === 'jpg' ? 'image/jpeg' : `image/${extension}`
-    const url = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: mime }))
+    // Keep a library buffer intact; a legacy custom view may span only part of its buffer.
+    const part = bytes instanceof ArrayBuffer ? bytes : new Uint8Array(bytes)
+    const blob = new Blob([part], { type: mime })
+    const url = URL.createObjectURL(blob)
     try {
       const image = new Image()
       image.src = url
@@ -215,9 +228,6 @@ export async function updateFullscreenBackground(selection: BackgroundSelection)
       root.style.setProperty('--gm-fullscreen-background-mix', next === 1 ? '100%' : '0%')
       root.style.setProperty('--gm-fullscreen-background-visible', '100%')
       activeLayer = next
-      const tone = sampleReadingTone(image)
-      if (tone) root.dataset.fullscreenReadingTone = tone
-      else delete root.dataset.fullscreenReadingTone
       if (initial) {
         root.dataset.fullscreenBackgroundReady = 'true'
       } else {
@@ -228,6 +238,10 @@ export async function updateFullscreenBackground(selection: BackgroundSelection)
         }
         startFade(clearPrevious, clearPrevious)
       }
+      const tone = await sampleReadingTone(image, blob)
+      if (layers[activeLayer].url !== url) return
+      if (tone) root.dataset.fullscreenReadingTone = tone
+      else delete root.dataset.fullscreenReadingTone
     } finally {
       if (layers.every((layer) => layer.url !== url)) URL.revokeObjectURL(url)
     }

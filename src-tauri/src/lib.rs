@@ -1543,6 +1543,52 @@ mod tests {
     use std::thread;
 
     #[test]
+    fn sidebar_prefix_preserves_the_display_parent_and_legacy_wire_format() {
+        use super::{sidebar_child_prefix, DirectoryListing};
+        let parent = if cfg!(windows) {
+            r"D:\Notes\资料"
+        } else {
+            "/Notes/资料"
+        };
+        let root = if cfg!(windows) { r"D:\" } else { "/" };
+        let prefix = sidebar_child_prefix(parent).unwrap();
+        assert_eq!(sidebar_child_prefix(root).as_deref(), Some(root));
+        for name in ["note.md", "日记 1.MD", "nested"] {
+            assert_eq!(
+                format!("{prefix}{name}"),
+                Path::new(parent).join(name).to_str().unwrap()
+            );
+        }
+        for path in [
+            "relative",
+            "//server/notes",
+            r"\\server\notes",
+            r"\\?\C:\Notes",
+            r"\\.\C:\Notes",
+        ] {
+            assert_eq!(sidebar_child_prefix(path), None);
+        }
+        for component in ["..", ".", ""] {
+            let separator = std::path::MAIN_SEPARATOR;
+            assert_eq!(
+                sidebar_child_prefix(&format!("{prefix}{component}{separator}sub")),
+                None
+            );
+        }
+        let legacy = serde_json::to_value(DirectoryListing::Plain(vec![])).unwrap();
+        assert_eq!(legacy, serde_json::json!([]));
+        let listing = serde_json::to_value(DirectoryListing::Sidebar {
+            child_prefix: prefix.clone(),
+            entries: vec![],
+        })
+        .unwrap();
+        assert_eq!(
+            listing,
+            serde_json::json!({"childPrefix": prefix, "entries": []})
+        );
+    }
+
+    #[test]
     fn workspace_relink_rejects_traversal_and_outside_paths() {
         let root = std::env::temp_dir().join(format!(
             "guanmo-workspace-relink-{}-{}",
@@ -1946,14 +1992,57 @@ fn rename_text_file_by_path(
     Ok(())
 }
 
+#[derive(Serialize)]
+#[serde(untagged)]
+enum DirectoryListing {
+    Plain(Vec<DirectoryEntry>),
+    Sidebar {
+        #[serde(rename = "childPrefix")]
+        child_prefix: String,
+        entries: Vec<DirectoryEntry>,
+    },
+}
+
+// This is the requested display parent, never the canonical authorization path.
+// Only skip Tauri's join when normalizing path components is a no-op. UNC,
+// verbatim/device and other non-standard paths continue through the old plugin.
+fn sidebar_child_prefix(parent: &str) -> Option<String> {
+    let path = Path::new(parent);
+    if !path.is_absolute()
+        || parent.starts_with('\\')
+        || parent.starts_with("//")
+        || (!cfg!(windows) && parent.contains('\\'))
+        || parent.contains('\u{fffd}')
+        || path.components().any(|part| part == Component::ParentDir)
+        || path.components().collect::<PathBuf>().as_os_str() != path.as_os_str()
+    {
+        return None;
+    }
+    let mut prefix = parent.to_string();
+    if !prefix.ends_with(std::path::MAIN_SEPARATOR) {
+        prefix.push(std::path::MAIN_SEPARATOR);
+    }
+    Some(prefix)
+}
+
 #[tauri::command]
 async fn read_dir_by_path(
     app: tauri::AppHandle,
     path: String,
     include_file_identity: Option<bool>,
-) -> Result<Vec<DirectoryEntry>, String> {
+    include_child_prefix: Option<bool>,
+) -> Result<DirectoryListing, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        read_directory(&app, &path, include_file_identity.unwrap_or(false))
+        let entries = read_directory(&app, &path, include_file_identity.unwrap_or(false))?;
+        if include_child_prefix == Some(true) && !entries.is_empty() {
+            if let Some(child_prefix) = sidebar_child_prefix(&path) {
+                return Ok(DirectoryListing::Sidebar {
+                    child_prefix,
+                    entries,
+                });
+            }
+        }
+        Ok(DirectoryListing::Plain(entries))
     })
     .await
     .map_err(|error| error.to_string())?

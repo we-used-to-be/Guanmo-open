@@ -1,4 +1,4 @@
-import { useState, useCallback, useRef } from 'react'
+import { memo, useState, useCallback, useRef } from 'react'
 import { useReducedMotion } from 'motion/react'
 import { useEditorStore } from '@/stores/editorStore'
 import { createFile, createFolder, openFile } from '@/services/fileSystem'
@@ -29,7 +29,7 @@ interface FileTreeProps {
   onCloseWorkspace?: () => void
 }
 
-export function FileTree({ nodes, onOpenFile, workspacePath, onRefreshWorkspace, onCloseWorkspace }: FileTreeProps) {
+function FileTreeView({ nodes, onOpenFile, workspacePath, onRefreshWorkspace, onCloseWorkspace }: FileTreeProps) {
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null)
   const [creating, setCreating] = useState<'file' | 'folder' | null>(null)
   const [newName, setNewName] = useState('')
@@ -89,7 +89,7 @@ export function FileTree({ nodes, onOpenFile, workspacePath, onRefreshWorkspace,
         <EmptyState />
       ) : (
         nodes.map((node) => (
-          <FileTreeNode key={node.path} node={node} depth={0} onOpenFile={onOpenFile} onRefreshWorkspace={onRefreshWorkspace} reducedMotion={reducedMotion} />
+          <MemoizedFileTreeNode key={node.path} node={node} depth={0} onOpenFile={onOpenFile} onRefreshWorkspace={onRefreshWorkspace} reducedMotion={reducedMotion} />
         ))
       )}
       {creating && (
@@ -180,8 +180,7 @@ function FileTreeNode({
   const [expanded, setExpanded] = useState(depth === 0)
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null)
   const rename = useFileRename()
-  const activeTab = useEditorStore((s) => s.tabs.find((t) => t.id === s.activeTabId))
-  const isActive = isSameFilePath(activeTab?.filePath, node.path)
+  const isActive = useEditorStore((s) => isSameFilePath(s.tabs.find((tab) => tab.id === s.activeTabId)?.filePath, node.path))
   const isFile = node.type !== 'directory'
   const capabilities = getRuntimeCapabilities()
   const databaseEnabled = capabilities.database
@@ -247,7 +246,7 @@ function FileTreeNode({
   }, [node, isFile])
 
   return (
-    <div>
+    <div style={isFile ? { contentVisibility: 'auto', containIntrinsicSize: 'auto 25px' } : undefined}>
       <button
         data-file-tree-node="true"
         draggable
@@ -386,13 +385,16 @@ function FileTreeNode({
       {node.type === 'directory' && node.children && (
         <TreeCollapse open={expanded} reducedMotion={reducedMotion}>
           {node.children.map((child) => (
-            <FileTreeNode key={child.path} node={child} depth={depth + 1} onOpenFile={onOpenFile} onRefreshWorkspace={onRefreshWorkspace} reducedMotion={reducedMotion} />
+            <MemoizedFileTreeNode key={child.path} node={child} depth={depth + 1} onOpenFile={onOpenFile} onRefreshWorkspace={onRefreshWorkspace} reducedMotion={reducedMotion} />
           ))}
         </TreeCollapse>
       )}
     </div>
   )
 }
+
+const MemoizedFileTreeNode = memo(FileTreeNode)
+export const FileTree = memo(FileTreeView)
 
 export function RecentFiles({ files, onOpen, onRefreshWorkspace }: {
   files: { name: string; path: string }[]

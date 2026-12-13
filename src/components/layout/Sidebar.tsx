@@ -262,7 +262,7 @@ export function Sidebar({ collapsed, width, onResizeStart, onOpenSettings }: Sid
           expanded={sidebarSectionExpanded.workspace}
           onExpandedChange={(expanded) => setSidebarSectionExpanded('workspace', expanded)}
           answer={
-            <WorkspaceRoots onOpenFile={(path) => { void handleOpenFileFromTree(path) }} />
+            <WorkspaceRoots onOpenFile={handleOpenFileFromTree} />
           }
         />
       </div>
