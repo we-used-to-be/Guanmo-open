@@ -257,6 +257,7 @@ function createCodeTextMapping(
   node: AnnotatableHastNode,
   baseOffset: number,
   sourceSegments: PreviewTextSegment[],
+  source?: string,
 ): boolean {
   const positionFrom = node.position?.start?.offset
   const positionTo = node.position?.end?.offset
@@ -347,7 +348,23 @@ function createCodeTextMapping(
     leafCursor = leafEnd
   }
 
+  // 只合并由围栏代码生成、且完整映射到单个文本片段的高亮叶节点。
+  // 完成所有校验后再写入；保留分段、尾部换行及带其他属性节点原有的包裹层。
+  const classes = node.properties?.className
+  const marker = source?.slice(positionFrom, positionFrom + 3)
+  const highlightedFence = (marker === '```' || marker === '~~~') && Array.isArray(classes) && classes.includes('hljs')
   for (const plan of plans) {
+    const { parent, replacement } = plan
+    const tokenClasses = parent.properties?.className
+    const mapped = replacement[0]
+    if (highlightedFence && parent.tagName === 'span' && !parent.position
+      && parent.children?.length === 1 && parent.children[0].type === 'text'
+      && Array.isArray(tokenClasses) && tokenClasses.some((name) => typeof name === 'string' && name.startsWith('hljs-'))
+      && parent.properties && Object.keys(parent.properties).length === 1
+      && replacement.length === 1 && mapped.properties && mapped.children?.[0].value === parent.children[0].value) {
+      parent.properties = { ...parent.properties, ...mapped.properties }
+      continue
+    }
     plan.parent.children!.splice(plan.index, 1, ...plan.replacement)
     const insertedCount = plan.replacement.length - 1
     if (insertedCount !== 0) {
@@ -364,7 +381,7 @@ export function createSourceOffsetAnnotator(baseOffset: number, source?: string,
     return function transform(tree: AnnotatableHastNode) {
       const visit = (node: AnnotatableHastNode): void => {
         if (node.tagName === 'code' && sourceSegments && hasUnpositionedCodeText(node)) {
-          if (createCodeTextMapping(node, baseOffset, sourceSegments)) return
+          if (createCodeTextMapping(node, baseOffset, sourceSegments, source)) return
         }
         if (!node.children || node.children.length === 0) return
         for (let i = 0; i < node.children.length; i += 1) {
