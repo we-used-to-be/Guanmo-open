@@ -100,8 +100,14 @@ export function buildSourceTextBoundaries(source: string, from: number, to: numb
   const raw = source.slice(from, to)
   if (raw === text) return null
 
-  const lineStart = Math.max(source.lastIndexOf('\n', from - 1), source.lastIndexOf('\r', from - 1)) + 1
-  const inBlockquote = /^ {0,3}>/.test(source.slice(lineStart, from))
+  // 只有跨行的原文才可能需要跳过后续引用前缀。遇到任一换行符即停，
+  // 避免在纯 LF / CR 文档中为每个实体或转义段搜索另一种换行直至文首。
+  let inBlockquote = false
+  if (/[\r\n]/.test(raw)) {
+    let lineStart = from
+    while (lineStart > 0 && source[lineStart - 1] !== '\n' && source[lineStart - 1] !== '\r') lineStart--
+    inBlockquote = /^ {0,3}>/.test(source.slice(lineStart, from))
+  }
 
   const boundaries = [from]
   let sourceIndex = 0

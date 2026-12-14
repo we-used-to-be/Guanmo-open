@@ -3,6 +3,7 @@ import { createRef, Profiler } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { MarkdownPreview } from '@/components/editor/MarkdownPreview'
+import { previewHighlightRegistry } from '@/services/previewHighlight'
 import type { MarkdownPreviewHandle } from '@/components/editor/markdownPreviewTypes'
 
 const MINIMAL_FRONT_MATTER_DOCUMENT = [
@@ -522,6 +523,90 @@ describe('MarkdownPreview Front Matter 布局', () => {
     })
 
     expect(host.scrollTop).toBe(150)
+  })
+
+  function mountLongPreview() {
+    const target = 'UNIQUE-END'
+    const content = '# Start\n\n' + ('普通段落，测试连续阅读和换行。'.repeat(9) + '\n\n').repeat(120) + '\n\n# Last stop\n\n' + target + '\n'
+    const previewRef = createRef<MarkdownPreviewHandle>()
+    const host = createPreviewHost(() => 600)
+    document.body.appendChild(host)
+    let top = 0
+    const totalHeight = () => Number.parseFloat(host.querySelector<HTMLElement>('[data-md-block-index]')?.parentElement?.style.height ?? '0')
+    Object.defineProperty(host, 'scrollTop', {
+      configurable: true,
+      get: () => top,
+      set: (y: number) => { top = Math.max(0, Math.min(y, totalHeight() - host.clientHeight)) },
+    })
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this === host) return rect(600, 800)
+      if (this.dataset.mdBlockIndex !== undefined) {
+        const height = this.textContent?.includes(target) ? 32 : 100
+        return rect(600, height, Number.parseFloat(this.style.top || '0') - host.scrollTop)
+      }
+      return rect(600, 0)
+    })
+    const view = render(<MarkdownPreview ref={previewRef} documentKey="A" content={content} />, { container: host })
+    const offset = content.indexOf(target)
+    const initialHeight = totalHeight()
+    const scrollTo = vi.spyOn(host, 'scrollTo')
+    expect(host.textContent).not.toContain(target)
+    act(() => {
+      previewRef.current?.setSearchState({ query: target, activeOffset: offset })
+      previewRef.current?.scrollToOffset(offset)
+    })
+    expect(scrollTo).toHaveBeenCalledWith({ top: expect.any(Number) })
+    expect((scrollTo.mock.calls.at(-1)?.[0] as ScrollToOptions).top).toBeGreaterThan(host.scrollTop)
+    expect(host.scrollTop).toBe(initialHeight - host.clientHeight)
+    return { host, target, initialHeight, totalHeight, previewRef, view, content }
+  }
+
+  it('末尾搜索被旧滚动上限夹紧后，段落测高撑开仍能挂载并高亮目标', async () => {
+    const sync = vi.spyOn(previewHighlightRegistry, 'syncBlock')
+    const { host, target, totalHeight, initialHeight } = mountLongPreview()
+    // 文本控件、组合键和已被消费的按键不能中断搜索。
+    const input = document.createElement('input')
+    host.appendChild(input)
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageUp', bubbles: true }))
+    host.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', ctrlKey: true }))
+    const consumed = new KeyboardEvent('keydown', { key: 'End', cancelable: true })
+    consumed.preventDefault()
+    host.dispatchEvent(consumed)
+    let lastTop = 0
+    // 浏览器仅在位置变化时派发 scroll，不能依赖重复派发相同值来重试。
+    for (let i = 0; i < 6 && host.scrollTop !== lastTop; i++) {
+      lastTop = host.scrollTop
+      await act(async () => { host.dispatchEvent(new Event('scroll')) })
+    }
+    expect(totalHeight()).toBeGreaterThan(initialHeight)
+    expect(host.scrollTop).toBe(lastTop)
+    const block = Array.from(host.querySelectorAll<HTMLElement>('[data-md-block-index]'))
+      .find((element) => element.textContent?.includes(target))
+    expect(block).toBeDefined()
+    expect(block!.getBoundingClientRect().top).toBeGreaterThanOrEqual(0)
+    expect(block!.getBoundingClientRect().bottom).toBeLessThanOrEqual(host.clientHeight)
+    const ranges = sync.mock.calls.flatMap(([, , values]) => values.searchActive ?? [])
+    expect(ranges.some((range) => block!.contains(range.startContainer) && range.toString() === target)).toBe(true)
+  })
+
+  it.each(['wheel', 'pointerdown', 'touchstart', 'PageUp', 'query', 'close', 'document'])('等待补挂时 %s 使旧定位失效，不回拉', async (action) => {
+    const { host, previewRef, view, content } = mountLongPreview()
+    await act(async () => {
+      if (action === 'document') view.rerender(<MarkdownPreview ref={previewRef} documentKey="B" content={content} />)
+      else if (action === 'PageUp') {
+        const event = new KeyboardEvent('keydown', { key: 'PageUp', bubbles: true, cancelable: true })
+        host.dispatchEvent(event)
+        expect(event.defaultPrevented).toBe(false)
+      } else if (action === 'query') previewRef.current?.setSearchState({ query: 'Start' })
+      else if (action === 'close') previewRef.current?.setSearchState(null)
+      else host.dispatchEvent(action === 'wheel' ? new WheelEvent('wheel', { deltaY: -40 }) : new Event(action))
+    })
+    await act(async () => {
+      // 与初始位置不同，确保旧 pending 如果仍有效就会获得补挂机会。
+      host.scrollTop = 120
+      host.dispatchEvent(new Event('scroll'))
+    })
+    expect(host.scrollTop).toBe(120)
   })
 
   it('搜索跳转到未挂载块后按真实关键词 Range 单次校正', async () => {

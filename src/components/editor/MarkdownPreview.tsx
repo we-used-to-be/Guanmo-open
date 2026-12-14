@@ -605,8 +605,8 @@ export const MarkdownPreview = memo(forwardRef(function MarkdownPreview({
   const scrollAnchorGenerationRef = useRef(0)
   const headingScrollCancelRef = useRef<(() => void) | null>(null)
   const sourceRevealTimerRef = useRef<number | null>(null)
-  /** 未挂载搜索目标的精确定位校正任务：目标 Range 挂载后执行一次即清空 */
-  const pendingSearchCorrectionRef = useRef<{ from: number; to: number; blockId: string; kind?: 'search'; appliedTop?: number; onApplied?: () => void } | null>(null)
+  /** 显式搜索可在测高后有限次补挂，来源定位与批注沿用原有校正流程。 */
+  const pendingSearchCorrectionRef = useRef<{ from: number; to: number; blockId: string; kind?: 'search'; remounts?: number; appliedTop?: number; onApplied?: () => void } | null>(null)
   const blockRefs = useRef<Map<number, HTMLDivElement | null>>(new Map())
   const blockResizeObserverRef = useRef<ResizeObserver | null>(null)
   const measurementKeyRef = useRef<{
@@ -633,6 +633,7 @@ export const MarkdownPreview = memo(forwardRef(function MarkdownPreview({
   }, [])
 
   const cancelProgrammaticScroll = useCallback(() => {
+    if (pendingSearchCorrectionRef.current?.kind === 'search') pendingSearchCorrectionRef.current = null
     const cancel = headingScrollCancelRef.current
     headingScrollCancelRef.current = null
     cancel?.()
@@ -1517,6 +1518,14 @@ export const MarkdownPreview = memo(forwardRef(function MarkdownPreview({
       if (blockElement) blockRo.observe(blockElement)
     }
     ro.observe(el)
+    const handleScrollKey = (event: KeyboardEvent) => {
+      if (pendingSearchCorrectionRef.current?.kind !== 'search' || event.defaultPrevented || event.isComposing
+        || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return
+      if (!['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key)) return
+      if (event.target instanceof Element && event.target.closest('input, textarea, select, button, [contenteditable]:not([contenteditable="false"]), .cm-editor, .gm-inline-markdown-editor')) return
+      pendingSearchCorrectionRef.current = null
+    }
+    el.addEventListener('keydown', handleScrollKey)
     el.addEventListener('scroll', update, { passive: true })
     el.addEventListener('wheel', handleWheel, { passive: true })
     el.addEventListener('pointerdown', handlePointerDown)
@@ -1531,6 +1540,7 @@ export const MarkdownPreview = memo(forwardRef(function MarkdownPreview({
       ro.disconnect()
       blockRo.disconnect()
       blockResizeObserverRef.current = null
+      el.removeEventListener('keydown', handleScrollKey)
       el.removeEventListener('scroll', update)
       el.removeEventListener('wheel', handleWheel)
       el.removeEventListener('pointerdown', handlePointerDown)
@@ -2014,7 +2024,20 @@ export const MarkdownPreview = memo(forwardRef(function MarkdownPreview({
     if (!container) return
     const index = model.blocks.findIndex((block) => block.blockId === pending.blockId)
     const element = index >= 0 ? blockRefs.current.get(index) : undefined
-    if (!element) return
+    if (!element) {
+      // 末尾搜索先被浏览器夹到旧的滚动上限；长段落实测增高后，目标可能再次离开虚拟窗口。
+      // 仅为还有效的显式搜索按新布局补挂，限制重试，避免不可渲染块持续抢占滚动。
+      if (pending.kind !== 'search') return
+      const blockTop = visible.blockTops[index]
+      const remounts = pending.remounts ?? 0
+      if (blockTop === undefined || remounts >= 3) {
+        pendingSearchCorrectionRef.current = null
+        return
+      }
+      pendingSearchCorrectionRef.current = { ...pending, remounts: remounts + 1, appliedTop: undefined }
+      container.scrollTop = Math.max(0, blockTop - 24)
+      return
+    }
     const exactTop = getMountedSourceRangeTop(element, container, pending.from, pending.to)
     const targetTop = typeof exactTop === 'number'
       ? exactTop

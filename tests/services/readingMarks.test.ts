@@ -24,6 +24,30 @@ describe('ReadingMark source anchor', () => {
     expect(resolveReadingMarkAnchor(model, { id: 'm', documentId: 'd', documentPath: 'C:/x.md', type: 'highlight', anchor, color: 'yellow', createdAt: 1, updatedAt: 1 })).toBeNull()
   })
 
+  it.each([
+    { type: '实体转义', head: '# Start\n\n', line: 'text '.repeat(25) + 'A &amp; B \\*literal\\*\n\n', tail: '', raw: 'A &amp; B \\*literal\\*', quote: 'A & B *literal*' },
+    { type: '高亮代码', head: '```ts\n', line: 'const item = {name: "sample", value: 123};\n', tail: '```', raw: 'item = {name: "sample"', quote: 'item = {name: "sample"' },
+  ])('$type：拒绝重复上下文，但唯一上下文或唯一引文可准确回显', ({ head, line, tail, raw, quote }) => {
+    const content = head + line.repeat(9) + tail
+    const from = head.length + line.length * 4 + line.indexOf(raw)
+    const to = from + raw.length
+    const resolve = (source: string, expectedQuote: string) => {
+      const model = createMarkdownPreviewModel(source)
+      const info = buildDocumentRangeInfo(model, from, to)!
+      const anchor = createReadingMarkAnchor(model, { ...info, from, to, text: expectedQuote })
+      expect(anchor.quote).toBe(expectedQuote)
+      const mark: ReadingMark = { id: 'm', documentId: 'd', documentPath: 'C:/x.md', type: 'annotation', anchor, color: 'yellow', note: 'note', createdAt: 1, updatedAt: 1 }
+      const index = buildReadingMarkRangeIndex(model, [mark])
+      expect(index.byId.get('m') ?? null).toEqual(resolveReadingMarkAnchor(model, mark))
+      return index.byId.get('m')
+    }
+    expect(resolve(content, quote)).toBeUndefined()
+    const uniqueContext = content.slice(0, from - 3) + 'Z' + content.slice(from - 2)
+    expect(resolve(uniqueContext, quote)).toEqual({ from, to })
+    const uniqueQuote = content.slice(0, from) + 'Z' + content.slice(from + 1)
+    expect(resolve(uniqueQuote, 'Z' + quote.slice(1))).toEqual({ from, to })
+  })
+
   it('normalizes document identity without changing persisted path display', () => {
     expect(readingDocumentId('C:\\Docs\\Note.md')).toBe('path:c:/docs/note.md')
   })
