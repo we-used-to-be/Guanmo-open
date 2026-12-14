@@ -3,12 +3,13 @@ import {
   buildDocumentRangeInfo,
   buildDomRangesForSourceRange,
   createSourceOffsetAnnotator,
+  createReadingMarkHitRegionAnnotator,
   collectAnnotatedTextNodes,
   domPointToSourceOffset,
   findWordRangeAt,
   getTextForSourceRange,
 } from '@/services/previewHighlight'
-import { createMarkdownPreviewModel, searchVisibleText } from '@/services/markdownPreviewModel'
+import { buildSourceTextBoundaries, createMarkdownPreviewModel, searchVisibleText } from '@/services/markdownPreviewModel'
 
 function renderAnnotated(container: HTMLElement, tree: unknown): void {
   // 最小 HAST → DOM 序列化：仅覆盖测试所需的 element/text 两类节点
@@ -121,6 +122,55 @@ describe('previewHighlight 统一 DocumentRange 基础设施', () => {
     expect(returnEntry?.from).toBe(source.indexOf('return'))
     expect(buildDomRangesForSourceRange(container, source.indexOf('😀'), source.indexOf('😀') + 2)).toHaveLength(1)
     document.body.removeChild(container)
+  })
+
+  it.each(['\n', '\r', '\r\n'])('高亮代码仅复用同值单叶，批注切片保留类和原始 UTF-16 偏移：%j', (eol) => {
+    const fragment = ['~~~ts', '/*😀', '注*/', 'const x = 1', '~~~'].join(eol)
+    const prefix = '题目🙂' + eol + eol
+    const source = prefix + fragment
+    const block = createMarkdownPreviewModel(source).blocks.find((entry) => entry.type === 'code')!
+    const token = (value: string, name: string) => ({
+      type: 'element', tagName: 'span', properties: { className: [name] }, children: [{ type: 'text', value }],
+    })
+    const comment = token('/*😀\n注*/', 'hljs-comment')
+    const keyword = token('const', 'hljs-keyword')
+    const trailing = token(' x = 1\n', 'hljs-string')
+    const tree = {
+      type: 'element', tagName: 'code', properties: { className: ['hljs', 'language-ts'] },
+      position: { start: { offset: 0 }, end: { offset: fragment.length } },
+      children: [comment, { type: 'text', value: '\n' }, keyword, trailing],
+    }
+    createSourceOffsetAnnotator(prefix.length, fragment, block.textSegments)()(tree)
+    const start = source.indexOf('const')
+    expect(keyword.properties).toMatchObject({ className: ['hljs-keyword'], dataGmSrcFrom: start, dataGmSrcTo: start + 5 })
+    expect(trailing.properties).not.toHaveProperty('dataGmSrcFrom')
+    if (eol === '\n') expect(comment.children[0].type).toBe('text')
+    createReadingMarkHitRegionAnnotator([{ id: 'm1', from: start + 1, to: start + 4 }])()(tree)
+    const pieces = tree.children.filter((n) => 'properties' in n && n.properties?.className?.[0] === 'hljs-keyword')
+    expect(pieces).toHaveLength(3)
+    expect(pieces[1]).toMatchObject({ properties: { dataGmSrcFrom: start + 1, dataGmSrcTo: start + 4, dataGmReadingMarkId: 'm1' }, children: [{ value: 'ons' }] })
+    const container = document.createElement('div')
+    renderAnnotated(container, tree)
+    const entries = collectAnnotatedTextNodes(container)
+    expect(entries.map((entry) => entry.node.textContent).join('')).toBe('/*😀\n注*/\nconst x = 1')
+    const note = entries.find((entry) => entry.node.textContent?.includes('注'))!
+    expect(domPointToSourceOffset(note.node, note.node.textContent!.indexOf('注'))).toBe(source.indexOf('注'))
+    expect(buildDomRangesForSourceRange(container, start + 1, start + 4)[0].toString()).toBe('ons')
+  })
+
+  it('未验证为独占的高亮叶保留独立映射，不把 id 或原始 HTML 属性提升为多个命中区', () => {
+    for (const [raw, name, attrs] of [
+      ['~~~ts\nconst\n~~~', 'hljs-keyword', { id: 'source-id' }],
+      ['~~~ts\nconst\n~~~', 'custom', {}],
+      ['<code>const</code>', 'hljs-keyword', {}],
+    ] as const) {
+      const start = raw.indexOf('const')
+      const token = { type: 'element', tagName: 'span', properties: { className: [name], ...attrs }, children: [{ type: 'text', value: 'const' }] }
+      const tree = { type: 'element', tagName: 'code', properties: { className: ['hljs'] }, position: { start: { offset: 0 }, end: { offset: raw.length } }, children: [token] }
+      createSourceOffsetAnnotator(0, raw, [{ from: start, to: start + 5, text: 'const' }])()(tree)
+      expect(token.properties).not.toHaveProperty('dataGmSrcFrom')
+      expect(token.children[0]).toMatchObject({ tagName: 'span', properties: { dataGmSrcFrom: start, dataGmSrcTo: start + 5 } })
+    }
   })
 
   it('代码块可见文本失配时不猜测源码 offset', () => {
@@ -253,6 +303,19 @@ describe('previewHighlight 统一 DocumentRange 基础设施', () => {
     expect(buildDomRangesForSourceRange(container, start, source.length)).toHaveLength(1)
     expect(getTextForSourceRange(model, start, source.length)).toBe('数组已经升序排列')
     document.body.removeChild(container)
+  })
+
+  it.each(['\n', '\r', '\r\n'])('跨行引用按本行前缀映射实体、嵌套引用与转义：%j', (eol) => {
+    const before = '上文🙂' + eol + '  > > '
+    const tail = 'A&amp;' + eol + '> > B\\*'
+    const from = before.length
+    const next = from + 6 + eol.length + 4
+    const source = before + tail
+    expect(buildSourceTextBoundaries(source, from, source.length, 'A&' + eol + 'B*'))
+      .toEqual([from, from + 1, from + 6, ...(eol.length === 2 ? [from + 7] : []), next, next + 1, next + 3])
+    const outside = '> 上文' + eol + '普通 '
+    expect(buildSourceTextBoundaries(outside + tail, outside.length, outside.length + tail.length, 'A&' + eol + 'B*'))
+      .toBeNull()
   })
 
   it('非等长文本：转义符与实体使用可见文本边界映射源码 offset', () => {
