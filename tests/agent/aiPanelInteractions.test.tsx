@@ -956,4 +956,59 @@ describe('AI 面板视图返回', () => {
     expect(document.querySelector('.gm-ai-send-flight-dot')).not.toBeInTheDocument()
   })
 
+
+  it('满 100 条时，消息窗口滑动后仍跟随新回复，气泡首次不可测可在下一帧起飞', () => {
+    const frames = new Map<number, FrameRequestCallback>()
+    let id = 0
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => { frames.set(++id, cb); return id })
+    vi.stubGlobal('cancelAnimationFrame', (n: number) => frames.delete(n))
+    const flush = () => { const pending = [...frames.values()]; frames.clear(); act(() => pending.forEach(cb => cb(16))) }
+    useSettingsStore.getState().updateAppearanceSettings({ sendMessageAnimationEnabled: true })
+    useChatStore.getState().setDraftInput('新问题')
+    aiChat.messages = Array.from({ length: 100 }, (_, i) => ({ id: 'old-' + i, role: 'user', content: String(i) }))
+    useChatStore.setState({ messages: aiChat.messages })
+    const view = render(<AiPanel />)
+    flush()
+    fireEvent.click(screen.getByRole('button', { name: '发送' }))
+    aiChat.streaming = true
+    aiChat.messages = [...aiChat.messages.slice(2),
+      { id: 'new-u', role: 'user', content: '新问题' },
+      { id: 'new-a', parentId: 'new-u', role: 'assistant', content: '正在生成回答...' }]
+    view.rerender(<AiPanel />)
+    const reply = document.querySelector<HTMLElement>('[data-chat-message-id="new-a"]')!
+    const container = reply.parentElement!.parentElement!
+    vi.spyOn(container, 'getBoundingClientRect').mockReturnValue({ top: 0, bottom: 400 } as DOMRect)
+    Object.defineProperty(container, 'clientHeight', { configurable: true, value: 400 })
+    vi.spyOn(reply, 'getBoundingClientRect').mockReturnValue({ top: 370, bottom: 420 } as DOMRect)
+    const target = document.querySelector<HTMLElement>('[data-chat-message-id="new-u"]')!
+    const bubble = target.querySelector<HTMLElement>('[data-send-animation-bubble]')!
+    const measure = vi.spyOn(bubble, 'getBoundingClientRect').mockReturnValueOnce({ width: 0, height: 0 } as DOMRect)
+      .mockReturnValue({ left: 160, top: 280, width: 120, height: 40, bottom: 320 } as DOMRect)
+    scrollTo.mockClear()
+    flush()
+    expect(scrollTo).toHaveBeenCalledWith({ top: 52 })
+    flush()
+    expect(measure).toHaveBeenCalledTimes(2)
+    expect(document.querySelector('.gm-ai-send-flight-dot--flying')).toBeInTheDocument()
+    act(() => useSettingsStore.getState().updateAppearanceSettings({ sendMessageAnimationEnabled: false }))
+    expect(target.firstElementChild).not.toHaveStyle({ opacity: '0' })
+    expect(document.querySelector('.gm-ai-send-flight-dot')).toBeNull()
+    useChatStore.setState({ messages: [] })
+  })
+
+  it('收起仍挂载的侧栏会清理发送光点 portal', () => {
+    const initial = useAppStore.getState().aiPanelOpen
+    try {
+      useAppStore.setState({ aiPanelOpen: true })
+      useSettingsStore.getState().updateAppearanceSettings({ sendMessageAnimationEnabled: true })
+      useChatStore.getState().setDraftInput('收起侧栏')
+      render(<AiPanel />)
+      fireEvent.click(screen.getByRole('button', { name: '发送' }))
+      expect(document.querySelector('.gm-ai-send-flight-dot')).toBeInTheDocument()
+      act(() => useAppStore.getState().closeAiPanel())
+      expect(document.querySelector('.gm-ai-send-flight-dot')).toBeNull()
+    } finally {
+      act(() => useAppStore.setState({ aiPanelOpen: initial }))
+    }
+  })
 })

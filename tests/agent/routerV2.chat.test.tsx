@@ -139,6 +139,22 @@ describe('Router V2 real chat orchestration', () => {
     expect(mocks.foreground).toHaveBeenLastCalledWith(false)
     expect(mocks.answer).not.toHaveBeenCalled()
   })
+  it('marks a real single-chunk stream without delaying completion, never an atomic answer', async () => {
+    const { result } = renderHook(() => useAiChat())
+    const burst = '夏日海风'.repeat(120)
+    mocks.chunks.push([{ content: burst, done: true }])
+    await act(async () => { await result.current.sendMessage('你好') })
+    const reply = useChatStore.getState().messages.at(-1)!
+    expect(reply.content).toBe(burst)
+    expect(result.current.streaming).toBe(false)
+    expect(result.current.streamedMessageId).toBe(reply.id)
+    act(() => { useSettingsStore.setState({ ai: { ...useSettingsStore.getState().ai, streamEnabled: false } }) })
+    mocks.classify.mockResolvedValue({ role: 'assistant', id: 'test', content: burst })
+    await act(async () => { await result.current.sendMessage('继续') })
+    expect(result.current.streamedMessageId).toBeNull()
+    expect(useChatStore.getState().messages.at(-1)?.content).toBe(burst)
+  })
+
   it.each(['你好', '这个说法靠谱吗？', '给个建议'])('one main stream, no classifier, no unsolicited retrieval: %s', async query => {
     const { result } = renderHook(() => useAiChat())
     await act(async () => { await result.current.sendMessage(query) })

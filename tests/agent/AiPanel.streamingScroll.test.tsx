@@ -106,4 +106,38 @@ describe('AI 回复滚动', () => {
     flush()
     expect(container.scrollTop).toBe(20)
   })
+
+  it.each([true, false])('同帧大尾收尾仍在回复顶部停住，用户中断=%s', (interrupt) => {
+    height = 110
+    // Supersede an active update before its RAF with a terminal render.
+    update('正在生成回答...')
+    state.streaming = false
+    update('最终回复')
+    flush()
+    const before = container.scrollTop
+    if (interrupt) fireEvent.wheel(container)
+    height = 1200
+    act(() => observers.forEach(callback => callback()))
+    flush()
+    expect(container.scrollTop).toBe(interrupt ? before : 200)
+    height = 1800
+    act(() => observers.forEach(callback => callback()))
+    flush()
+    expect(container.scrollTop).toBe(interrupt ? before : 200)
+  })
+
+  it('同帧多批内容与尺寸更新不取消重排，只读取一次容器几何', () => {
+    const measure = vi.mocked(container.getBoundingClientRect)
+    measure.mockClear()
+    const cancel = vi.spyOn(window, 'cancelAnimationFrame')
+    for (let i = 1; i <= 8; i++) {
+      update('答'.repeat(i))
+      height = 100 + i * 5
+      act(() => observers.forEach(callback => callback()))
+    }
+    flush()
+    expect(measure).toHaveBeenCalledTimes(1)
+    expect(container.scrollTop).toBe(72)
+    expect(cancel).not.toHaveBeenCalled()
+  })
 })

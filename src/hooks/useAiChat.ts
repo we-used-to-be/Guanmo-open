@@ -230,6 +230,9 @@ export function canRetrySelectionAnswer(answer: ChatMessage, parent: ChatMessage
 
 export function useAiChat() {
   const messages = useChatStore((s) => s.messages)
+  // UI-only marker: a successfully completed, filtered stream may finish its
+  // current reveal. Never infer a stream from an atomic retry or tool result.
+  const streamedMessage = useRef<string | null>(null)
   const summaryCache = useRef<Parameters<typeof prepareCompressedChatHistory>[0]['cache']['current']>(null)
   const streaming = useChatStore((s) => s.streaming)
   const error = useChatStore((s) => s.error)
@@ -490,6 +493,7 @@ export function useAiChat() {
       }))
       const requestStartedAt = performance.now()
       const { id: requestId, sessionId: requestSessionId, signal, isCurrent: isCurrentRequest } = request
+      streamedMessage.current = null
       const assistantMessageId = `assistant-${requestId}`
       const readOpenDocuments = () => useEditorStore.getState().tabs
       const updateRequestMessage = (nextContent: string) => {
@@ -655,6 +659,7 @@ export function useAiChat() {
         let pendingActionCount = 0
         let liveAgentStepCount = 0
         let hasVisibleStreamContent = false
+        let streamedAnswer = ''
         let knowledgeActionMessage: string | undefined
         const handleAgentStep = (step: AgentStep) => {
           if (!isCurrentRequest()) return
@@ -668,7 +673,11 @@ export function useAiChat() {
           if (step.type !== 'thought' || !hasVisibleStreamContent) {
             updateRequestMessage(step.type === 'thought' ? planningText : getAgentProgressText(step, knowledgeActionMessage))
           }
-          if (step.type !== 'thought') hasVisibleStreamContent = false
+          if (step.type !== 'thought') {
+            hasVisibleStreamContent = false
+            streamedMessage.current = null
+            streamedAnswer = ''
+          }
           const event = decodeAgentStepEvent(step)
           const knowledgeOutcome = decodeKnowledgeSearchOutcome(event)
           if (event.type === 'progress') {
@@ -760,7 +769,9 @@ export function useAiChat() {
               const visibleContent = routingDecision.candidateTools.includes('replace_current_tab_text')
                 ? parseInlineSelectionEditBlock(streamedContent, true).answer
                 : hideLikelyToolJsonPrefix(streamedContent)
+              streamedAnswer = visibleContent
               if (!visibleContent) return
+              streamedMessage.current = assistantMessageId
               hasVisibleStreamContent = true
               updateRequestMessage(visibleContent)
             },
@@ -817,11 +828,13 @@ export function useAiChat() {
           if (result.finalMessages) {
             const client = getAiClient()
             const finalAnswerMessages = buildAgentFinalAnswerMessages(result.finalMessages)
+            streamedMessage.current = null
             updateRequestMessage('正在生成最终回答...')
             addTimelineItem({ type: 'answer_streaming', label: '生成最终回答' })
 
             const finalAnswerSpanId = startAgentTraceSpan(agentDiagnosticRunId, 'final_answer', { streaming: ai.streamEnabled })
             let finalAnswerFirstText = false
+            streamedAnswer = ''
             await streamFinalAnswer({
               client,
               messages: finalAnswerMessages,
@@ -829,9 +842,11 @@ export function useAiChat() {
               onUpdate: (answer) => {
                 const visible = stripToolCallJson(answer)
                 if (ai.streamEnabled && visible && !finalAnswerFirstText && isCurrentRequest()) {
+                  streamedMessage.current = assistantMessageId
                   finalAnswerFirstText = true
                   finishAgentTraceSpan(agentDiagnosticRunId, finalAnswerSpanId, 'success')
                 }
+                streamedAnswer = visible
                 updateRequestMessage(visible)
               },
               isCancelled: () => !isCurrentRequest(),
@@ -865,6 +880,10 @@ export function useAiChat() {
               selectionContextAttempted,
               inlineSelectionEdit: result.inlineSelectionEdit,
             })
+          }
+          if (isCurrentRequest() && (!streamedAnswer || (!result.finalMessages
+            && (result.reason !== 'completed' || streamedAnswer !== presentation.answer)))) {
+            streamedMessage.current = null
           }
           addTimelineItem({ type: 'done', label: '生成回答完成' })
           // 异步提取候选记忆（Agent 模式）
@@ -928,6 +947,7 @@ export function useAiChat() {
 
   return {
     messages,
+    streamedMessageId: streamedMessage.current,
     streaming,
     error,
     agentMode,

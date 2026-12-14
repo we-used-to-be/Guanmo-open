@@ -1128,8 +1128,8 @@ html[data-fullscreen-transition-phase='focusing'] #root {
 }
 
 @keyframes gmStreamingWord {
-  from { opacity: 0; filter: blur(4px); }
-  to { opacity: 1; filter: blur(0); }
+  from { opacity: 0.32; }
+  to { opacity: 1; }
 }
 
 .gm-ai-send-message-reveal [data-send-animation-bubble] .whitespace-pre-wrap {
@@ -1137,8 +1137,8 @@ html[data-fullscreen-transition-phase='focusing'] #root {
 }
 
 @keyframes gmSendMessageReveal {
-  0%, 18% { filter: blur(5px); }
-  to { filter: blur(0); }
+  from { opacity: 0.3; }
+  to { opacity: 1; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1296,9 +1296,8 @@ html[data-fullscreen-transition-phase='focusing'] #root {
 }
 
 .gm-streaming-word {
-  display: inline-block;
-  max-width: 100%;
-  animation: gmStreamingWord 280ms ease-out backwards;
+  /* Keep the same wrapping as settled text; avoid per-word blur and relayout. */
+  animation: gmStreamingWord 160ms ease-out backwards;
 }
 
 .gm-streaming-caret {

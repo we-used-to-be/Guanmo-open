@@ -119,4 +119,93 @@ describe('SmoothStreamingText', () => {
     view.unmount()
     expect(disconnect).toHaveBeenCalledTimes(2)
   })
+
+  it('大首块、占位替换和持续大块都分帧展示，长回复的动态词节点有上限', () => {
+    const frames: FrameRequestCallback[] = []
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation(callback => frames.push(callback))
+    vi.spyOn(window, 'matchMedia').mockReturnValue({ matches: false } as MediaQueryList)
+    const burst = '夏日海风🙂。'.repeat(300)
+    const view = render(<SmoothStreamingText content={burst} />)
+    expect(view.container.textContent!.length).toBeGreaterThan(0)
+    expect(view.container.textContent!.length).toBeLessThan(32)
+    view.rerender(<SmoothStreamingText content="正在生成回答..." />)
+    view.rerender(<SmoothStreamingText content={burst} />)
+    for (let i = 0; i < 4; i++) act(() => { frames.shift()?.(i * 16) })
+    expect(view.container.textContent).not.toBe(burst)
+    expect(burst.startsWith(view.container.textContent!)).toBe(true)
+    for (let i = 4; i < 40; i++) act(() => { frames.shift()?.(i * 16) })
+    expect(view.container.textContent).toBe(burst)
+    expect(view.container.querySelectorAll('span > span').length).toBeLessThanOrEqual(66)
+  })
+
+  it('大块与完成同帧时，只有真实成功流短暂追平，暂停帧 240ms 后仍可获得 Markdown 全文', () => {
+    vi.useFakeTimers()
+    try {
+      vi.spyOn(window, 'matchMedia').mockReturnValue({ matches: false } as MediaQueryList)
+      vi.spyOn(window, 'requestAnimationFrame').mockReturnValue(7)
+      const content = '海风吹过山坡'.repeat(200)
+      const view = render(<ChatBubble role="assistant" content="正在生成回答..." paceStream={false} isLast streaming />)
+      view.rerender(<ChatBubble role="assistant" content={content} finishStream isLast streaming={false} />)
+      expect(view.container.textContent).toContain('海风吹过')
+      expect(view.container.textContent).not.toContain(content)
+      expect(view.container.querySelector('.gm-streaming-caret')).toBeNull()
+      act(() => vi.advanceTimersByTime(240))
+      expect(view.container.querySelector('.ai-message-content')?.textContent).toBe(content)
+      view.rerender(<ChatBubble role="assistant" content="正在生成回答..." paceStream={false} isLast streaming />)
+      view.rerender(<ChatBubble role="assistant" content={content} isLast streaming={false} />)
+      expect(view.container.querySelector('.ai-message-content')?.textContent).toBe(content)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('短增量末帧到达的新大包独立追赶，不随旧帧一次吐出', () => {
+    const frames: FrameRequestCallback[] = []
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation(callback => frames.push(callback))
+    vi.spyOn(window, 'matchMedia').mockReturnValue({ matches: false } as MediaQueryList)
+    const view = render(<SmoothStreamingText content="开" />)
+    view.rerender(<SmoothStreamingText content="开始展示本文" />)
+    act(() => frames.shift()?.(0))
+    const whole = '开始展示本文' + '风'.repeat(1000)
+    view.rerender(<SmoothStreamingText content={whole} />)
+    act(() => frames.shift()?.(16))
+    expect(view.container.textContent).toBe('开始展示本文')
+    act(() => frames.shift()?.(32))
+    expect(view.container.textContent!.length).toBeGreaterThan(6)
+    expect(view.container.textContent!.length).toBeLessThan(100)
+    for (let i = 3; i < 30; i++) act(() => frames.shift()?.(16 * i))
+    expect(view.container.textContent).toBe(whole)
+  })
+
+  it.each([30, 60, 120])('%i Hz 下跨过短包阈值不突增等待，连续大包加速且仍分帧', (hz) => {
+    vi.spyOn(window, 'matchMedia').mockReturnValue({ matches: false } as MediaQueryList)
+    const frames: FrameRequestCallback[] = []
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation(cb => frames.push(cb))
+    const replay = (size: number, twice = false) => {
+      const view = render(<SmoothStreamingText content="开" />)
+      const chunk = '云'.repeat(size)
+      const answer = '开' + chunk
+      view.rerender(<SmoothStreamingText content={answer} />)
+      const lengths: number[] = []
+      for (let i = 0; frames.length && i < hz; i++) {
+        if (i === 1 && twice) view.rerender(<SmoothStreamingText content={answer + chunk} />)
+        act(() => frames.shift()?.(i * 1000 / hz))
+        lengths.push(view.container.textContent!.length - 1)
+      }
+      expect(view.container.textContent).toBe(twice ? answer + chunk : answer)
+      expect(frames).toHaveLength(0)
+      view.unmount()
+      return lengths
+    }
+
+    expect(replay(4)).toEqual([4])
+    const threshold = replay(32)
+    const next = replay(33)
+    expect(next.length).toBeGreaterThan(1)
+    expect(next.length).toBeLessThanOrEqual(threshold.length + 1)
+    const pair = replay(1000, true)
+    expect(pair[0]).toBeLessThan(1000)
+    expect(pair.some(n => n > 1000 && n < 2000)).toBe(true)
+    expect((pair.length - 1) * 1000 / hz).toBeLessThanOrEqual(340)
+  })
 })
