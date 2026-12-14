@@ -71,19 +71,35 @@ export async function reconcileDocumentChunks(
     : await Promise.all(parsedChunks.map((chunk) => (
         createEmbeddingInputHash(chunk, nextDocument.title)
       )))
+  // Match exact text, not the normalized short hash. Buckets keep the original tie order.
+  const byContent = new Map<string, Chunk[]>()
+  for (const old of oldChunks) {
+    const bucket = byContent.get(old.content)
+    if (bucket) bucket.push(old)
+    else byContent.set(old.content, [old])
+  }
+
   for (let index = 0; index < parsedChunks.length; index += 1) {
     const parsedChunk = parsedChunks[index]
-    const candidates = oldChunks.filter((candidate) => (
-      !usedOldIds.has(candidate.id) && candidate.content === parsedChunk.content
-    ))
-    const oldChunk = candidates.sort((left, right) => {
-      const affinity = (candidate: Chunk) => (
-        (candidate.titlePath?.join('\0') === parsedChunk.titlePath?.join('\0') ? 4 : 0)
-        + (candidate.sourceType === parsedChunk.sourceType ? 2 : 0)
-        - Math.abs(candidate.index - parsedChunk.index)
-      )
-      return affinity(right) - affinity(left)
-    })[0]
+    const candidates = byContent.get(parsedChunk.content)
+    let oldChunk: Chunk | undefined
+    if (candidates?.length) {
+      const title = parsedChunk.titlePath?.join('\0')
+      let best = -Infinity
+      let match = -1
+      for (let i = 0; i < candidates.length; i++) {
+        const candidate = candidates[i]
+        if (usedOldIds.has(candidate.id)) continue
+        const score = (candidate.titlePath?.join('\0') === title ? 4 : 0)
+          + (candidate.sourceType === parsedChunk.sourceType ? 2 : 0)
+          - Math.abs(candidate.index - parsedChunk.index)
+        if (score > best) {
+          best = score
+          match = i
+        }
+      }
+      if (match >= 0) oldChunk = candidates.splice(match, 1)[0]
+    }
     if (oldChunk) usedOldIds.add(oldChunk.id)
     const embeddingInputHash = embeddingModel === null
       ? oldChunk?.embeddingInputHash
