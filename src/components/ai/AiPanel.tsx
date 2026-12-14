@@ -2547,7 +2547,7 @@ export const ChatBubble = memo(function ChatBubble({
           </div>
         </div>
         {!isUser && (messageSources.length > 0 || canSave || onRetry || onReplaceSelection) && (
-          <MessageSources sources={messageSources} onOpenSource={onOpenSource} action={(canSave || onRetry || onReplaceSelection) ? (
+          <MessageSources sources={messageSources} streaming={isAssistantStreaming} onOpenSource={onOpenSource} action={(canSave || onRetry || onReplaceSelection) ? (
           <div className="flex min-w-0 flex-wrap items-center justify-end gap-x-1">
           {onRetry && <button type="button" onClick={onRetry} title="读取邻文后重答" aria-label="读取邻文后重答"
             className="flex h-7 w-7 items-center justify-center rounded-md text-gm-text-secondary opacity-0 pointer-events-none transition-opacity group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto hover:bg-gm-surface-hover focus-visible:opacity-100 focus-visible:pointer-events-auto focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-gm-primary">
@@ -2716,17 +2716,19 @@ function AiAvatar({
 
 function MessageSources({
   sources,
+  streaming,
   onOpenSource,
   action,
 }: {
   sources: ChatMessageSource[]
+  streaming: boolean
   onOpenSource?: (source: LocalChatMessageSource) => void
   action?: React.ReactNode
 }) {
   const [expanded, setExpanded] = useState(false)
 
   return (
-    <div className="gm-ai-message-actions">
+    <div className="gm-ai-message-actions" style={streaming && sources.length > 0 ? { paddingTop: 'calc(1.7 * var(--gm-ai-chat-font-size))' } : undefined}>
       <div className="flex items-center justify-between gap-2">
       {sources.length > 0 ? <button
         type="button"

@@ -128,6 +128,33 @@ describe('MarkdownPreview Front Matter 布局', () => {
     expect(nextTop()).toBe('132px')
   })
 
+  it('长文滚动后往返切换主题保持顶部段落和段内偏移', async () => {
+    const host = createPreviewHost(() => 600)
+    const appearance = useSettingsStore.getState().appearance
+    const content = Array.from({ length: 100 }, (_, i) => `匿名段落 ${i}`).join('\n\n')
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this === host) return rect(600, 800)
+      if (this.dataset.mdBlockIndex === undefined) return rect(600, 0)
+      return rect(600, 100, Number.parseFloat(this.style.top) - host.scrollTop)
+    })
+    render(<MarkdownPreview content={content} />, { container: host })
+    await act(async () => {
+      host.scrollTop = 1234
+      host.dispatchEvent(new Event('scroll'))
+    })
+    const anchorTop = () => host.querySelector('[data-md-block-index="12"]')?.getBoundingClientRect().top
+    expect(host.querySelector('[data-md-block-index="0"]')).toBeNull()
+    expect(anchorTop()).toBe(-34)
+    try {
+      const themeId = appearance.themeId === 'dark' ? 'light' : 'dark'
+      act(() => { useSettingsStore.setState({ appearance: { ...appearance, themeId } }) })
+      expect(anchorTop()).toBe(-34)
+    } finally {
+      act(() => { useSettingsStore.setState({ appearance }) })
+    }
+    expect(anchorTop()).toBe(-34)
+  })
+
   it('宽度连续变化时在布局阶段重新测量已挂载块', () => {
     let viewportWidth = 600
     const heightReads = new Map<string, number>()

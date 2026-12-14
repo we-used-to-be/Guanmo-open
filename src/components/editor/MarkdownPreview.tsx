@@ -592,7 +592,6 @@ export const MarkdownPreview = memo(forwardRef(function MarkdownPreview({
   const markActionRef = useRef<Promise<void> | null>(null)
   const readingMarkCloseTimerRef = useRef<number | null>(null)
   const readingMarkReducedMotionRef = useRef(false)
-  const themeId = useSettingsStore((state) => state.appearance.themeId)
   // Virtual scrolling state
   const scrollContainerRef = useRef<HTMLElement | null>(null)
   const measuredHeightsRef = useRef<Map<string, number>>(new Map())
@@ -616,7 +615,6 @@ export const MarkdownPreview = memo(forwardRef(function MarkdownPreview({
     lineHeight: number
     fontFamily: string
     wordWrap: boolean
-    theme: string
   } | null>(null)
   const [scrollState, setScrollState] = useState<{ scrollTop: number; viewportHeight: number; viewportWidth: number }>({ scrollTop: initialScrollTarget, viewportHeight: 800, viewportWidth: 0 })
   const [measurementRevision, setMeasurementRevision] = useState(0)
@@ -714,14 +712,14 @@ export const MarkdownPreview = memo(forwardRef(function MarkdownPreview({
   const focusedMarkIdRef = useRef<string | null>(null)
 
   const measurementKey = measurementKeyRef.current
+  // 换肤时保留视口上方已卸载块的实测高度，实际尺寸变化由 ResizeObserver 处理。
   const layoutChanged = Boolean(
     !measurementKey
     || measurementKey.documentKey !== documentKey
     || measurementKey.fontSize !== fontSize
     || measurementKey.lineHeight !== lineHeight
     || measurementKey.fontFamily !== fontFamily
-    || measurementKey.wordWrap !== wordWrap
-    || measurementKey.theme !== themeId,
+    || measurementKey.wordWrap !== wordWrap,
   )
   const contentChanged = measurementKey?.content !== displayedContent
   if (layoutChanged) {
@@ -794,7 +792,7 @@ export const MarkdownPreview = memo(forwardRef(function MarkdownPreview({
     }
     pendingPreviewPatchRef.current = null
   }
-  measurementKeyRef.current = { content: displayedContent, documentKey, fontSize, lineHeight, fontFamily, wordWrap, theme: themeId }
+  measurementKeyRef.current = { content: displayedContent, documentKey, fontSize, lineHeight, fontFamily, wordWrap }
   previousModelRef.current = model
 
   // 交互 HTML 瞬时状态失效：文档内容或文档身份变化即整体清除（渲染期执行，
@@ -2013,7 +2011,7 @@ export const MarkdownPreview = memo(forwardRef(function MarkdownPreview({
       return
     }
     setScrollState((state) => ({ ...state }))
-  }, [estimateBlockHeight, measurementRevision, model, visible.startIndex, visible.endIndex, scrollState.viewportWidth, themeId])
+  }, [estimateBlockHeight, measurementRevision, model, visible.startIndex, visible.endIndex, scrollState.viewportWidth])
 
   // 未挂载搜索目标的单次幂等校正：目标块进入虚拟窗口后，优先按真实 DOM Range
   // 对齐关键词；无精确标注时退回块顶部，不重新计算全文估算位置。
@@ -2878,7 +2876,7 @@ export const MarkdownPreview = memo(forwardRef(function MarkdownPreview({
             const line = getNodeStartLine(node, base)
             const id = line ? `heading-${line}` : createHeadingId(getText(children), headingIds)
             return (
-              <h3 id={id} data-heading-id={id} data-md-line={line} onClick={() => handleHeadingClick(line, onHeadingClick)} className="scroll-mt-6 font-semibold mt-7 mb-2 text-gm-text" style={{ fontSize: '1.25em' }}>
+              <h3 id={id} data-heading-id={id} data-md-line={line} onClick={() => handleHeadingClick(line, onHeadingClick)} className="scroll-mt-6 font-semibold mt-8 mb-1 text-gm-text" style={{ fontSize: '1.25em' }}>
                 {children}
               </h3>
             )
@@ -2889,16 +2887,16 @@ export const MarkdownPreview = memo(forwardRef(function MarkdownPreview({
             const line = getNodeStartLine(node, base)
             const id = line ? `heading-${line}` : createHeadingId(getText(children), headingIds)
             return (
-              <h4 id={id} data-heading-id={id} data-md-line={line} onClick={() => handleHeadingClick(line, onHeadingClick)} className="scroll-mt-6 font-bold mt-4 mb-2 text-gm-text" style={{ fontSize: '1.1em' }}>
+              <h4 id={id} data-heading-id={id} data-md-line={line} onClick={() => handleHeadingClick(line, onHeadingClick)} className="scroll-mt-6 font-bold mt-6 mb-1 text-gm-text" style={{ fontSize: '1.1em' }}>
                 {children}
               </h4>
             )
           },
           h5: ({ node: _node, className, ...props }) => (
-            <h5 {...props} className={`mt-4 mb-2 font-semibold text-gm-text ${className ?? ''}`} />
+            <h5 {...props} className={`mt-6 mb-1 font-semibold text-gm-text ${className ?? ''}`} />
           ),
           h6: ({ node: _node, className, ...props }) => (
-            <h6 {...props} className={`mt-4 mb-2 font-semibold text-gm-text-secondary ${className ?? ''}`} style={{ fontSize: '0.95em', ...props.style }} />
+            <h6 {...props} className={`mt-6 mb-1 font-semibold text-gm-text-secondary ${className ?? ''}`} style={{ fontSize: '0.95em', ...props.style }} />
           ),
           p: ({ children, node, ...props }) => {
             // eslint-disable-next-line react-hooks/rules-of-hooks
