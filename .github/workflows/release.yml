@@ -143,6 +143,25 @@ jobs:
       - name: Build Tauri application
         run: npm run tauri build
 
+      - name: Verify Windows release version
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          $version = (Get-Content -Raw package.json | ConvertFrom-Json).version
+          $release = "src-tauri/target/release"
+          $product = (Get-Item -LiteralPath "$release/guanmo.exe").VersionInfo.ProductVersion
+          if ($env:RELEASE_TAG -cne "v$version" -or $product -cne $version) {
+            throw "Version mismatch: tag=$env:RELEASE_TAG package=$version guanmo.exe=$product"
+          }
+          foreach ($pattern in 'nsis/*.exe', 'msi/*.msi') {
+            $files = @(Get-ChildItem -File -Path "$release/bundle/$pattern")
+            if (!$files.Count) { throw "Missing installer: $pattern" }
+            foreach ($file in $files) {
+              if (!$file.Name.Contains("_${version}_")) { throw "Unexpected installer version: $($file.Name)" }
+            }
+          }
+
       - name: Create portable package
         shell: pwsh
         env:

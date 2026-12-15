@@ -15,6 +15,8 @@
 | `README.md` | 徽章/版本引用（如有） |
 | `CHANGELOG.md` | 新版本标题 |
 
+同步更新 npm 根包锁定信息、Cargo.toml 及 Cargo.lock 中 guanmo 自身版本。仅改应用版本号时，按[发布预检第 5.5 节](release-preflight.md)复用已有本地验收。CI 在创建 Release 前校验最终产物版本。
+
 ### 1.2 安全检查：审计最近一个 tag 之后的全部 commit
 
 ```bash
