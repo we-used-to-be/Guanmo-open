@@ -10,7 +10,7 @@ const result = await build({
   logLevel: 'silent',
   alias: { '@': `${process.cwd()}/src` },
   banner: {
-    js: `globalThis.window = globalThis; globalThis.window.addEventListener = () => {}; globalThis.window.removeEventListener = () => {}; globalThis.document = { addEventListener: () => {}, visibilityState: 'visible' }; globalThis.localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };`,
+    js: `globalThis.window = globalThis; globalThis.window.addEventListener = () => {}; globalThis.window.removeEventListener = () => {}; globalThis.window.dispatchEvent = () => true; globalThis.document = { addEventListener: () => {}, visibilityState: 'visible' }; globalThis.localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };`,
   },
 })
 

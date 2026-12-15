@@ -34,7 +34,19 @@ export function toReadingArtifactMessageReference(
   }
 }
 
-function isReference(value: unknown): value is ReadingArtifactMessageReference {
+// Only the model needs the saved excerpt alongside the note. Never read the source file.
+export function toReadingArtifactToolResult(item: ReadingArtifactItem, detail = false) {
+  const ref = toReadingArtifactMessageReference(item, detail ? 12000 : PREVIEW_LIMIT)
+  if (item.backing !== 'reading_mark' || item.type !== 'annotation' || !item.quote) return ref
+
+  const limit = detail ? 1200 : PREVIEW_LIMIT
+  if (item.quote.length <= limit) return { ...ref, quote: item.quote }
+  // Reserve room for the ellipsis and keep UTF-16 surrogate pairs intact.
+  const end = /[\uD800-\uDBFF]/.test(item.quote[limit - 2]) ? limit - 2 : limit - 1
+  return { ...ref, quote: item.quote.slice(0, end) + '…' }
+}
+
+function isReference(value: unknown): value is ReadingArtifactMessageReference & { quote?: unknown } {
   if (!value || typeof value !== 'object') return false
   const ref = value as Partial<ReadingArtifactMessageReference>
   return typeof ref.key === 'string'
@@ -60,7 +72,8 @@ export function extractReadingArtifactReferences(
     for (const value of values) {
       if (!isReference(value) || seen.has(value.key)) continue
       seen.add(value.key)
-      refs.push(value)
+      const { quote: _quote, ...reference } = value
+      refs.push(reference)
       if (refs.length >= MAX_ARTIFACT_REFERENCES) break
     }
     return refs

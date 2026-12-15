@@ -5142,7 +5142,8 @@ mod tests {
             .await
             .unwrap()
             .is_empty());
-        let rows: Vec<(String, String, String, Option<String>, Option<String>)> = sqlx::query_as(
+        type EmbeddingRow = (String, String, String, Option<String>, Option<String>);
+        let rows: Vec<EmbeddingRow> = sqlx::query_as(
             "SELECT chunk_id, embedding, embedding_model, preprocess_version, input_hash FROM embeddings ORDER BY chunk_id",
         )
         .fetch_all(&pool)

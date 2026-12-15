@@ -25,6 +25,10 @@ const jsBytes = totalBytes(jsFiles)
 const cssBytes = totalBytes(cssFiles)
 const jsSources = await Promise.all(jsFiles.map((file) => readFile(join(dist, 'assets', file), 'utf8')))
 const bundle = jsSources.join('\n')
+const probeCommands = ['document.previewSearch', 'knowledge.indexActive', 'knowledge.searchActive', 'memory.searchConfirmed']
+for (const command of probeCommands) {
+  assert.equal(bundle.includes(command), mode === 'desktop-debug-bridge', `调试命令构建边界异常: ${command}`)
+}
 if (mode === 'desktop-debug-bridge') {
   assert.ok(jsFiles.some((file) => /^debugBridge-/i.test(file)), 'Release 测试包必须产出独立 Debug Bridge chunk')
   assert.match(bundle, /document\.snapshot/, 'Release 测试包必须包含白名单桥接命令')

@@ -27,7 +27,7 @@ import {
   READING_REMINDER_FEATURE_AVAILABLE,
 } from '@/services/readingReminderFeature'
 import { loadReadingArtifactItemsPageCommand, loadReadingArtifactItemByKeyCommand } from './artifactCommands'
-import { toReadingArtifactMessageReference } from './readingArtifactReferences'
+import { toReadingArtifactToolResult } from './readingArtifactReferences'
 import type { ReadingArtifactItemType } from '@/services/readingArtifactCenter'
 import { buildSemanticDocumentStructure } from '@/services/rag/semanticChunker'
 import { createExactContentHash } from '@/services/rag/contentHash'
@@ -455,7 +455,7 @@ export function registerBuiltinTools() {
 
   registerTool({
     name: 'read_reading_artifacts',
-    description: '只读检索已保存的阅读成果，包括人工高亮、批注和 AI 成果。支持关键词、成果类型、来源文档和数量筛选；不读取来源文档全文、不修改任何数据。无关键词按最近更新返回；仅传稳定键 key 时读取单条成果详情，最多 12000 字符，不代表原文。',
+    description: '只读检索已保存的阅读成果，包括人工高亮、批注和 AI 成果。支持关键词、成果类型、来源文档和数量筛选；不读取来源文档全文、不修改任何数据。人工批注的 quote 是标注时保存的原文摘录，preview 是备注预览，详情 content 是备注正文。无关键词按最近更新返回；仅传稳定键 key 时读取单条详情，摘录最多 1200 字符。',
     parameters: [
       { name: 'key', type: 'string', description: '仅查看详情时单独传 mark:<id> 或 ai:<id>。不与搜索参数并用。', required: false },
       { name: 'query', type: 'string', description: '关键词，可搜索成果标题、正文、摘录和来源文件名', required: false },
@@ -474,10 +474,11 @@ export function registerBuiltinTools() {
         const key = (args.key as string).trim()
         const loaded = await loadReadingArtifactItemByKeyCommand(key, artifactWorkspaceRoots())
         if (!loaded) return JSON.stringify({ kind: 'reading_artifact_detail', key, result: null, notFound: true })
-        const reference = toReadingArtifactMessageReference(loaded.item, 12000)
+        const reference = toReadingArtifactToolResult(loaded.item, true)
         const fullContent = loaded.item.content || loaded.item.quote || loaded.item.question || ''
         const truncated = fullContent.length > 12000
-        const boundedContent = truncated ? `${fullContent.slice(0, 11999)}…` : fullContent
+          || ('quote' in reference && reference.quote !== loaded.item.quote)
+        const boundedContent = fullContent.length > 12000 ? `${fullContent.slice(0, 11999)}…` : fullContent
         return JSON.stringify({
           kind: 'reading_artifact_detail',
           key,
@@ -504,7 +505,7 @@ export function registerBuiltinTools() {
       return JSON.stringify({
         kind: 'reading_artifact_search',
         query,
-        results: page.items.slice(0, 10).map((item) => toReadingArtifactMessageReference(item)),
+        results: page.items.slice(0, 10).map((item) => toReadingArtifactToolResult(item)),
         total: page.total,
         hasMore: page.hasMore,
       })

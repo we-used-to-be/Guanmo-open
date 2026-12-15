@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import { useAppStore } from '../src/stores/appStore'
 import { useChatStore } from '../src/stores/chatStore'
 import { useEditorStore } from '../src/stores/editorStore'
-import { applyPendingEditCommand } from '../src/services/pendingEditCommand'
+import { applyInlineSelectionEditCommand, applyPendingEditCommand } from '../src/services/pendingEditCommand'
+import { createExactContentHash } from '../src/services/rag/contentHash'
 import type { EditConfirmation } from '../src/services/ai/types'
 
 const baseTab = {
@@ -27,15 +28,18 @@ useAppStore.setState({ aiPanelOpen: true })
 useAppStore.getState().closeAiPanel()
 assert.equal(useAppStore.getState().aiPanelOpen, false)
 
-const pendingEdit: EditConfirmation = {
-  id: 'edit-a',
-  messageId: 'message-a',
+const selection = {
   oldText: 'beta',
   newText: 'BETA',
   tabId: baseTab.id,
   tabTitle: baseTab.title,
   replaceFrom: 6,
   replaceTo: 10,
+}
+const pendingEdit: EditConfirmation = {
+  ...selection,
+  id: 'edit-a',
+  messageId: 'message-a',
   status: 'pending',
 }
 useEditorStore.setState({ tabs: [baseTab], activeTabId: baseTab.id })
@@ -44,9 +48,27 @@ useChatStore.setState({
   pendingEdit,
   saveCurrentSession: async () => {},
 })
-assert.equal(applyPendingEditCommand(pendingEdit.id), true)
+assert.equal(applyPendingEditCommand(pendingEdit.id), false, 'history cannot authorize a new edit')
+assert.equal(useEditorStore.getState().tabs[0].content, baseTab.content)
+
+useChatStore.setState({
+  error: null,
+  pendingEdit: null,
+  messages: [{
+    id: 'inline-a', role: 'assistant', content: selection.newText, timestamp: Date.now(),
+    inlineSelectionEdit: {
+      ...selection, filePath: baseTab.filePath, documentVersion: await createExactContentHash(baseTab.content),
+    },
+  }],
+})
+assert.equal(await applyInlineSelectionEditCommand('inline-a'), true)
 assert.equal(useEditorStore.getState().tabs[0].content, 'alpha BETA gamma')
 assert.equal(useChatStore.getState().pendingEdit?.status, 'applied')
+const applied = useChatStore.getState().pendingEdit
+assert.ok(applied?.appliedInline)
+useChatStore.getState().createUndoPendingEdit(applied.id)
+assert.equal(applyPendingEditCommand(), true)
+assert.equal(useEditorStore.getState().tabs[0].content, baseTab.content)
 
 useChatStore.getState().resetHistoryState()
 const resetChat = useChatStore.getState()

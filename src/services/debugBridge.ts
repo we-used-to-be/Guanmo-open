@@ -28,6 +28,10 @@ const allowedCommands = new Set([
   'document.edit',
   'document.setMode',
   'document.save',
+  'document.previewSearch',
+  'knowledge.indexActive',
+  'knowledge.searchActive',
+  'memory.searchConfirmed',
   'ai.open',
   'ai.configureDeepSeek',
   'ai.context.selection',
@@ -58,9 +62,57 @@ const commands = new Map<string, DebugCommand>()
 const createdArtifactIds = new Set<string>()
 const createdMarkIds = new Set<string>()
 
+// Use the open tab as the only source of paths and content. Never return retrieved text.
+async function probeKnowledge(args: unknown, index: boolean) {
+  if (!isRecord(args) || typeof args.tabId !== 'string' || 'filePath' in args || 'content' in args) {
+    throw new Error('invalid_knowledge_request')
+  }
+  const { useEditorStore } = await import('@/stores/editorStore')
+  const current = () => {
+    const state = useEditorStore.getState()
+    const tab = state.tabs.find(t => t.id === args.tabId && t.id === state.activeTabId)
+    if (!tab?.filePath || tab.modified || tab.savedContent !== tab.content) throw new Error('saved_active_tab_required')
+    return { filePath: tab.filePath, title: tab.title, content: tab.content }
+  }
+  if (index) {
+    const { addKnowledgeDocument } = await import('@/services/rag/knowledgeBase')
+    const result = await addKnowledgeDocument(current())
+    return { success: result.success }
+  }
+  const query = probeQuery(args)
+  const { searchRelevant } = await import('@/services/rag/pipeline')
+  const { filePath } = current()
+  const hits = await searchRelevant(query, { filePaths: [filePath], currentFilePath: filePath })
+  return {
+    count: hits.length,
+    matches: hits.filter(hit => hit.chunk.content.includes(query)).length,
+    modes: [...new Set(hits.map(hit => hit.retrievalMode))],
+  }
+}
+
+function probeQuery(args: unknown) {
+  if (!isRecord(args) || typeof args.query !== 'string' || !args.query.trim() || args.query.length > 128) {
+    throw new Error('invalid_probe_query')
+  }
+  return args.query.trim()
+}
+
+async function probeMemory(args: unknown) {
+  const query = probeQuery(args)
+  const { searchMemories } = await import('@/services/memory/memoryService')
+  const hits = await searchMemories(query, { mode: 'strong', scopeType: 'global', topK: 5 })
+  return { count: hits.length, matches: hits.filter(hit => hit.content.includes(query)).length }
+}
+
 export function installDebugBridge(): (() => void) | null {
   if (!isDebugBridgeEnabled()) return null
   if (window.__GUANMO_DEBUG_BRIDGE__) throw new Error('debug_bridge_already_installed')
+
+  registerDebugCommands({
+    'knowledge.indexActive': args => probeKnowledge(args, true),
+    'knowledge.searchActive': args => probeKnowledge(args, false),
+    'memory.searchConfirmed': probeMemory,
+  })
 
   const requestIds = new Set<string>()
   const closedResponse = (requestId: string): DebugResponse => ({

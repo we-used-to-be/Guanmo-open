@@ -288,6 +288,18 @@ export function EditorArea({ databaseReady = true }: EditorAreaProps) {
         },
       }
     },
+    'document.previewSearch': (args) => {
+      if (!isRecord(args) || typeof args.tabId !== 'string' || typeof args.query !== 'string'
+        || !args.query.trim() || args.query.length > 128) {
+        throw debugBridgeError('invalid_preview_query', 'A tab and a short search query are required')
+      }
+      requireActiveDebugTab(args.tabId)
+      if (useEditorStore.getState().viewMode !== 'preview') throw debugBridgeError('preview_required', 'Switch to preview first')
+      window.dispatchEvent(new Event(EDITOR_SEARCH_OPENED_EVENT))
+      const requestId = ++searchRequestIdRef.current
+      setSearchRequest({ requestId, target: 'preview', initialQuery: args.query })
+      return { requestId }
+    },
     'document.edit': async (args) => {
       if (!isRecord(args) || typeof args.tabId !== 'string' || typeof args.content !== 'string') {
         throw debugBridgeError('invalid_document_edit', 'tabId and content are required')
