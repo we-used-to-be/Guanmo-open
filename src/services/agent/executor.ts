@@ -1547,18 +1547,10 @@ async function runAgentInternal({
     {
       const editCalls = parsedToolCalls.filter(call => call.name === 'replace_current_tab_text')
       const draft = editCalls[0]?.args?.newText
-      const answer = optionalEditBlock?.answer ?? content
-      const actionMessage = normalizeActionMessage(answer)
-      const isEditActionMessage = Boolean(actionMessage && (
-        /^(?:我会|我将|我先|接下来我会).*(?:改写|润色|总结|压缩|替换|重写|整理|生成)/.test(actionMessage)
-        || /(?:生成|准备|提交)(?:一份|一个|一张)?(?:文本|选区|修改|替换|改写)*(?:稿件|替换稿|提案|确认卡片)[。！!]?$/.test(actionMessage)
-      ))
-      const quotedDraft = typeof draft === 'string' && [['「', '」'], ['“', '”'], ['『', '』']].some(([open, close]) =>
-        answer.includes(`${open}${draft.trim()}${close}`))
+      // The confirmed draft comes from the structured call, never from accompanying prose.
       if (!allowsInlineSelectionEdit || modelResponseIncomplete || editCalls.length !== 1 || (hasNativeCalls && nativeCallCount !== 1)
         || unmetReadCapabilities().length > 0 || typeof draft !== 'string' || !draft.trim()
-        || editCalls[0].args.replaceWholeDocument === true
-        || (answer.trim() && answer.trim() !== draft.trim() && !isEditActionMessage && !quotedDraft)) {
+        || editCalls[0].args.replaceWholeDocument === true) {
         parsedToolCalls = parsedToolCalls.filter(call => call.name !== 'replace_current_tab_text')
       }
     }

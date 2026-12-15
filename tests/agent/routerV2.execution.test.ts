@@ -76,7 +76,7 @@ describe('Router V2 execution boundary', () => {
     expect(result.inlineSelectionEdit).toBeUndefined()
   })
 
-  it.each(['native', 'native with action', 'native incomplete', 'text', 'text with explanation', 'example', 'conflict', 'stale selection'] as const)(
+  it.each(['native', 'native with action', '改写', '替换', 'native incomplete', 'text', 'text with explanation', 'example', 'conflict', 'stale selection'] as const)(
     'applies the optional rewrite protocol to %s without editing the document', async (mode) => {
       const filePath = 'C:/Temp/anonymous-rewrite.md'
       const original = mode === 'stale selection' ? '新增前缀原文后缀' : '前缀原文后缀'
@@ -90,19 +90,21 @@ describe('Router V2 execution boundary', () => {
       })
       const args = { targetId: 'target', newText: draft }
       const json = JSON.stringify({ tool: 'replace_current_tab_text', args })
-      const answer = mode === 'text' || mode === 'text with explanation'
+      const shortRequest = mode === '改写' || mode === '替换'
+      const answer = shortRequest ? `${mode}如下：` : mode === 'text' || mode === 'text with explanation'
         ? `${mode === 'text' ? draft : `润色为「${draft}」，保留了原意。`}\n\n\`\`\`guanmo-edit\n${json}\n\`\`\``
         : mode === 'example' ? `\`\`\`json\n${json}\n\`\`\`` : mode === 'conflict' ? '另一份答案'
           : mode === 'native with action' ? '把选区润色成一句完整中文，生成替换确认卡片。' : ''
       chat.mockResolvedValueOnce({ id: 'anonymous', content: answer, role: 'assistant',
         ...(mode === 'native incomplete' ? { incomplete: true } : {}),
-        ...(mode === 'native' || mode === 'native with action' || mode === 'conflict' || mode === 'native incomplete' || mode === 'stale selection'
+        ...(shortRequest || mode === 'native' || mode === 'native with action' || mode === 'conflict' || mode === 'native incomplete' || mode === 'stale selection'
           ? { toolCalls: [{ name: 'replace_current_tab_text', id: 'draft', args }] } : {}),
       })
       try {
-        const result = await executor.runAgent({ query: '把选区总结成两行', candidateToolNames: ['replace_current_tab_text'],
+        const result = await executor.runAgent({ query: shortRequest ? mode : '把选区总结成两行', candidateToolNames: ['replace_current_tab_text'],
           streamEnabled: false, hasCurrentEditTarget: true, currentEditTargetCount: 1 })
-        if (mode === 'native' || mode === 'native with action' || mode === 'text' || mode === 'text with explanation') {
+        // Even if the accompanying prose differs, only the tool draft is displayed and offered.
+        if (shortRequest || mode === 'native' || mode === 'native with action' || mode === 'conflict' || mode === 'text' || mode === 'text with explanation') {
           expect(result.answer).toBe(draft)
           expect(result.inlineSelectionEdit).toMatchObject({ filePath, newText: draft, oldText: '原文', replaceFrom: 2, replaceTo: 4 })
         } else {

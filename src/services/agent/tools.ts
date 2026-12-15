@@ -870,7 +870,7 @@ export function registerBuiltinTools() {
 
   registerTool({
     name: 'replace_current_tab_text',
-    description: '仅为本轮唯一可编辑的选区生成替换提案，用户确认后才修改。只需讨论、解释或比较时不要调用。',
+    description: '仅当用户本轮明确要求修改原文时，为唯一可编辑选区生成一份完整替换稿，用户确认后才修改。判断依据是用户是否要求改动原文，不能因为回答可用作替换稿就调用，也不得沿用历史会话的修改意图。直接要求改写、润色或精简选区时调用。翻译、解释、总结等请求默认直接回答，只有本轮明确要求替换原文或写回选区时才调用。用户禁止修改、只要建议或要求多个版本时不调用。',
     parameters: [
       { name: 'targetId', type: 'string', description: '本轮给出的选区 ID（可省略，宿主按唯一选区绑定）', required: false },
       { name: 'newText', type: 'string', description: '完整替换稿，仅替换授权的字符范围', required: true },
