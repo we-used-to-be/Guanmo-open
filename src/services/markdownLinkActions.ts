@@ -1,6 +1,7 @@
 import { convertFileSrc } from '@tauri-apps/api/core'
 import { prepareMarkdownImage, requestSelectedPathAccess } from '@/hooks/useTauri'
 import { readRememberedMarkdownFileForOpen } from '@/services/markdownFileOpenPolicy'
+import { toast } from '@/services/toast'
 import { createMarkdownPreviewModel, findAnchorTarget } from '@/services/markdownPreviewModel'
 import { isSameFilePath, normalizeFilePath } from '@/services/pathIdentity'
 import { resolveMarkdownLink } from '@/services/markdownLinks'
@@ -8,15 +9,35 @@ import { scheduleMarkdownDocumentIndex } from '@/services/rag/indexer'
 import { useEditorStore } from '@/stores/editorStore'
 
 const pendingReads = new Map<string, Promise<string>>()
+const authorizationCounts = new Map<string, number>()
+let workspaceHintShown = false
 
-async function openMarkdown(path: string, fragment: string): Promise<void> {
+async function requestLinkAccess(path: string, sourcePath: string | null | undefined): Promise<boolean> {
+  const source = sourcePath ? normalizeFilePath(sourcePath) : ''
+  let showHint = false
+  if (source && !workspaceHintShown) {
+    const count = (authorizationCounts.get(source) ?? 0) + 1
+    authorizationCounts.set(source, count)
+    if (count >= 2) {
+      workspaceHintShown = true
+      showHint = true
+    }
+  }
+  try {
+    return await requestSelectedPathAccess(path)
+  } finally {
+    if (showHint) toast.info('将文档所在文件夹添加为工作区，可免去逐个授权。')
+  }
+}
+
+async function openMarkdown(path: string, fragment: string, sourcePath?: string | null): Promise<void> {
   let state = useEditorStore.getState()
   let tab = state.tabs.find((item) => isSameFilePath(item.filePath, path))
   if (!tab) {
     const key = normalizeFilePath(path)
     let read = pendingReads.get(key)
     if (!read) {
-      read = readRememberedMarkdownFileForOpen(path).finally(() => { pendingReads.delete(key) })
+      read = readRememberedMarkdownFileForOpen(path, (target) => requestLinkAccess(target, sourcePath)).finally(() => { pendingReads.delete(key) })
       pendingReads.set(key, read)
     }
     const content = await read
@@ -53,7 +74,7 @@ export async function followMarkdownLink(
     return
   }
   if (target.kind === 'markdown') {
-    await openMarkdown(target.path, target.fragment)
+    await openMarkdown(target.path, target.fragment, sourcePath)
     return
   }
   if (target.kind === 'image') {

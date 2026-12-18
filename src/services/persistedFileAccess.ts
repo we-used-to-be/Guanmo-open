@@ -106,9 +106,9 @@ export async function recoverRememberedAccess<T>(
   }
 }
 
-export function readRememberedFile(path: string, options: ReadFileOptions = {}): Promise<string> {
+export function readRememberedFile(path: string, options: ReadFileOptions = {}, requestAccess = requestSelectedPathAccess): Promise<string> {
   return waitForFileAccessRestore().then(() =>
-    recoverRememberedAccess(path, () => readFile(path, options), requestSelectedPathAccess)
+    recoverRememberedAccess(path, () => readFile(path, options), requestAccess)
   )
 }
 

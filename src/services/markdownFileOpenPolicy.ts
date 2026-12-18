@@ -32,9 +32,9 @@ export async function readMarkdownFileForOpen(path: string): Promise<string> {
   return normalizeTooLargeRead(() => readFile(path, { maxBytes: MAX_OPEN_MARKDOWN_BYTES }))
 }
 
-export async function readRememberedMarkdownFileForOpen(path: string): Promise<string> {
+export async function readRememberedMarkdownFileForOpen(path: string, requestAccess?: (path: string) => Promise<boolean>): Promise<string> {
   if (isWebRuntime()) return normalizeTooLargeRead(() => readBrowserFile(path))
-  return normalizeTooLargeRead(() => readRememberedFile(path, { maxBytes: MAX_OPEN_MARKDOWN_BYTES }))
+  return normalizeTooLargeRead(() => readRememberedFile(path, { maxBytes: MAX_OPEN_MARKDOWN_BYTES }, requestAccess))
 }
 
 export async function readBrowserMarkdownFileForOpen(file: File): Promise<string> {

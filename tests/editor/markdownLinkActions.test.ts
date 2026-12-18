@@ -30,7 +30,7 @@ describe('Markdown desktop link actions', () => {
   })
   it('opens Markdown in a tab instead of shell or browser', async () => {
     await followMarkdownLink('E%3A/notes/参数.md', 'E:/notes/source.md', '参数', vi.fn())
-    expect(mocks.read).toHaveBeenCalledWith('E:/notes/参数.md')
+    expect(mocks.read).toHaveBeenCalledWith('E:/notes/参数.md', expect.any(Function))
     expect(useEditorStore.getState().tabs).toHaveLength(1)
     expect(useEditorStore.getState().tabs[0].title).toBe('参数.md')
     expect(mocks.shell).not.toHaveBeenCalled()
