@@ -76,3 +76,8 @@
 
 .gm-ai-replace-button { color: #000; }
 [data-theme="dark"] .gm-ai-replace-button { color: #fff; }
+.ai-message-content .katex-display {
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+}

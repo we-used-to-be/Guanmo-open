@@ -5,12 +5,14 @@ export function normalizeLatexBlockDelimiters(markdown: string): string {
   const parts = markdown.split(/(\r?\n)/)
   const lines = parts.filter((_, index) => index % 2 === 0)
   const pairedDelimiterLines = new Set<number>()
+  const fencedLines = new Set<number>()
   let fence: { marker: '`' | '~'; length: number } | null = null
   let openingLine: number | null = null
 
   lines.forEach((line, index) => {
     const fenceMatch = line.match(/^\s{0,3}(`{3,}|~{3,})/)
     if (fenceMatch) {
+      fencedLines.add(index)
       const marker = fenceMatch[1][0] as '`' | '~'
       if (!fence) {
         fence = { marker, length: fenceMatch[1].length }
@@ -19,7 +21,10 @@ export function normalizeLatexBlockDelimiters(markdown: string): string {
       }
       return
     }
-    if (fence) return
+    if (fence) {
+      fencedLines.add(index)
+      return
+    }
 
     const trimmed = line.trim()
     if (trimmed === '\\[' && openingLine === null) {
@@ -37,6 +42,7 @@ export function normalizeLatexBlockDelimiters(markdown: string): string {
   return parts.map((part, index) => {
     if (index % 2 === 1) return part
     const currentLine = lineIndex++
+    if (fencedLines.has(currentLine)) return part
     if (pairedDelimiterLines.has(currentLine)) {
       return part.replace(/\\([\[\]])/, () => '$$')
     }

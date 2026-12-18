@@ -1,4 +1,5 @@
 import './aiChatLayout.css'
+import 'katex/dist/katex.min.css'
 import { Brain, FileText, Globe, Check, CircleAlert, CirclePause } from 'lucide-react'
 import { memo, useId, useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo, type CSSProperties, type PointerEventHandler } from 'react'
 import { createPortal, flushSync } from 'react-dom'
@@ -12,6 +13,9 @@ import { useDebugBridgeCommands } from '@/hooks/useDebugBridgeCommands'
 import { Button } from 'animal-island-ui'
 import ReactMarkdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
+import remarkMath from 'remark-math'
+import rehypeKatex from 'rehype-katex'
+import { normalizeLatexBlockDelimiters, remarkStandaloneDisplayMath } from '@/services/markdownMath'
 import { AssistantVisual } from '@/components/ai/AssistantVisual'
 import type { AssistantReaction } from '@/components/ai/AiSprite'
 import { SmoothStreamingText, StreamingBubbleContent } from '@/components/ai/SmoothStreamingText'
@@ -2790,7 +2794,8 @@ function formatSourceHeading(source: LocalChatMessageSource): string {
   return source.heading || ''
 }
 
-const ASSISTANT_MARKDOWN_REMARK_PLUGINS = [remarkGfm]
+const ASSISTANT_MARKDOWN_REMARK_PLUGINS = [remarkGfm, remarkMath, remarkStandaloneDisplayMath]
+const ASSISTANT_MARKDOWN_REHYPE_PLUGINS = [rehypeKatex]
 
 const ASSISTANT_MARKDOWN_COMPONENTS: Components = {
   p: ({ children }) => <p className="my-1.5 leading-relaxed">{children}</p>,
@@ -2872,9 +2877,10 @@ const AssistantMarkdown = memo(function AssistantMarkdown({
     <div className={`ai-message-content max-w-none min-w-0 overflow-wrap-anywhere [&>*:first-child]:mt-0 [&>*:last-child]:mb-0 ${compact ? 'text-caption text-gm-text-secondary' : ''}`}>
       <ReactMarkdown
         remarkPlugins={ASSISTANT_MARKDOWN_REMARK_PLUGINS}
+        rehypePlugins={ASSISTANT_MARKDOWN_REHYPE_PLUGINS}
         components={compact ? ARTIFACT_MARKDOWN_COMPONENTS : ASSISTANT_MARKDOWN_COMPONENTS}
       >
-        {content}
+        {normalizeLatexBlockDelimiters(content)}
       </ReactMarkdown>
     </div>
   )
