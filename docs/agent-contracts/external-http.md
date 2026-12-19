@@ -1,6 +1,6 @@
 # 外部 HTTP 契约
 
-涉及对话、Embedding、模型列表、联网搜索、更新检查、自定义 API、本地模型或 Origin 授权时，修改前必须读取本文件。
+涉及对话、Embedding、模型列表、联网搜索、更新检查、自定义 API、本地模型或 Origin 授权时，按需查阅相关章节。
 
 - 桌面对话、Embedding、模型列表、联网搜索和更新检查统一通过 `src/services/externalHttp.ts` 调用受限 Rust 请求代理，不得直接使用 WebView 原生 `fetch` 或 Tauri HTTP 插件。
 - Web 端只有 OpenAI-compatible Chat Completions 可经 `src/web/webAiClient.ts` 使用浏览器 `fetch`；不得让桌面入口或其他共享服务回退到浏览器直连。公网 API 只允许 HTTPS，本机回环地址允许 HTTP，浏览器跨域策略仍是实际可用边界。

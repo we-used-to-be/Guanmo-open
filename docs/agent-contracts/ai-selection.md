@@ -1,6 +1,6 @@
 # AI 与选区契约
 
-涉及 `src/services/rag/semanticChunker.ts`、`read_selection_context`、AI 路由、检索、长期记忆触发或 Agent 事件时，修改前必须读取本文件。
+涉及 `src/services/rag/semanticChunker.ts`、`read_selection_context`、AI 路由、检索、长期记忆触发或 Agent 事件时，按需查阅相关章节。
 
 ## 模型请求与前缀稳定性
 
