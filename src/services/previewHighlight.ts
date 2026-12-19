@@ -376,9 +376,34 @@ function createCodeTextMapping(
   return true
 }
 
+// KaTeX replaces its input. Keep the positioned node's offset outside that
+// replacement until it can be checked against the full document model.
+export function preserveMathPositions() {
+  return (tree: AnnotatableHastNode) => {
+    const visit = (parent: AnnotatableHastNode) => {
+      parent.children?.forEach((node, index, children) => {
+        const code = node.tagName === 'code' ? node : node.children?.[0]
+        const classes = code?.properties?.className
+        if (code?.tagName === 'code' && Array.isArray(classes)
+          && (classes.includes('math-inline') || classes.includes('math-display'))
+          && node.position?.start?.offset !== undefined
+          && (node.tagName === 'code' || (classes.includes('math-display') && node.children?.length === 1
+            && (node.tagName === 'pre' || node.tagName === 'div')))) {
+          children[index] = { type: 'element', tagName: 'gm-math-position', properties: {}, position: node.position, children: [node] }
+        } else if (node.children) visit(node)
+      })
+    }
+    visit(tree)
+  }
+}
+
 export function createSourceOffsetAnnotator(baseOffset: number, source?: string, sourceSegments?: PreviewTextSegment[]) {
   return function annotator() {
     return function transform(tree: AnnotatableHastNode) {
+      const formulas = new Map<number, PreviewTextSegment>()
+      for (const segment of sourceSegments ?? []) {
+        if (segment.mathStart !== undefined) formulas.set(segment.mathStart, segment)
+      }
       const visit = (node: AnnotatableHastNode): void => {
         if (node.tagName === 'code' && sourceSegments && hasUnpositionedCodeText(node)) {
           if (createCodeTextMapping(node, baseOffset, sourceSegments, source)) return
@@ -386,6 +411,22 @@ export function createSourceOffsetAnnotator(baseOffset: number, source?: string,
         if (!node.children || node.children.length === 0) return
         for (let i = 0; i < node.children.length; i += 1) {
           const child = node.children[i]
+          if (child.tagName === 'gm-math-position' && child.children?.length === 1) {
+            const rendered = child.children[0]
+            node.children[i] = rendered
+            const segment = formulas.get(baseOffset + Number(child.position?.start?.offset))
+            if (!segment || segment.from >= segment.to) continue
+            let formula: AnnotatableHastNode | undefined = rendered
+            while (formula) {
+              const classes = formula.properties?.className
+              if (Array.isArray(classes) && classes.includes('katex')) {
+                formula.properties = { ...formula.properties, dataGmMathFrom: segment.from, dataGmMathTo: segment.to }
+                break
+              }
+              formula = formula.children?.length === 1 ? formula.children[0] : undefined
+            }
+            continue
+          }
           if (child.type === 'text' && typeof child.value === 'string' && child.value) {
             const positionFrom = child.position?.start?.offset
             const positionTo = child.position?.end?.offset
@@ -450,6 +491,13 @@ export function createReadingMarkHitRegionAnnotator(ranges: ReadingMarkHitRange[
         const nextChildren: AnnotatableHastNode[] = []
         for (const child of node.children) {
           const properties = child.properties
+          if (properties?.dataGmMathFrom !== undefined) {
+            const ids = sorted.filter(range => range.from < Number(properties.dataGmMathTo)
+              && range.to > Number(properties.dataGmMathFrom)).map(range => range.id)
+            if (ids.length) properties.dataGmReadingMarkId = ids.join(',')
+            nextChildren.push(child)
+            continue
+          }
           const childFrom = Number(properties?.dataGmSrcFrom)
           const childTo = Number(properties?.dataGmSrcTo)
           const textChild = child.children?.length === 1 && child.children[0].type === 'text' ? child.children[0] : null
@@ -646,8 +694,17 @@ export function buildDomRangesForSourceRange(root: Element, from: number, to: nu
     range.setEnd(entry.node, localEnd)
     ranges.push(range)
   }
+  for (const formula of root.querySelectorAll<HTMLElement>('[data-gm-math-from]')) {
+    if (Number(formula.dataset.gmMathTo) <= from || Number(formula.dataset.gmMathFrom) >= to) continue
+    const range = document.createRange()
+    range.selectNode(formula)
+    formulaRanges.set(range, formula)
+    ranges.push(range)
+  }
   return ranges
 }
+
+const formulaRanges = new WeakMap<Range, HTMLElement>()
 
 /* ------------------------------ Highlight Registry ------------------------------ */
 
@@ -711,15 +768,26 @@ class PreviewHighlightRegistry {
         continue
       }
       const highlight = this.ensureHighlight(kind)
-      if (highlight) {
-        for (const range of oldRanges) highlight.delete(range)
-        for (const range of newRanges) highlight.add(range)
+      this.removeRanges(kind, oldRanges)
+      for (const range of newRanges) {
+        const formula = formulaRanges.get(range)
+        if (formula) formula.classList.add('gm-' + HIGHLIGHT_NAMES[kind])
+        else highlight?.add(range)
       }
       entry[kind] = newRanges
       hasContent = hasContent || newRanges.length > 0
     }
     if (hasContent) this.blocks.set(key, entry)
     else this.blocks.delete(key)
+  }
+
+  private removeRanges(kind: PreviewHighlightKind, ranges: Range[]) {
+    const highlight = this.highlights.get(kind)
+    for (const range of ranges) {
+      const formula = formulaRanges.get(range)
+      if (formula) formula.classList.remove('gm-' + HIGHLIGHT_NAMES[kind])
+      else highlight?.delete(range)
+    }
   }
 
   removeBlock(resource: string, blockId: string): void {
@@ -739,9 +807,7 @@ class PreviewHighlightRegistry {
       this.blocks.delete(key)
       if (!entry) continue
       for (const kind of HIGHLIGHT_KINDS) {
-        const highlight = this.ensureHighlight(kind)
-        if (!highlight) continue
-        for (const range of entry[kind]) highlight.delete(range)
+        this.removeRanges(kind, entry[kind])
       }
     }
   }
@@ -758,9 +824,7 @@ class PreviewHighlightRegistry {
       this.blocks.delete(key)
       if (!entry) continue
       for (const kind of HIGHLIGHT_KINDS) {
-        const highlight = this.ensureHighlight(kind)
-        if (!highlight) continue
-        for (const range of entry[kind]) highlight.delete(range)
+        this.removeRanges(kind, entry[kind])
       }
     }
   }
@@ -778,10 +842,7 @@ class PreviewHighlightRegistry {
       if (!entry) continue
       const ranges = entry[kind]
       if (ranges.length === 0) continue
-      const highlight = this.ensureHighlight(kind)
-      if (highlight) {
-        for (const range of ranges) highlight.delete(range)
-      }
+      this.removeRanges(kind, ranges)
       entry[kind] = []
       const hasContent = HIGHLIGHT_KINDS.some((k) => entry[k].length > 0)
       if (!hasContent) this.blocks.delete(key)

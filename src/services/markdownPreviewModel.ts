@@ -46,6 +46,7 @@ export type PreviewBlockType =
  * （rehype-sanitize strip 列表）内部文本不产生 segment。
  */
 export interface PreviewTextSegment {
+  mathStart?: number
   from: number
   to: number
   text: string
@@ -1069,7 +1070,7 @@ function collectTextSegments(node: MdastPositioned, source: string): PreviewText
       const to = current.position?.end?.offset
       if (!pendingInvisibleClose && typeof from === 'number' && typeof to === 'number' && typeof current.value === 'string' && current.value) {
         const valueRange = computeMathValueRange(source, from, to, current.value)
-        out.push({ from: valueRange.from, to: valueRange.to, text: current.value })
+        out.push({ from: valueRange.from, to: valueRange.to, text: current.value, mathStart: from })
       }
       return
     }

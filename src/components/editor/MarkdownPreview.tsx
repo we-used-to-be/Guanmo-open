@@ -24,6 +24,7 @@ import {
   buildDomRangesForSourceRange,
   createReadingMarkHitRegionAnnotator,
   createSourceOffsetAnnotator,
+  preserveMathPositions,
   domPointToSourceOffset,
   findWordRangeAt,
   getTextForSourceRange,
@@ -62,7 +63,7 @@ function InlineMarkdownEditorSuspenseFallback() {
 
 const MARKDOWN_REMARK_PLUGINS: Options['remarkPlugins'] = [[remarkGfm, MARKDOWN_GFM_OPTIONS], remarkMath, remarkStandaloneDisplayMath]
 const SOURCE_REVEAL_DURATION_MS = 1600
-const MARKDOWN_REHYPE_PLUGINS = [rehypeKatex, rehypeHighlight]
+const MARKDOWN_REHYPE_PLUGINS = [preserveMathPositions, rehypeKatex, rehypeHighlight]
 type RehypePlugins = NonNullable<Options['rehypePlugins']>
 let markdownHtmlPluginsPromise: Promise<RehypePlugins> | null = null
 
@@ -154,7 +155,14 @@ const DRAG_AUTOSCROLL_EDGE = 48
 const DRAG_AUTOSCROLL_MAX_STEP = 14
 const DRAG_ENDPOINT_SAME_LINE_TOLERANCE = 12
 
+function formulaAt(root: Element | null, x: number, y: number) {
+  const el = document.elementFromPoint?.(x, y)?.closest<HTMLElement>('[data-gm-math-from]')
+  if (!el || !root?.contains(el)) return null
+  return { from: Number(el.dataset.gmMathFrom), to: Number(el.dataset.gmMathTo) }
+}
+
 interface PreviewDragSelection {
+  formula?: { from: number; to: number; x: number; y: number }
   anchorOffset: number
   focusOffset: number
   rafId: number
@@ -2327,6 +2335,18 @@ export const MarkdownPreview = memo(forwardRef(function MarkdownPreview({
     return domPointToSourceOffset(node, offset)
   }
 
+  const resolveDragPoint = (drag: PreviewDragSelection, x: number, y: number) => {
+    const hit = formulaAt(rootRef.current, x, y)
+    const start = drag.formula
+    if (start && hit?.from === start.from) {
+      drag.anchorOffset = start.from
+      return Math.hypot(x - start.x, y - start.y) >= 3 ? start.to : start.from
+    }
+    const offset = hit ? (hit.from < drag.anchorOffset ? hit.from : hit.to) : resolveCaretOffsetRef.current(x, y)
+    if (start && offset !== null) drag.anchorOffset = offset <= start.from ? start.to : start.from
+    return offset
+  }
+
   const runDragFrameRef = useRef<() => void>(() => {})
   runDragFrameRef.current = () => {
     const drag = dragStateRef.current
@@ -2360,7 +2380,7 @@ export const MarkdownPreview = memo(forwardRef(function MarkdownPreview({
         hitX = Math.max(rect.left + 1, Math.min(rect.right - 1, drag.clientX))
       }
     }
-    const offset = resolveCaretOffsetRef.current(hitX, drag.clientY)
+    const offset = resolveDragPoint(drag, hitX, drag.clientY)
     if (offset !== null) {
       drag.lastResolvedClientX = hitX
       drag.lastResolvedClientY = drag.clientY
@@ -2383,7 +2403,8 @@ export const MarkdownPreview = memo(forwardRef(function MarkdownPreview({
       if (event.button !== 0 || event.altKey) return
       annotationOverlayRef?.current?.hide()
       activePreviewRoot = root
-      const offset = resolveCaretOffsetRef.current(event.clientX, event.clientY)
+      const formula = formulaAt(root, event.clientX, event.clientY)
+      const offset = formula?.from ?? resolveCaretOffsetRef.current(event.clientX, event.clientY)
       if (offset === null) return
       // 命中标注文本：接管选区（阻止原生 DOM Selection 启动）
       event.preventDefault()
@@ -2394,6 +2415,7 @@ export const MarkdownPreview = memo(forwardRef(function MarkdownPreview({
         ? (selectionAnchorRef.current ?? current.from)
         : offset
       dragStateRef.current = {
+        formula: formula && !(event.shiftKey && current) ? { ...formula, x: event.clientX, y: event.clientY } : undefined,
         anchorOffset: anchor,
         focusOffset: offset,
         rafId: requestAnimationFrame(runDragFrameRef.current),
@@ -2433,7 +2455,7 @@ export const MarkdownPreview = memo(forwardRef(function MarkdownPreview({
           return drag.focusOffset
         }
       }
-      const exact = resolveCaretOffsetRef.current(event.clientX, event.clientY)
+      const exact = resolveDragPoint(drag, event.clientX, event.clientY)
       if (exact !== null) return exact
       if (Math.abs(event.clientY - drag.lastResolvedClientY) > DRAG_ENDPOINT_SAME_LINE_TOLERANCE) return drag.focusOffset
       if (event.clientX === drag.lastResolvedClientX) return drag.focusOffset
@@ -2516,9 +2538,10 @@ export const MarkdownPreview = memo(forwardRef(function MarkdownPreview({
     }
 
     const handleDoubleClick = (event: MouseEvent) => {
-      const offset = resolveCaretOffsetRef.current(event.clientX, event.clientY)
+      const formula = formulaAt(root, event.clientX, event.clientY)
+      const offset = formula?.from ?? resolveCaretOffsetRef.current(event.clientX, event.clientY)
       if (offset === null) return
-      const word = findWordRangeAt(modelRef.current, offset)
+      const word = formula ?? findWordRangeAt(modelRef.current, offset)
       if (word) {
         selectionAnchorRef.current = word.from
         applySelection(word)
@@ -2751,6 +2774,11 @@ export const MarkdownPreview = memo(forwardRef(function MarkdownPreview({
       createMarkdownBlockWrapperPlugin(model.blocks),
     ],
     [model.blocks, normalizedContent, readingMarkHitRanges, rehypePlugins],
+  )
+  // Standalone footnotes use synthetic Markdown without a source annotator.
+  const footnoteRehypePlugins = useMemo(
+    () => rehypePlugins.filter(plugin => plugin !== preserveMathPositions),
+    [rehypePlugins],
   )
 
   const components = useMemo<Partial<Components>>(() => {
@@ -3181,7 +3209,7 @@ export const MarkdownPreview = memo(forwardRef(function MarkdownPreview({
             footnoteRenderContext={standaloneFootnoteRenderContext}
             markdown={standaloneFootnoteMarkdown}
             skipHtml={skipHtml || (hasEmbeddedHtml && !htmlRehypePlugins)}
-            rehypePlugins={rehypePlugins}
+            rehypePlugins={footnoteRehypePlugins}
             components={components}
           />
         </div>

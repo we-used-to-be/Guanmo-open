@@ -1008,26 +1008,45 @@ html[data-fullscreen-transition-phase='focusing'] #root {
 /* === Preview unified Range highlights (CSS Highlight API) ===
  * 虚拟化预览的选区与搜索高亮：DOM Range 注册在 Highlight Registry，
  * 状态存活于文档模型，块卸载/重挂载时高亮自动恢复。 */
+[data-gm-math-from].katex {
+  display: inline-block;
+  user-select: none;
+  border-radius: 3px;
+}
+.katex-display > [data-gm-math-from].katex {
+  width: fit-content;
+  margin-inline: auto;
+}
+
+[data-gm-math-from].katex.gm-preview-selection,
 ::highlight(preview-selection) {
   background: var(--gm-editor-selection);
 }
 
+[data-gm-math-from].katex.gm-search-highlight,
 ::highlight(search-highlight) {
   background: rgba(250, 204, 21, 0.4);
 }
 
+[data-gm-math-from].katex.gm-search-highlight-active,
 ::highlight(search-highlight-active) {
   background: rgba(249, 115, 22, 0.55);
 }
 
+[data-gm-math-from].katex.gm-source-reveal-highlight,
 ::highlight(source-reveal-highlight) {
   background: rgba(96, 165, 250, 0.42);
 }
 
+[data-gm-math-from].gm-reading-mark-yellow,
 ::highlight(reading-mark-yellow) { background: rgba(250, 204, 21, 0.35); }
+[data-gm-math-from].gm-reading-mark-green,
 ::highlight(reading-mark-green) { background: rgba(74, 222, 128, 0.30); }
+[data-gm-math-from].gm-reading-mark-blue,
 ::highlight(reading-mark-blue) { background: rgba(96, 165, 250, 0.30); }
+[data-gm-math-from].gm-reading-mark-pink,
 ::highlight(reading-mark-pink) { background: rgba(244, 114, 182, 0.30); }
+[data-gm-math-from].katex.gm-reading-mark-focus,
 ::highlight(reading-mark-focus) { background: rgba(251, 191, 36, 0.60); }
 
 .gm-reading-mark-toolbar { position: fixed; z-index: 40; display: flex; align-items: center; box-sizing: border-box; min-width: 30px; overflow: hidden; font-size: 14px; border: 1px solid var(--gm-border); border-radius: 10px; background: var(--gm-surface); transform: translateX(-50%); }

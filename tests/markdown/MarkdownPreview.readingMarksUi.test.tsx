@@ -138,6 +138,48 @@ describe('MarkdownPreview 批注浮层', () => {
     expect(getReadingMarkToolbarLayout('colors', true, true, 'create').width).toBe(208)
   })
 
+  it('同一段重复公式独立映射，脚注不保留临时位置节点', () => {
+    const source = '$x$ and $x$ [^a]\n\n[^a]: note $y$'
+    render(<MarkdownPreview content={source} documentKey="math-footnote" documentVersion={1} />, { container: host! })
+    const formulas = host!.querySelectorAll('.katex')
+    expect(formulas).toHaveLength(3)
+    expect(formulas[0]).toHaveAttribute('data-gm-math-from', '1')
+    expect(formulas[1]).toHaveAttribute('data-gm-math-from', '9')
+    expect(host!.querySelector('gm-math-position')).toBeNull()
+  })
+
+  it.each(['before $x^2$ after', '$$x^2$$', '$$\nx^2\n$$'])('整式拖选与批注重定位 %s', async (source) => {
+    const ref = { current: null as MarkdownPreviewHandle | null }
+    const onCreateReadingMark = vi.fn(async () => ({ status: 'created' as const, mark: makeMark('formula', '第一段', 'note') }))
+    const props = { documentKey: 'math', filePath: documentPath, ref, onCreateReadingMark }
+    const view = render(<MarkdownPreview {...props} content={source} documentVersion={1} />, { container: host! })
+    const formula = host!.querySelector<HTMLElement>('.katex')!
+    const original = document.elementFromPoint
+    document.elementFromPoint = () => formula.querySelector('.base')
+    try {
+      fireEvent.mouseDown(formula, { button: 0, clientX: 80, clientY: 100 })
+      fireEvent.mouseUp(document, { clientX: 20, clientY: 100 })
+      const selection = ref.current!.getSelection()!
+      expect(selection).toMatchObject({ text: 'x^2', from: source.indexOf('x'), to: source.indexOf('x') + 3 })
+      expect(formula).toHaveClass('gm-preview-selection')
+      expect(await screen.findByRole('button', { name: '添加批注' })).toBeInTheDocument()
+      fireEvent.mouseEnter(host!.querySelector('.gm-reading-mark-toolbar')!)
+      fireEvent.click(screen.getByRole('button', { name: '添加文字批注' }))
+      fireEvent.change(screen.getByRole('textbox', { name: '批注内容' }), { target: { value: 'note' } })
+      fireEvent.click(screen.getByRole('button', { name: '提交批注' }))
+      await waitFor(() => expect(onCreateReadingMark).toHaveBeenCalledWith(selection, 'yellow', 'note', expect.anything()))
+      const anchor = createReadingMarkAnchor(createMarkdownPreviewModel(source), selection)
+      const mark = { ...makeMark('formula', '第一段', 'note'), anchor }
+      const moved = 'intro\n\n' + source
+      view.rerender(<MarkdownPreview {...props} content={moved} documentVersion={2} readingMarks={[mark]} />)
+      const target = host!.querySelector('[data-gm-reading-mark-id="formula"]')
+      expect(target).toHaveAttribute('data-gm-math-from', String(moved.indexOf('x')))
+      expect(target).toHaveClass('gm-reading-mark-yellow')
+    } finally {
+      document.elementFromPoint = original
+    }
+  })
+
   it('默认没有常驻入口，Hover 后分别打开各自内容', async () => {
     const first = makeMark('mark-1', '第一段批注目标', '第一条批注')
     const second = makeMark('mark-2', '第二段批注目标', '第二条批注')
