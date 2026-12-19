@@ -18,7 +18,11 @@
   pointer-events: none;
 }
 
-.gm-heading-overview--2 { width: 5rem; }
+.gm-markdown-toc--overview-dual { inset: 0 14px; width: auto; }
+.gm-heading-overview--dual { left: 0; right: 0; width: auto; }
+
+.gm-windowed-dual-overview > [data-reading-surface="left"] { padding-left: clamp(3rem, 5vw, 5rem); }
+.gm-windowed-dual-overview > [data-reading-surface="right"] { padding-right: clamp(3rem, 5vw, 5rem); }
 
 .gm-heading-overview-section {
   position: absolute;
@@ -34,9 +38,27 @@
 .gm-heading-overview-section:focus-within,
 .gm-heading-overview-section[data-exploring="true"] { opacity: 1; }
 
-.gm-heading-overview--2 .gm-heading-overview-section { width: 2.5rem; }
-.gm-heading-overview--2 .gm-heading-overview-section:first-child { left: 0; }
-.gm-heading-overview--2 .gm-heading-overview-section:last-child { left: 2.5rem; }
+.gm-heading-overview--dual .gm-heading-overview-section { left: auto; right: 0; }
+.gm-heading-overview--dual .gm-heading-overview-section--left { left: 0; right: auto; }
+
+.gm-heading-overview-section--left .gm-heading-overview-hover-area,
+.gm-heading-overview-section--left .gm-heading-overview-item {
+  left: 0;
+  right: auto;
+}
+
+.gm-heading-overview-section--left .gm-heading-overview-item { justify-content: flex-start; }
+.gm-heading-overview-section--left .gm-heading-overview-label {
+  left: 100%;
+  right: auto;
+  text-align: left;
+  transform: translateX(-3px);
+}
+.gm-heading-overview-section--left .gm-heading-overview-item[data-current="true"] .gm-heading-overview-label::after {
+  order: -1;
+  margin-left: 0;
+  margin-right: 5px;
+}
 
 .gm-heading-overview-hover-area {
   position: absolute;

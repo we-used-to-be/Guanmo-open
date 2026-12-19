@@ -165,6 +165,7 @@ export function EditorArea({ databaseReady = true }: EditorAreaProps) {
   const syncScroll = useSettingsStore((s) => s.editor.syncScroll)
   const inlinePreviewEdit = useSettingsStore((s) => s.editor.inlinePreviewEdit)
   const singlePreviewWidth = useSettingsStore((s) => s.editor.singlePreviewWidth)
+  const tocStyle = useSettingsStore((s) => s.editor.tocStyle)
   const modePerformancePolicy = useSettingsStore((s) => s.editor.modePerformancePolicy)
   const { prewarm: modePrewarm, resource: modeResourcePolicy } = useMemo(
     () => mapPerformancePolicy(modePerformancePolicy),
@@ -1876,7 +1877,7 @@ export function EditorArea({ databaseReady = true }: EditorAreaProps) {
                 </Suspense>
               </div>
             )}
-            <div className={`${viewMode === 'diff-preview' ? 'hidden' : 'flex'} flex-1 overflow-hidden bg-gm-surface relative ${isFullscreen ? 'gm-fullscreen-shell' : ''}`}>
+            <div className={`${viewMode === 'diff-preview' ? 'hidden' : 'flex'} flex-1 overflow-hidden bg-gm-surface relative ${isFullscreen ? 'gm-fullscreen-shell' : ''} ${!isFullscreen && viewMode === 'dual-preview' && tocStyle === 'overview' ? 'gm-windowed-dual-overview' : ''}`}>
             {(editorMounted || editorVisible) && (
             <div data-reading-surface="editor" data-reading-tab={activeTab?.id} className={`${editorVisible ? (viewMode === 'edit-preview' ? 'min-w-0 flex-1 border-r border-gm-border-subtle' : 'flex-1') : 'hidden'} ${isFullscreen ? 'gm-fullscreen-editor-content' : ''} ${isFullscreen && viewMode === 'edit-preview' ? 'gm-fullscreen-content-split-left' : ''} ${fullscreenTocExpanded && viewMode === 'edit' ? `gm-fullscreen-toc-adjacent ${fullscreenTocWidthClass}` : ''} overflow-hidden relative`}>
               {activeTab && (
@@ -2053,6 +2054,7 @@ export function EditorArea({ databaseReady = true }: EditorAreaProps) {
             )}
             {viewMode === 'dual-preview' && (
             <MarkdownToc
+              dualPreview
               collapsed={tocCollapsed}
               onToggle={() => setTocCollapsed((collapsed) => !collapsed)}
               sections={dualPreviewTocSections}

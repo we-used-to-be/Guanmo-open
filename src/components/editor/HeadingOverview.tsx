@@ -44,10 +44,11 @@ function getRaisedBarWidth(level: number, distance: number, compact: boolean, ba
   return Math.max(baseWidth, (ladder[distance] ?? baseWidth) + (level === 1 ? 2 : 0))
 }
 
-function HeadingSection({ section, activeHeading, compact = false }: {
+function HeadingSection({ section, activeHeading, compact = false, left = false }: {
   section: MarkdownTocSection
   activeHeading?: string | null
   compact?: boolean
+  left?: boolean
 }) {
   const documentFontSize = useSettingsStore((state) => state.editor.fontSize)
   const labelFontSize = Math.max(13, Math.min(16, 13 + (documentFontSize - 16) * 0.25))
@@ -263,7 +264,7 @@ function HeadingSection({ section, activeHeading, compact = false }: {
         const currentCenter = currentRect.top + currentRect.height / 2
         const nextCenter = nextRect.top + nextRect.height / 2
         const left = Math.max(Math.min(currentRect.left, currentLabelRect.left), Math.min(nextRect.left, nextLabelRect.left))
-        const right = Math.min(currentRect.right, nextRect.right)
+        const right = Math.min(Math.max(currentRect.right, currentLabelRect.right), Math.max(nextRect.right, nextLabelRect.right))
 
         if (
           event.clientY >= Math.min(currentCenter, nextCenter)
@@ -308,7 +309,7 @@ function HeadingSection({ section, activeHeading, compact = false }: {
   return (
     <section
       ref={sectionRef}
-      className="gm-heading-overview-section"
+      className={`gm-heading-overview-section ${left ? 'gm-heading-overview-section--left' : ''}`}
       aria-label={section.title}
       data-exploring={interactionPhase === 'exploring' || undefined}
       data-resetting={interactionPhase === 'resetting' || undefined}
@@ -418,14 +419,15 @@ function HeadingSection({ section, activeHeading, compact = false }: {
   )
 }
 
-export function HeadingOverview({ sections, activeHeading }: {
+export function HeadingOverview({ sections, activeHeading, dualPreview = false }: {
   sections: MarkdownTocSection[]
   activeHeading?: string | null
+  dualPreview?: boolean
 }) {
   const compact = sections.length > 1
   return (
-    <nav aria-label="文档标题导航" className={`gm-heading-overview gm-heading-overview--${Math.min(sections.length, 2)}`}>
-      {sections.map((section) => <HeadingSection key={section.key} section={section} activeHeading={activeHeading} compact={compact} />)}
+    <nav aria-label="文档标题导航" className={`gm-heading-overview ${dualPreview ? 'gm-heading-overview--dual' : ''}`}>
+      {sections.map((section) => <HeadingSection key={section.key} section={section} activeHeading={activeHeading} compact={compact} left={dualPreview && section.key.startsWith('left-')} />)}
     </nav>
   )
 }

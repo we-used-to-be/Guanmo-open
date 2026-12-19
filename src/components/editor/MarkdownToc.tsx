@@ -19,6 +19,7 @@ export function MarkdownToc({
   onHeadingClick,
   sections,
   activeHeading,
+  dualPreview = false,
 }: {
   toc?: TocItem[]
   collapsed: boolean
@@ -26,6 +27,7 @@ export function MarkdownToc({
   onHeadingClick?: (item: TocItem) => void
   sections?: MarkdownTocSection[]
   activeHeading?: string | null
+  dualPreview?: boolean
 }) {
   const tocStyle = useSettingsStore((state) => state.editor.tocStyle)
   const explicitSections = sections && sections.length > 0
@@ -39,7 +41,7 @@ export function MarkdownToc({
   const dualColumn = visibleSections.length > 1
   const overview = tocStyle === 'overview'
   const tocClassName = overview
-    ? 'gm-markdown-toc gm-markdown-toc--overview'
+    ? `gm-markdown-toc gm-markdown-toc--overview ${dualPreview ? 'gm-markdown-toc--overview-dual' : ''}`
     : `gm-markdown-toc relative h-full flex-shrink-0 ${dualColumn ? 'gm-markdown-toc--dual' : ''} ${
       collapsed ? 'w-0' : 'gm-markdown-toc--expanded border-l border-gm-border-subtle bg-gm-surface'
     }`
@@ -61,7 +63,7 @@ export function MarkdownToc({
         </svg>
       </button>}
       {overview && (
-        <HeadingOverview sections={visibleSections} activeHeading={activeHeading} />
+        <HeadingOverview sections={visibleSections} activeHeading={activeHeading} dualPreview={dualPreview} />
       )}
       {!collapsed && !overview && (
         <nav aria-label="文档目录" className="h-full pl-4 pr-0 py-3 text-micro text-gm-text-tertiary">
