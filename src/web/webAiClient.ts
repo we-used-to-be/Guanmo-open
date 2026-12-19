@@ -1,5 +1,6 @@
 import { normalizeRequestTimeoutMs } from '@/services/requestTimeout'
 import type { ValidateResult } from '@/services/ai/types'
+import { reviewGatewaySignal } from '@/services/ai/stream'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { getWebSecretRuntimeState } from './webSecretRuntime'
 
@@ -87,7 +88,7 @@ async function readBoundedText(response: Response, maxBytes: number): Promise<st
   }
 }
 
-async function sanitizeWebErrorResponse(response: Response): Promise<Response> {
+async function sanitizeWebErrorResponse(response: Response, review = false): Promise<Response> {
   const contentLength = Number(response.headers.get('content-length'))
   const text = Number.isFinite(contentLength) && contentLength > 64 * 1024
     ? null
@@ -99,7 +100,10 @@ async function sanitizeWebErrorResponse(response: Response): Promise<Response> {
       const code = typeof payload.error === 'object' && payload.error !== null
         ? payload.error.code
         : payload.code
-      if (code === 'context_length_exceeded' || code === 'context_window_exceeded') {
+      const signal=review ? reviewGatewaySignal(payload.error ?? payload) : null
+      if(signal) {
+        safeBody=JSON.stringify({error:signal})
+      } else if (code === 'context_length_exceeded' || code === 'context_window_exceeded') {
         safeBody = JSON.stringify({ error: { code, message: '模型上下文长度超出限制' } })
       }
     } catch {
@@ -126,7 +130,7 @@ function readAssistantContent(value: unknown): string {
   return content
 }
 
-export async function requestWebChatResponse(baseUrl: string, init: { body?: string; signal?: AbortSignal }): Promise<Response> {
+export async function requestWebChatResponse(baseUrl: string, init: { body?: string; signal?: AbortSignal; strictReviewTransport?:boolean }): Promise<Response> {
   const current = useSettingsStore.getState().ai
   if (current.protocol !== 'openai-chat' || current.baseUrl !== baseUrl) throw new Error('AI 配置已变更，请重新发送')
   const endpoint = resolveWebChatCompletionsUrl(baseUrl)
@@ -140,7 +144,7 @@ export async function requestWebChatResponse(baseUrl: string, init: { body?: str
     })
     const declaredLength = Number(response.headers.get('content-length'))
     if (Number.isFinite(declaredLength) && declaredLength > MAX_RESPONSE_BYTES) throw new Error('API 响应过大')
-    if (!response.body) return response.ok ? response : await sanitizeWebErrorResponse(response)
+    if (!response.body) return response.ok ? response : await sanitizeWebErrorResponse(response,init.strictReviewTransport)
     let bytes = 0
     const reader = response.body.getReader()
     const safeSource = new ReadableStream<Uint8Array>({
@@ -169,7 +173,7 @@ export async function requestWebChatResponse(baseUrl: string, init: { body?: str
       },
     }))
     const limitedResponse = new Response(limited, { status: response.status, statusText: response.statusText, headers: response.headers })
-    if (!limitedResponse.ok) return await sanitizeWebErrorResponse(limitedResponse)
+    if (!limitedResponse.ok) return await sanitizeWebErrorResponse(limitedResponse,init.strictReviewTransport)
     const requestBody = JSON.parse(init.body || '{}') as { stream?: boolean }
     if (requestBody.stream !== true) {
       const text = await limitedResponse.text()

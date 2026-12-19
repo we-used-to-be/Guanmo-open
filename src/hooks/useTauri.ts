@@ -432,6 +432,13 @@ export async function fileExists(path: string): Promise<boolean> {
   return invoke<boolean>('path_exists', { path: nativePath })
 }
 
+export async function reviewDocumentAccessible(path: string): Promise<boolean> {
+  if (!isTauri()) return false
+  await waitForFileAccessRestore()
+  const { invoke } = await import('@tauri-apps/api/core')
+  return invoke<boolean>('review_document_accessible', { path: toNativeFilePath(path) })
+}
+
 export async function revealFileInFolder(path: string): Promise<void> {
   if (!isTauri()) throw new Error('Not running in Tauri')
   await waitForFileAccessRestore()

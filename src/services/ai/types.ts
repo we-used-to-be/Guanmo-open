@@ -235,6 +235,8 @@ export type ModelMessage = ChatMessage | {
 }
 
 export interface ChatRequest {
+  /** Workflow-only transport policy; local flag, never sent in the model payload. */
+  strictReviewTransport?: boolean
   messages: ModelMessage[]
   stream?: boolean
   temperature?: number
@@ -244,6 +246,8 @@ export interface ChatRequest {
   signal?: AbortSignal
   /** Optional surface notification; never includes provider response content. */
   onReasoningUnavailable?: (reason: 'unsupported' | 'fallback') => void
+  /** Strict review only: do not discard explicit reasoning parameters and resend. */
+  reviewReasoningRetry?: boolean
   tools?: ChatTool[]
   toolChoice?: 'auto' | 'none'
   /** 深度思考模式：'off' 关闭 | 'on' 开启 */
@@ -255,6 +259,7 @@ export interface ChatResponse {
   content: string
   role: 'assistant'
   incomplete?: boolean
+  finishReason?: string
   toolCalls?: ChatToolCall[]
   usage?: {
     promptTokens: number
@@ -267,6 +272,7 @@ export interface StreamChunk {
   content: string
   done: boolean
   incomplete?: boolean
+  finishReason?: string
   usage?: ChatResponse['usage']
   toolCallDeltas?: Array<{
     index: number

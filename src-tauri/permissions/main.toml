@@ -25,6 +25,7 @@ commands.allow = [
   "write_binary_file_by_path",
   "create_text_file_by_path",
   "path_exists",
+  "review_document_accessible",
   "remove_file_by_path",
   "create_dir_by_path",
   "rename_text_file_by_path",

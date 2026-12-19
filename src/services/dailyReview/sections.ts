@@ -1,3 +1,4 @@
+import {bindReviewDocument} from './documentLinks'
 import { createMarkdownPreviewModel } from '@/services/markdownPreviewModel'
 import type { ReviewMaterial } from './collector'
 
@@ -38,7 +39,7 @@ export function selectedReviewDocumentMaterials(
   selected: ReadonlySet<string>,
 ): ReviewMaterial[] {
   if (selected.has(document.id)) {
-    return [{ id: document.id, kind: 'document', title: document.name, text: document.text }]
+    return [bindReviewDocument<ReviewMaterial>({ id: document.id, kind: 'document', title: document.name, text: document.text },document.sourcePath)]
   }
   const lines = document.text.split(/\r?\n/)
   const results: ReviewMaterial[] = []
@@ -46,12 +47,13 @@ export function selectedReviewDocumentMaterials(
   for (const section of document.sections) {
     if (!selected.has(section.id) || section.from < end) continue
     end = section.to
-    results.push({
+    results.push(bindReviewDocument<ReviewMaterial>({
       id: section.id,
+      documentGroup: document.id,
       kind: 'document',
       title: `${document.name} › ${section.title}（${section.from + 1}–${section.to} 行）`,
       text: lines.slice(section.from, section.to).join('\n'),
-    })
+    },document.sourcePath))
   }
   return results
 }

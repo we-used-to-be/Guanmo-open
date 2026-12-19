@@ -9,7 +9,7 @@ import type {
 } from '../types'
 import { DEFAULT_AI_CONFIG } from '../types'
 import { AiAuthError, AiNetworkError, AiError } from '../errors'
-import { isIncompleteFinishReason, parseSSEStream } from '../stream'
+import { isIncompleteFinishReason, parseSSEStream, reviewGatewaySignal } from '../stream'
 import { ExternalHttpError, externalApiFetch, UnsupportedCapabilityError } from '@/services/externalHttp'
 import { chatConnection, embeddingConnection, type ApiConnection } from '@/services/apiConnection'
 import { applyReasoningMode, removeReasoningParams } from '../reasoningAdapter'
@@ -37,6 +37,16 @@ function wrapNetworkError(err: unknown, baseUrl: string): AiNetworkError {
     return new AiNetworkError(`本地模型服务连接失败，请确认模型已启动（${rawMsg}）`)
   }
   return new AiNetworkError(rawMsg)
+}
+
+// A workflow must not automatically resend a filtered request, or fall back on
+// an unrelated error. Only a structured rejection of an actual reasoning field
+// is a capability mismatch. Regular chat keeps its existing compatibility path.
+function reviewReasoningParameterRejected(text: string, body: Record<string, unknown>) {
+  try {
+    const signal=reviewGatewaySignal(JSON.parse(text)?.error)
+    return signal?.code==='unsupported_parameter' && !!signal.param && Object.prototype.hasOwnProperty.call(body,signal.param)
+  } catch { return false }
 }
 
 export class OpenAICompatibleProvider implements AiProvider {
@@ -77,7 +87,7 @@ export class OpenAICompatibleProvider implements AiProvider {
     }
   }
 
-  private fetch(operation: 'chat' | 'models' | 'embedding', init: { body?: string; signal?: AbortSignal; timeoutMs?: number; authorizationHost?: HTMLDialogElement }): Promise<Response> {
+  private fetch(operation: 'chat' | 'models' | 'embedding', init: { body?: string; signal?: AbortSignal; timeoutMs?: number; strictReviewTransport?: boolean; authorizationHost?: HTMLDialogElement }): Promise<Response> {
     if (import.meta.env?.MODE === 'web' && this.kind === 'chat' && operation === 'chat') {
       return import('@/web/webAiClient').then(({ requestWebChatResponse }) => requestWebChatResponse(this.config.baseUrl, init))
     }
@@ -118,6 +128,7 @@ export class OpenAICompatibleProvider implements AiProvider {
         body: JSON.stringify(body),
         signal: abort.signal,
         authorizationHost: request.authorizationHost,
+        strictReviewTransport: request.strictReviewTransport,
         timeoutMs: this.config.timeout,
       })
 
@@ -125,15 +136,18 @@ export class OpenAICompatibleProvider implements AiProvider {
       if (!res.ok) {
         const text = await res.text()
         // 如果开启了思考模式且请求失败，尝试移除思考参数重试
-        if (reasoningApplied && (res.status === 400 || res.status === 422)) {
+        if (reasoningApplied && (res.status === 400 || res.status === 422)
+          && (!request.strictReviewTransport || (request.reasoningMode==='on' && request.reviewReasoningRetry!==false && reviewReasoningParameterRejected(text, body)))) {
           if (abort.signal.aborted) throw new DOMException('已取消请求', 'AbortError')
           removeReasoningParams(this.config.provider, body)
           const retryRes = await this.fetch('chat', {
             body: JSON.stringify(body),
             signal: abort.signal,
             authorizationHost: request.authorizationHost,
+            strictReviewTransport: request.strictReviewTransport,
             timeoutMs: this.config.timeout,
           })
+          if (request.strictReviewTransport && !retryRes.ok) throw new AiError(await retryRes.text(), 'API_ERROR', retryRes.status)
           if (retryRes.ok) {
             if (request.reasoningMode === 'on') request.onReasoningUnavailable?.('fallback')
             const data = await retryRes.json()
@@ -142,7 +156,8 @@ export class OpenAICompatibleProvider implements AiProvider {
               id: data.id,
               content: message.content || '',
               role: 'assistant',
-              ...(isIncompleteFinishReason(data.choices[0].finish_reason) ? { incomplete: true } : {}),
+              ...(typeof data.choices[0].finish_reason === 'string' ? { finishReason: data.choices[0].finish_reason } : {}),
+              ...((request.strictReviewTransport && !data.choices[0].finish_reason) || isIncompleteFinishReason(data.choices[0].finish_reason) ? { incomplete: true } : {}),
               toolCalls: Array.isArray(message.tool_calls)
                 ? message.tool_calls
                     .filter((call: { function?: { name?: unknown; arguments?: unknown } }) => typeof call.function?.name === 'string')
@@ -175,7 +190,8 @@ export class OpenAICompatibleProvider implements AiProvider {
         id: data.id,
         content: message.content || '',
         role: 'assistant',
-        ...(isIncompleteFinishReason(data.choices[0].finish_reason) ? { incomplete: true } : {}),
+        ...(typeof data.choices[0].finish_reason === 'string' ? { finishReason: data.choices[0].finish_reason } : {}),
+        ...((request.strictReviewTransport && !data.choices[0].finish_reason) || isIncompleteFinishReason(data.choices[0].finish_reason) ? { incomplete: true } : {}),
         toolCalls: Array.isArray(message.tool_calls)
           ? message.tool_calls
               .filter((call: { function?: { name?: unknown; arguments?: unknown } }) => typeof call.function?.name === 'string')
@@ -230,13 +246,14 @@ export class OpenAICompatibleProvider implements AiProvider {
     if (request.signal?.aborted) throw new DOMException('已取消请求', 'AbortError')
     if (request.reasoningMode === 'on' && !reasoningApplied) request.onReasoningUnavailable?.('unsupported')
     const abort = this.createAbortContext(request.signal)
-    const strictSseErrors = import.meta.env?.MODE === 'web' && this.kind === 'chat'
+    const strictSseErrors = !!request.strictReviewTransport || (import.meta.env?.MODE === 'web' && this.kind === 'chat')
 
     try {
       const res = await this.fetch('chat', {
         body: JSON.stringify(body),
         signal: abort.signal,
         authorizationHost: request.authorizationHost,
+        strictReviewTransport: request.strictReviewTransport,
         timeoutMs: this.config.timeout,
       })
 
@@ -244,19 +261,22 @@ export class OpenAICompatibleProvider implements AiProvider {
       if (!res.ok) {
         const text = await res.text()
         // 如果开启了思考模式且请求失败，尝试移除思考参数重试
-        if (reasoningApplied && (res.status === 400 || res.status === 422)) {
+        if (reasoningApplied && (res.status === 400 || res.status === 422)
+          && (!request.strictReviewTransport || (request.reasoningMode==='on' && request.reviewReasoningRetry!==false && reviewReasoningParameterRejected(text, body)))) {
           if (abort.signal.aborted) throw new DOMException('已取消请求', 'AbortError')
           removeReasoningParams(this.config.provider, body)
           const retryRes = await this.fetch('chat', {
             body: JSON.stringify(body),
             signal: abort.signal,
             authorizationHost: request.authorizationHost,
+            strictReviewTransport: request.strictReviewTransport,
             timeoutMs: this.config.timeout,
           })
+          if (request.strictReviewTransport && !retryRes.ok) throw new AiError(await retryRes.text(), 'API_ERROR', retryRes.status)
           if (retryRes.ok) {
             if (request.reasoningMode === 'on') request.onReasoningUnavailable?.('fallback')
             abort.refreshTimeout()
-            for await (const chunk of parseSSEStream(retryRes, { strictErrors: strictSseErrors })) {
+            for await (const chunk of parseSSEStream(retryRes, { strictErrors: strictSseErrors, reviewErrors: request.strictReviewTransport })) {
               abort.refreshTimeout()
               yield chunk
             }
@@ -267,7 +287,7 @@ export class OpenAICompatibleProvider implements AiProvider {
       }
 
       abort.refreshTimeout()
-      for await (const chunk of parseSSEStream(res, { strictErrors: strictSseErrors })) {
+      for await (const chunk of parseSSEStream(res, { strictErrors: strictSseErrors, reviewErrors: request.strictReviewTransport })) {
         abort.refreshTimeout()
         yield chunk
       }

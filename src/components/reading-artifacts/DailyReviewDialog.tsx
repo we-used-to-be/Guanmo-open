@@ -2,20 +2,22 @@ import './dailyReview.css'
 import type { AiConfig } from '@/services/ai/types'
 import { motion, useReducedMotion } from 'motion/react'
 import { History, X } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
+import { ReviewMaterialItem } from './ReviewMaterialItem'
 import { createChatProvider, getAiClient, getAiConfig, isAiReady, isLocalApi } from '@/services/ai/aiClient'
 import { normalizeRequestTimeoutMs } from '@/services/requestTimeout'
 import { hasApiCredential } from '@/services/apiConnection'
 import { ensureSettingsSecretsHydrated } from '@/services/settingsSecrets'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { openFile } from '@/services/fileSystem'
-import { formatFileSize, parseFileTooLargeError, readRememberedMarkdownFileForOpen } from '@/services/markdownFileOpenPolicy'
+import { formatFileSize, parseFileTooLargeError, readMarkdownFileForOpen } from '@/services/markdownFileOpenPolicy'
 import { useEditorStore } from '@/stores/editorStore'
-import { isTauri } from '@/hooks/useTauri'
+import { isTauri, reviewDocumentAccessible } from '@/hooks/useTauri'
 import { currentReviewDay, reviewDayRange } from '@/services/dailyReview/date'
-import { collectReviewMaterials, recentReviewSuggestions, type ReviewMaterial } from '@/services/dailyReview/collector'
-import { fitReviewSupplements, getDailyReviewError, runDailyReview } from '@/services/dailyReview/runner'
+import { collectReviewMaterials, recentReviewSuggestions, reviewDocumentPathKey, type ReviewMaterial } from '@/services/dailyReview/collector'
+import { groupReviewChats } from '@/services/dailyReview/chatGroups'
+import { canDisableReviewReasoning, estimateReviewInput, fitReviewSupplements, getDailyReviewError, runDailyReview } from '@/services/dailyReview/runner'
 import { createDailyReviewDraft } from '@/services/dailyReview/draft'
 import { isDailyReviewDocument } from '@/services/dailyReview/marker'
 import { createReviewDocument, selectedReviewDocumentMaterials, type ReviewDocument } from '@/services/dailyReview/sections'
@@ -24,7 +26,7 @@ import type { discoverReviewSupplements } from '@/services/dailyReview/supplemen
 // Use the app's existing modal, typography and form utilities instead of a new style bundle.
 const controlClass = 'rounded-md border border-gm-border bg-gm-canvas px-2 py-1 text-caption text-gm-text'
 const buttonClass = 'rounded-md border border-gm-border px-3 py-2 text-caption hover:bg-gm-surface-hover disabled:opacity-50'
-const sectionClass = 'space-y-3'
+const sectionClass = 'min-w-0 space-y-3'
 const sourceClass = 'rounded-lg border border-gm-border-subtle'
 const modalInset = { paddingInline: 6 }
 const primaryClass = 'gm-daily-review-submit shrink-0 rounded-md bg-gm-primary px-4 py-2 font-bold text-white disabled:opacity-50'
@@ -75,11 +77,14 @@ function isReviewMark(item: ReviewMaterial) {
   return item.kind === 'highlight' || item.kind === 'annotation'
 }
 // The desktop chat singleton may still be cold, or belong to a previous connection.
-function reviewConfig(): AiConfig | null {
-  if (!isTauri()) return getAiConfig()
-  const { ai } = useSettingsStore.getState()
-  return hasApiCredential(ai) || isLocalApi(ai.baseUrl) ? ai : null
+function desktopReviewConfig(ai: AiConfig | null): AiConfig | null {
+  return ai && (hasApiCredential(ai) || isLocalApi(ai.baseUrl)) ? ai : null
 }
+function reviewConfig(): AiConfig | null {
+  return isTauri() ? desktopReviewConfig(getReviewSettingsSnapshot()) : getAiConfig()
+}
+const subscribeReviewSettings = (notify: () => void) => useSettingsStore.subscribe?.(notify) ?? (() => {})
+const getReviewSettingsSnapshot = () => useSettingsStore.getState().ai ?? null
 
 function recipientOf(config: AiConfig | null): Destination | null {
   if (!config?.chatModel || !config.baseUrl) return null
@@ -98,13 +103,6 @@ function visibleEndpoint(destination: Destination | null): string {
     if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) return ''
     return url.origin + (url.pathname === '/' ? '' : url.pathname)
   } catch { return '' }
-}
-
-function recipientChangeNotice(target: Destination | null): string {
-  const endpoint = visibleEndpoint(target)
-  return target && endpoint
-    ? `请核对新的接收方：${target.provider} · ${target.chatModel} · ${endpoint} · ${target.protocol}。`
-    : '请先检查 AI 模型和接口设置。'
 }
 
 function MaterialPreview({ text, limit }: { text: string; limit: number }) {
@@ -141,42 +139,87 @@ export function DailyReviewDialog({ onClose }: { onClose: () => void }) {
   const [supplementApproval, setSupplementApproval] = useState<SupplementApproval | null>(null)
   const [preparingScope, setPreparingScope] = useState<object | null>(null)
   const [supplementFeedback, setSupplementFeedback] = useState('')
-  const [runningSupplementCount, setRunningSupplementCount] = useState(0)
   const [docs, setDocs] = useState<ReviewDocument[]>([])
   const [docSelected, setDocSelected] = useState<Set<string>>(() => new Set())
   const [external, setExternal] = useState('')
-  const [externalOpen, setExternalOpen] = useState(false)
+  const [chatSearch, setChatSearch] = useState('')
   const [extra, setExtra] = useState('')
   const [pendingFile, setPendingFile] = useState(false)
+  const pendingFileRef = useRef(false)
   const [running, setRunning] = useState(false)
   const [status, setStatus] = useState('')
   const [reasoningNote, setReasoningNote] = useState('')
   const [draftId, setDraftId] = useState('')
   const [finishing, setFinishing] = useState(false)
-  const [recipient, setRecipient] = useState(() => recipientOf(reviewConfig()))
+  const [displayConfig, setDisplayConfig] = useState(() => {
+    const config = reviewConfig()
+    return { recipient: recipientOf(config), window: config?.maxContextLength }
+  })
+  const { recipient, window: shownWindow } = displayConfig
+  const liveSettings = useSyncExternalStore(subscribeReviewSettings, getReviewSettingsSnapshot)
+  const liveConfig = isTauri() ? desktopReviewConfig(liveSettings) : getAiConfig()
+  const staleDestination = !sameRecipient(recipient, recipientOf(liveConfig)) || !Object.is(shownWindow, liveConfig?.maxContextLength)
   const recent = useEditorStore(state => state.recentFiles)
   const range = useMemo(() => {
     try { return reviewDayRange(day, cutoff) } catch { return null }
   }, [day, cutoff])
   const rangeKey = range ? `${range.startMs}:${range.endMs}` : ''
   const activeSources = loadedRange === rangeKey ? sources : EMPTY_MATERIALS
-  const suggestions = useMemo(() => range ? recentReviewSuggestions(range, recent) : [], [range, recent])
+  const recentCandidates = useMemo(() => range ? recentReviewSuggestions(range, recent) : [], [range, recent])
+  // UNC/device paths require the explicit file picker; a passive list check
+  // should not initiate a remote share request or ask for a new grant.
+  const candidates = useMemo(() => recentCandidates.filter(item =>
+    !item.path.replace(/\\/g, '/').startsWith('//') || /^[A-Za-z]:\//.test(reviewDocumentPathKey(item.path))), [recentCandidates])
+  const [accessible, setAccessible] = useState<Set<string>>(() => new Set())
+  const [checkingFiles, setCheckingFiles] = useState(false)
+  const [fileCheckFailed, setFileCheckFailed] = useState(false)
+  const suggestions = useMemo(() => candidates.filter(item => accessible.has(reviewDocumentPathKey(item.path))), [candidates, accessible])
+  useEffect(() => {
+    let active = true
+    setAccessible(previous => previous.size ? new Set() : previous)
+    setFileCheckFailed(false)
+    if (isTauri() && candidates.length) {
+      setCheckingFiles(true)
+      let index = 0
+      const worker = async () => {
+        while (active && index < candidates.length) {
+          const item = candidates[index++]
+          let ok = false
+          try { ok = await reviewDocumentAccessible(item.path) } catch { if (active) setFileCheckFailed(true) }
+          if (active && ok) setAccessible(previous => new Set(previous).add(reviewDocumentPathKey(item.path)))
+        }
+      }
+      void Promise.all(Array.from({length:Math.min(4,candidates.length)},worker)).then(() => {
+        if (active) setCheckingFiles(false)
+      })
+    } else setCheckingFiles(false)
+    return () => { active = false }
+  }, [candidates])
   const groups = useMemo(() => {
     const grouped = new Map<string, ReviewMaterial[]>()
     for (const material of activeSources) {
-      const key = material.kind === 'chat' ? `chat:${material.sessionId ?? material.id}` : material.kind
+      const key = material.kind === 'chat' ? 'chat' : 'reading'
       const stack = grouped.get(key) ?? []
       stack.push(material)
       grouped.set(key, stack)
     }
-    return [...grouped.values()]
+    return [...grouped.entries()]
+      .sort(([a], [b]) => (a === 'chat' ? 0 : 1) - (b === 'chat' ? 0 : 1))
+      .map(([, items]) => items)
   }, [activeSources])
+  const chatGroups = useMemo(() => groupReviewChats(activeSources), [activeSources])
+  const chatQuery = chatSearch.trim().toLocaleLowerCase()
+  const visibleChats = useMemo(() => chatGroups.filter(group => !chatQuery
+    || (group.question?.text ?? '').toLocaleLowerCase().includes(chatQuery)), [chatGroups, chatQuery])
+  const selectedChats = chatGroups.filter(group => group.messages.every(item => sourceSelected.has(item.id))).length
+  const hiddenSelectedChats = selectedChats - visibleChats.filter(group => group.messages.every(item => sourceSelected.has(item.id))).length
   const materials = useMemo(() => {
-    const results = [...activeSources.filter(item => sourceSelected.has(item.id)),
+    const results = [...activeSources.filter(item => item.kind !== 'chat' && sourceSelected.has(item.id)),
+      ...chatGroups.flatMap(group => group.messages.filter(item => sourceSelected.has(item.id))),
       ...docs.flatMap(doc => selectedReviewDocumentMaterials(doc, docSelected))]
     if (external.trim()) results.push({ id: 'external:paste', kind: 'external', title: '粘贴的学习记录', text: external })
     return results.filter(item => item.text.trim())
-  }, [activeSources, sourceSelected, docs, docSelected, external])
+  }, [activeSources, chatGroups, sourceSelected, docs, docSelected, external])
   const selectedMarks = useMemo(() => materials.filter(isReviewMark), [materials])
   const excludedMarks = useMemo(() => activeSources.filter(item => isReviewMark(item) && sourceExcluded.has(item.id)), [activeSources, sourceExcluded])
   const supplementOptions = useMemo(() => ({ date: day, mode, length, deep, extra }), [day, mode, length, deep, extra])
@@ -193,6 +236,17 @@ export function DailyReviewDialog({ onClose }: { onClose: () => void }) {
     supplementOptions, activePreparation.window,
   ) : null, [activePreparation, materials, supplementOptions])
   const approvedSupplements = supplementApproval?.preparation === activePreparation ? supplementApproval : null
+  const deferredMaterials = useDeferredValue(materials)
+  const deferredOptions = useDeferredValue(supplementOptions)
+  const budgetPending = deferredMaterials !== materials || deferredOptions !== supplementOptions
+  const budgetError = useMemo(() => {
+    // Never validate against a changed configuration until it has been acknowledged.
+    if (!recipient || shownWindow === undefined || staleDestination || !range || !deferredMaterials.length || budgetPending) return null
+    try {
+      estimateReviewInput([...deferredMaterials, ...(approvedSupplements?.materials ?? [])], deferredOptions, shownWindow)
+      return ''
+    } catch (cause) { return getDailyReviewError(cause) }
+  }, [recipient, shownWindow, staleDestination, deferredMaterials, approvedSupplements, deferredOptions, range, budgetPending])
 
   useEffect(() => {
     return () => { supplementControl.current?.abort() }
@@ -203,7 +257,11 @@ export function DailyReviewDialog({ onClose }: { onClose: () => void }) {
     dlg.current?.showModal()
     if (isTauri()) {
       void ensureSettingsSecretsHydrated().then(() => {
-        if (mounted.current) setRecipient(previous => previous ?? recipientOf(reviewConfig()))
+        if (mounted.current) setDisplayConfig(previous => {
+          if (previous.recipient) return previous
+          const config = reviewConfig()
+          return { recipient: recipientOf(config), window: config?.maxContextLength }
+        })
       }).catch(() => {
         if (mounted.current) setError('无法加载 AI 配置，请检查设置后重试。')
       })
@@ -222,6 +280,7 @@ export function DailyReviewDialog({ onClose }: { onClose: () => void }) {
     setWarning([])
     setSourceSelected(new Set())
     setSourceExcluded(new Set())
+    setChatSearch('')
     if (!range || !isTauri()) { setLoading(false); return }
     const controller = new AbortController()
     setLoading(true)
@@ -257,21 +316,26 @@ export function DailyReviewDialog({ onClose }: { onClose: () => void }) {
       return next
     })
   }
-  function selectDocument(doc: ReviewDocument, sectionIds: string[], selected: boolean) {
-    setDocSelected(prev => {
-      const next = new Set(prev)
-      if (sectionIds.includes(doc.id)) for (const section of doc.sections) next.delete(section.id)
-      else {
-        next.delete(doc.id)
-        if (selected) {
-          const section = doc.sections.find(item => item.id === sectionIds[0])
-          if (section) for (const item of doc.sections) {
-            // Keep the boundary the user just acted on, not an implicit overlapping selection.
-            if (item.from < section.to && item.to > section.from) next.delete(item.id)
-          }
-        }
+  function selectAllDocumentSections(doc: ReviewDocument, checked: boolean) {
+    setDocSelected(previous => {
+      const next = new Set(previous)
+      next.delete(doc.id)
+      for (const section of doc.sections) next.delete(section.id)
+      if (checked) {
+        // With headings, the selection consists exclusively of explicit slices.
+        // A standalone document with no headings still has one selectable body.
+        if (!doc.sections.length) next.add(doc.id)
+        for (const section of doc.sections) next.add(section.id)
       }
-      for (const id of sectionIds) if (selected) next.add(id); else next.delete(id)
+      return next
+    })
+  }
+  function selectDocumentSection(doc: ReviewDocument, sectionId: string, checked: boolean) {
+    setDocSelected(previous => {
+      const next = new Set(previous)
+      next.delete(doc.id)
+      if (checked) next.add(sectionId)
+      else next.delete(sectionId)
       return next
     })
   }
@@ -281,22 +345,29 @@ export function DailyReviewDialog({ onClose }: { onClose: () => void }) {
       return
     }
     if (!text.trim()) { setError('所选文件没有可用正文。'); return }
+    const existing = path && docs.find(item => item.sourcePath && reviewDocumentPathKey(item.sourcePath) === reviewDocumentPathKey(path))
+    if (existing) {
+      setStatus(existing.text === text
+        ? '这份文档已添加，原有章节选择未变化。'
+        : '这份文档已更新；原选材仍是此前预览的版本。若要换成新版，请先移除此文档，再重新添加。')
+      return
+    }
     const doc = createReviewDocument(crypto.randomUUID(), name, text, path)
-    if (path) setRemovedDocumentPaths(prev => {
-      if (!prev.has(path)) return prev
-      const next = new Set(prev)
-      next.delete(path)
-      return next
-    })
+    if (path) setRemovedDocumentPaths(prev => new Set([...prev]
+      .filter(removed => reviewDocumentPathKey(removed) !== reviewDocumentPathKey(path))))
     setDocs(items => [...items, doc])
-    setDocSelected(ids => new Set(ids).add(doc.id))
+    selectAllDocumentSections(doc, true)
   }
   async function loadDocument(path?: string, name?: string) {
+    if (pendingFileRef.current) return
+    const existing = path && docs.find(item => item.sourcePath && reviewDocumentPathKey(item.sourcePath) === reviewDocumentPathKey(path))
+    if (existing) { removeDocument(existing); return }
+    pendingFileRef.current = true
     setPendingFile(true)
     setError('')
     try {
       if (path) {
-        const text = await readRememberedMarkdownFileForOpen(path)
+        const text = await readMarkdownFileForOpen(path)
         if (mounted.current) addDocument(name ?? '已选文档', text, path)
       } else {
         const file = await openFile()
@@ -305,11 +376,16 @@ export function DailyReviewDialog({ onClose }: { onClose: () => void }) {
     } catch (cause) {
       if (!mounted.current) return
       const tooLarge = parseFileTooLargeError(cause)
+      if (path && !tooLarge) setAccessible(previous => {
+        const next = new Set(previous)
+        next.delete(reviewDocumentPathKey(path))
+        return next
+      })
       setError(tooLarge
         ? `文件超过 ${formatFileSize(tooLarge.limitBytes)} 的打开上限。可在原应用分段，再粘贴本次复习的章节。`
         : '无法读取该文件，可能已移动或授权失效，请通过文件选择器重新添加。')
     }
-    finally { if (mounted.current) setPendingFile(false) }
+    finally { pendingFileRef.current = false; if (mounted.current) setPendingFile(false) }
   }
   function removeDocument(doc: ReviewDocument) {
     setDocs(items => items.filter(item => item !== doc))
@@ -340,10 +416,10 @@ export function DailyReviewDialog({ onClose }: { onClose: () => void }) {
       setSupplementFeedback('请先配置 AI 模型，以核对可加入的篇幅。没有读取原文。')
       return
     }
-    if (!sameRecipient(recipient, target)) {
+    if (!sameRecipient(recipient, target) || !Object.is(shownWindow, config.maxContextLength)) {
       clearSupplementPreparation()
-      setRecipient(target)
-      setSupplementFeedback(`没有读取原文。${recipientChangeNotice(target)}确认后请重新预览。`)
+      setDisplayConfig({ recipient: target, window: config.maxContextLength })
+      setSupplementFeedback('AI 连接设置已变更，没有读取原文。请核对 AI 设置后重新预览。')
       return
     }
     const preflight = fitReviewSupplements(materials, EMPTY_MATERIALS, supplementOptions, config.maxContextLength)
@@ -393,8 +469,8 @@ export function DailyReviewDialog({ onClose }: { onClose: () => void }) {
     const target = recipientOf(config)
     if (!config || !sameRecipient(activePreparation.recipient, target) || !Object.is(activePreparation.window, config.maxContextLength)) {
       clearSupplementPreparation()
-      setRecipient(target)
-      setSupplementFeedback(`模型、接口地址或上下文预算已变更，未发送资料。${sameRecipient(recipient, target) ? '' : recipientChangeNotice(target)}请重新预览补读。`)
+      setDisplayConfig({ recipient: target, window: config?.maxContextLength })
+      setSupplementFeedback('AI 连接设置已变更，未发送资料。请核对 AI 设置后重新预览补读。')
       return
     }
     // This list references the exact shown local snapshot, not mutable file paths.
@@ -403,14 +479,18 @@ export function DailyReviewDialog({ onClose }: { onClose: () => void }) {
   }
 
   async function generate() {
-    if (control.current || running || preparingSupplements || !range || !materials.length) return
+    if (control.current || running || finishing || preparingSupplements || !range || !materials.length) return
     setError('')
     const config = reviewConfig()
     const currentRecipient = recipientOf(config)
-    if (!sameRecipient(recipient, currentRecipient)) {
+    if (!sameRecipient(recipient, currentRecipient) || !Object.is(shownWindow, config?.maxContextLength)) {
       clearSupplementPreparation()
-      setRecipient(currentRecipient)
-      setStatus(`模型或接口地址已变更，所选材料未发送。${recipientChangeNotice(currentRecipient)}确认后请再次点击生成。`)
+      setDisplayConfig({ recipient: currentRecipient, window: config?.maxContextLength })
+      setStatus('AI 配置已变更，资料尚未发送。请先核对 AI 设置，再次点击生成。')
+      return
+    }
+    if (budgetPending || budgetError) {
+      setError(budgetError || '正在核对材料篇幅，请稍后再生成。')
       return
     }
     const host = dlg.current
@@ -428,13 +508,19 @@ export function DailyReviewDialog({ onClose }: { onClose: () => void }) {
     const materialsForRun = approvedForRun.length ? [...materials, ...approvedForRun] : materials
     // A fresh click and confirmation of supplements is needed for each generation.
     setSupplementApproval(null)
-    setRunningSupplementCount(approvedForRun.length)
     // Capture the matching provider synchronously; every batch and retry uses this
     // instance even if settings change while generation is in progress.
-    const client = isTauri()
-      ? createChatProvider({ ...config, timeout: normalizeRequestTimeoutMs(config.timeout) })
-      : getAiClient()
-    const runtime = { client, window: config.maxContextLength, stream: config.streamEnabled, authorizationHost: host }
+    let client: ReturnType<typeof getAiClient>
+    try {
+      client = isTauri()
+        ? createChatProvider({ ...config, timeout: normalizeRequestTimeoutMs(config.timeout) })
+        : getAiClient()
+    } catch {
+      setError('无法初始化所选模型，请检查模型和接口设置。尚未发送材料。')
+      return
+    }
+    const runtime = { client, window: config.maxContextLength, stream: config.streamEnabled, authorizationHost: host,
+      canDisableReasoning: canDisableReviewReasoning(config) }
     const controller = new AbortController()
     control.current = controller
     setRunning(true)
@@ -452,7 +538,7 @@ export function DailyReviewDialog({ onClose }: { onClose: () => void }) {
         if (!draft.update(markdown)) { controller.abort(); return }
       }
       const result = await runDailyReview({
-        materials: materialsForRun, date: day, mode, length, deep, extra, signal: controller.signal,
+        materials: materialsForRun, hasApprovedSupplements: approvedForRun.length > 0, date: day, mode, length, deep, extra, signal: controller.signal,
         onUpdate: markdown => write(markdown),
         onStatus: message => {
           if (control.current === controller && !controller.signal.aborted) {
@@ -474,7 +560,6 @@ export function DailyReviewDialog({ onClose }: { onClose: () => void }) {
         setStatus(draft ? '已保留未完成的草稿。重试会创建新标签页。' : '')
       }
     } finally {
-      setRunningSupplementCount(0)
       draft?.finish()
       if (control.current === controller) {
         control.current = null
@@ -515,72 +600,98 @@ export function DailyReviewDialog({ onClose }: { onClose: () => void }) {
           </fieldset>
 
           <fieldset className={sectionClass} disabled={disabled}>
-            <legend className="font-semibold text-body">学习材料</legend>
+            <legend className="font-semibold text-body">文档</legend>
             <div className={rowClass}>
               <button className={buttonClass} type="button" onClick={() => void loadDocument()}>{pendingFile ? '正在读取…' : '添加文档'}</button>
-              <button className={buttonClass} type="button" aria-controls="gm-daily-review-paste" aria-expanded={externalOpen} onClick={() => setExternalOpen(value => !value)}>
-                {external.trim() ? '编辑粘贴记录' : '粘贴记录'}
-              </button>
             </div>
             {webOnly && !docs.length && !external.trim() && <p className="text-gm-text-secondary">网页版不能读取本机学习记录。</p>}
-            {suggestions.length > 0 && <details className={sourceClass}>
-              <summary className="cursor-pointer px-3 py-2">可能读过的文档 <span className="text-gm-text-secondary">· 默认不选</span></summary>
-              <ul className="space-y-2 px-3 py-2">{suggestions.map(item => <li key={item.path}><button className={buttonClass} type="button" onClick={() => void loadDocument(item.path, item.name)}>{item.name}</button></li>)}</ul>
-            </details>}
+            {checkingFiles && <p role="status" className="text-gm-text-secondary">正在检查文档可访问性…</p>}
+            {fileCheckFailed && <p role="status" className="text-gm-text-secondary">部分文档无法检查访问权限，可通过文件选择器添加。</p>}
+            {!webOnly && recentCandidates.length !== candidates.length && <p className="text-gm-text-secondary">网络共享文档请通过文件选择器添加。</p>}
+            <div className="flex flex-wrap gap-2" aria-label="文档选择">
+              {suggestions.map(item => {
+                const selected = docs.some(doc => doc.sourcePath && reviewDocumentPathKey(doc.sourcePath) === reviewDocumentPathKey(item.path))
+                return <button key={item.path} title={item.path} aria-pressed={selected} disabled={pendingFile} className={`${buttonClass} ${selected ? 'bg-gm-primary-subtle text-gm-primary' : ''}`} type="button" onClick={() => void loadDocument(item.path, item.name)}>{item.name}</button>
+              })}
+              {docs.filter(doc => !suggestions.some(item => doc.sourcePath && reviewDocumentPathKey(item.path) === reviewDocumentPathKey(doc.sourcePath))).map(doc =>
+                <button key={doc.id} title={doc.sourcePath || doc.name} aria-pressed="true" type="button" className={`${buttonClass} bg-gm-primary-subtle text-gm-primary`} onClick={() => removeDocument(doc)}>{doc.name}</button>
+              )}
+            </div>
             {docs.map(doc => {
-              const whole = docSelected.has(doc.id)
+              const allBody = !doc.sections.length && docSelected.has(doc.id)
               const selectedCount = doc.sections.filter(section => docSelected.has(section.id)).length
-              return <details key={doc.id} className={`gm-daily-review-source ${sourceClass}`}>
-                <summary className="cursor-pointer break-words px-3 py-2">
+              const all = allBody || (doc.sections.length > 0 && selectedCount === doc.sections.length)
+              const mixed = selectedCount > 0 && !all
+              return <ReviewMaterialItem key={doc.id} title={doc.sourcePath || doc.name} label={<>
                   <span className="font-medium">{doc.name}</span>
-                  <span className="text-gm-text-secondary"> · {whole ? '整篇已选' : selectedCount ? `已选 ${selectedCount} 节` : '未选'}</span>
-                </summary>
-                <div className="space-y-2 border-t border-gm-border-subtle p-3">
-                  <label className="flex items-center gap-2">
-                    <input type="checkbox" checked={whole} onChange={event => selectDocument(doc, [doc.id], event.target.checked)} />整篇文档
-                  </label>
-                  {doc.sections.map(section => <label className="flex items-start gap-2" key={section.id} style={{ paddingInlineStart: 16 }}>
-                    <input className="mt-1 shrink-0" type="checkbox" disabled={whole} checked={whole || docSelected.has(section.id)} onChange={event => selectDocument(doc, [section.id], event.target.checked)} />
-                    <span className="min-w-0 flex-1 break-words">{section.title}</span>
-                    <span className="shrink-0 text-micro text-gm-text-secondary">{section.from + 1}–{section.to} 行</span>
-                  </label>)}
+                  <span className="text-gm-text-secondary"> · {allBody ? '正文已选' : selectedCount ? `已选 ${selectedCount} 节` : '未选'}</span>
+                </>}>
+                  <section className="space-y-2" aria-label={`${doc.name} 章节选择`}>
+                    <label className="flex items-center gap-2">
+                      <input type="checkbox" checked={all}
+                        aria-checked={mixed ? 'mixed' : all}
+                        ref={node => { if (node) node.indeterminate = mixed }}
+                        onChange={event => selectAllDocumentSections(doc, event.currentTarget.checked)} />全选
+                    </label>
+                    <p className="text-micro text-gm-text-secondary">{doc.sections.length
+                      ? '只包含勾选的章节，子章节可单独选择；首个标题前的文字不纳入。'
+                      : '没有可单独选择的标题，勾选后纳入全文。'}</p>
+                    {doc.sections.map(section => <label className="flex items-start gap-2 ps-4" key={section.id}>
+                      <input className="mt-1 shrink-0" type="checkbox" aria-label={section.title} checked={docSelected.has(section.id)} onChange={event => selectDocumentSection(doc, section.id, event.target.checked)} />
+                      <span className="min-w-0 flex-1 break-words">{section.title}</span>
+                      <span className="shrink-0 text-micro text-gm-text-secondary">{section.from + 1}–{section.to} 行</span>
+                    </label>)}
+                  </section>
                   <details>
                     <summary className="cursor-pointer text-gm-text-secondary">预览原文</summary>
                     <MaterialPreview text={doc.text} limit={450} />
                   </details>
-                  <button className={buttonClass} type="button" onClick={() => removeDocument(doc)}>移除此文档</button>
-                </div>
-              </details>
+              </ReviewMaterialItem>
             })}
             {!webOnly && <>
               {loading && <p role="status" className="text-gm-text-secondary">正在读取学习记录…</p>}
               {!loading && !groups.length && !docs.length && !external.trim() && <p className="text-gm-text-secondary">这一天没有本机学习记录，可以添加文档或粘贴记录。</p>}
               {warning.map((message, index) => <p key={index} role="status" className="text-gm-text-secondary">{message}</p>)}
-              {groups.map((items, index) => {
+              {groups.map((items) => {
                 const selectedCount = items.filter(item => sourceSelected.has(item.id)).length
                 const all = selectedCount === items.length
-                return <details key={items[0].id} className={`gm-daily-review-source ${sourceClass}`}>
-                  <summary className="cursor-pointer break-words px-3 py-2">
-                    <span className="font-medium">{items[0].kind === 'chat' ? `对话 ${index + 1}` : KIND[items[0].kind]}</span>
-                    <span className="text-gm-text-secondary"> · 已选 {selectedCount}/{items.length} 项</span>
-                  </summary>
-                  <div className="space-y-2 border-t border-gm-border-subtle p-3">
-                    <button className={buttonClass} type="button" onClick={() => selectSources(items.map(item => item.id), !all)}>{all ? '取消选择此组' : '选择此组'}</button>
-                    {items.map(item => <div key={item.id} className="flex items-start gap-2">
-                      <input className="mt-1 shrink-0" id={`review-item-${item.id}`} type="checkbox" checked={sourceSelected.has(item.id)} onChange={event => selectSources([item.id], event.target.checked)} aria-label={`选用 ${item.title || KIND[item.kind]}`} />
-                      <details className="min-w-0 flex-1">
-                        <summary className="cursor-pointer break-words">{item.title || KIND[item.kind]}{item.sourceLabel ? ` · ${item.sourceLabel}` : ''}{item.createdAt ? ` · ${when(item.createdAt)}` : ''}</summary>
-                        <MaterialPreview text={item.text} limit={800} />
-                      </details>
-                    </div>)}
+                if (items[0].kind === 'chat') return <section key="chat" className="space-y-2 border-t border-gm-border-subtle pt-4" aria-label="AI 对话">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="font-semibold">AI 对话 · 已选 {selectedChats}/{chatGroups.length} 组</h3>
+                    <button type="button" className={buttonClass} disabled={!visibleChats.length} onClick={() => {
+                      const visibleMessages = visibleChats.flatMap(group => group.messages)
+                      selectSources(visibleMessages.map(item => item.id), !visibleMessages.every(item => sourceSelected.has(item.id)))
+                    }}>{visibleChats.length && visibleChats.every(group => group.messages.every(item => sourceSelected.has(item.id)))
+                      ? (chatQuery ? '取消选择搜索结果' : '取消全选')
+                      : (chatQuery ? '全选搜索结果' : '全选')}</button>
                   </div>
-                </details>
+                  {(chatGroups.length > 8 || !!chatSearch) && <input className={`w-full ${controlClass}`} aria-label="搜索对话提问" value={chatSearch} onChange={event => setChatSearch(event.target.value)} placeholder="搜索提问" />}
+                  {!!chatQuery && !visibleChats.length && <p className="text-gm-text-secondary">没有匹配的提问。</p>}
+                  {!!chatQuery && hiddenSelectedChats > 0 && <p className="text-gm-text-secondary">仍选中 {hiddenSelectedChats} 组不在当前搜索结果里的对话。</p>}
+                  {visibleChats.map(group => {
+                    const selected = group.messages.every(item => sourceSelected.has(item.id))
+                    const title = group.question?.text.trim() || '未关联的 AI 回复'
+                    const titleChars = Array.from(title)
+                    return <ReviewMaterialItem key={group.id} title={title} checked={selected} onChange={checked => selectSources(group.messages.map(item => item.id), checked)}
+                      label={<>{titleChars.slice(0, 36).join('')}{titleChars.length > 36 ? '…' : ''}{group.messages[0].createdAt ? ` · ${when(group.messages[0].createdAt)}` : ''}</>}>
+                        {group.question && <><p className="mt-3 font-medium">我的提问</p><MaterialPreview text={group.question.text} limit={800} /></>}
+                        {group.answers.map(answer => <div key={answer.id}><p className="mt-3 font-medium">AI 回复</p><MaterialPreview text={answer.text} limit={800} /></div>)}
+                    </ReviewMaterialItem>
+                  })}
+                </section>
+                return <section key="reading" className="space-y-2 border-t border-gm-border-subtle pt-4" aria-label="阅读成果">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="font-semibold">阅读成果 · 已选 {selectedCount}/{items.length} 项</h3>
+                    <button className={buttonClass} type="button" onClick={() => selectSources(items.map(item => item.id), !all)}>{all ? '取消全选' : '全选'}</button>
+                  </div>
+                    {items.map(item => <ReviewMaterialItem key={item.id} title={`${KIND[item.kind]} ${Array.from(item.text.trim()).slice(0, 36).join('')}`} checked={sourceSelected.has(item.id)}
+                      onChange={checked => selectSources([item.id], checked)}
+                      label={<>{KIND[item.kind]} · {item.text.trim().slice(0, 28)}{item.text.trim().length > 28 ? '…' : ''}{item.sourceLabel ? ` · ${item.sourceLabel}` : ''}{item.createdAt ? ` · ${when(item.createdAt)}` : ''}</>}>
+                        <MaterialPreview text={item.text} limit={800} />
+                    </ReviewMaterialItem>)}
+                </section>
               })}
             </>}
-            <div id="gm-daily-review-paste" hidden={!externalOpen}>
-              <textarea className={`block w-full resize-y ${controlClass}`} rows={3} aria-label="粘贴学习记录" value={external} onChange={event => setExternal(event.target.value)} placeholder="粘贴你想放进回顾的学习记录" />
-              {external.trim() && <button className={`${buttonClass} mt-2`} type="button" onClick={() => setExternal('')}>清空记录</button>}
-            </div>
             {!webOnly && selectedMarks.length > 0 && <section className="space-y-2" aria-label="补读标注原文">
               <label className="flex items-center gap-2">
                 <input type="checkbox" checked={suggestSupplements} onChange={event => {
@@ -638,10 +749,16 @@ export function DailyReviewDialog({ onClose }: { onClose: () => void }) {
                 </>}
               </>}
             </section>}
+            <div className="space-y-2 border-t border-gm-border-subtle pt-4">
+              <label htmlFor="gm-daily-review-paste" className="font-semibold">粘贴记录</label>
+              <textarea id="gm-daily-review-paste" className={`block w-full resize-y ${controlClass}`} rows={3} aria-label="粘贴学习记录" value={external} onChange={event => setExternal(event.target.value)} placeholder="粘贴你想放进回顾的学习记录" />
+              {external.trim() && <button className={buttonClass} type="button" onClick={() => setExternal('')}>清空记录</button>}
+            </div>
           </fieldset>
 
           </div>
-          <fieldset className="min-w-0 space-y-5 border-gm-border-subtle py-5 md:overflow-y-auto md:border-l md:pl-6" style={{ flexBasis: '38%', paddingRight: 6 }} disabled={disabled} aria-label="回顾选项">
+          <fieldset className="gm-dr-options min-w-0 space-y-4 border-gm-border-subtle py-5 md:border-l md:pl-6" style={{ flexBasis: '38%', paddingRight: 6 }} disabled={disabled} aria-label="回顾选项">
+            <div className="space-y-4">
             <h3 className="text-body font-semibold">回顾选项</h3>
             <div className="space-y-2">
               <p>回顾模式</p>
@@ -655,13 +772,36 @@ export function DailyReviewDialog({ onClose }: { onClose: () => void }) {
                 {(['short','standard','detailed'] as const).map(value => <button type="button" key={value} aria-pressed={length === value} className={choice(length === value)} onClick={() => setLength(value)}>{{short:'精简',standard:'标准',detailed:'详细'}[value]}</button>)}
               </div>
             </div>
-            <label className="flex items-center justify-between">深度思考<input type="checkbox" role="switch" checked={deep} onChange={event => setDeep(event.target.checked)} className="gm-review-switch" /></label>
+            <label className="flex items-center justify-between">深度思考<input type="checkbox" role="switch" checked={deep} onChange={event => setDeep(event.target.checked)} style={{
+              appearance: 'none', width: 34, height: 20, borderRadius: 10, cursor: 'pointer',
+              background: `radial-gradient(circle at ${deep ? 24 : 10}px 50%, #fff 7px, transparent 7.5px) var(${deep ? '--gm-primary' : '--gm-border'})`,
+            }} /></label>
             <label className="block">补充要求<textarea className={`mt-2 block w-full resize-y ${controlClass}`} rows={3} value={extra} onChange={event => setExtra(event.target.value)} placeholder="例如：多出两道自测题" /></label>
             <details>
               <summary className="cursor-pointer text-gm-text-secondary">学习日分界 · {cutoff}</summary>
               <input aria-label="学习日分界" className={controlClass} type="time" value={cutoff} onChange={event => setCutoff(event.target.value)} />
               {range && <p className="text-micro text-gm-text-secondary">{when(range.startMs)} 至 {when(range.endMs)}，不含结束时刻（{Intl.DateTimeFormat().resolvedOptions().timeZone}）</p>}
             </details>
+            </div>
+            <section className="space-y-3 border-t border-gm-border-subtle pt-4" aria-label="本次回顾">
+              <h3 className="text-body font-semibold">本次回顾</h3>
+              <dl className="gm-dr-summary text-gm-text-secondary">
+                <div><dt>文档</dt>{' '}<dd>{docs.filter(doc => docSelected.has(doc.id) || doc.sections.some(section => docSelected.has(section.id))).length} 篇 · {docs.reduce((count, doc) => count + doc.sections.filter(section => docSelected.has(section.id)).length, 0)} 节</dd></div>
+                <div><dt>AI 对话</dt>{' '}<dd>{selectedChats} 组</dd></div>
+                <div><dt>阅读成果</dt>{' '}<dd>{activeSources.filter(item => item.kind !== 'chat' && sourceSelected.has(item.id)).length} 项</dd></div>
+                {external.trim() && <div><dt>粘贴记录</dt>{' '}<dd>{external.length} 字</dd></div>}
+                {!!approvedSupplements?.materials.length && <div><dt>补读</dt>{' '}<dd>{approvedSupplements.materials.length} 段</dd></div>}
+              </dl>
+              {!running && !finishing && <>
+                {status && <p role="status" className="break-words">{status}</p>}
+                {reasoningNote && <p className="text-gm-text-secondary">{reasoningNote}</p>}
+                {(error || budgetError) && <p role="alert" className="gm-daily-review-error text-gm-error">{error || budgetError}</p>}
+                <div className="flex flex-wrap items-center gap-2">
+                  <button type="button" className={primaryClass} disabled={!range || !materials.length || loading || pendingFile || preparingSupplements || (!staleDestination && budgetPending)} onClick={() => void generate()}>{draftId || error ? '重新生成' : '生成回顾'}</button>
+                  {draftId && <button className={buttonClass} type="button" onClick={() => { useEditorStore.getState().setActiveTab(draftId); onClose() }}>查看草稿</button>}
+                </div>
+              </>}
+            </section>
           </fieldset>
           </div>
           {(running || finishing) && <div className="absolute inset-0 flex flex-col items-center justify-center gap-4 text-center" style={{ backdropFilter: 'blur(8px)', background: 'color-mix(in srgb, var(--gm-settings-modal-bg) 70%, transparent)' }}>
@@ -675,25 +815,10 @@ export function DailyReviewDialog({ onClose }: { onClose: () => void }) {
                     animate={{ x: reducedMotion ? '70%' : ['-22%', '160%', '-22%'] }} transition={{ duration: 2.4, repeat: Infinity, ease: 'easeInOut' }} />}
             </div>
             <p role="status" className="text-caption text-gm-text-secondary">{status === '正在生成回顾' ? (draftId ? '正在撰写回顾' : '正在等待模型回复') : status}</p>
+            {reasoningNote && <p role="status" className="max-w-[32rem] px-4 text-caption text-gm-text-secondary">{reasoningNote}</p>}
             <button disabled={finishing} type="button" className="rounded-md px-3 py-2 text-caption text-gm-text-secondary hover:bg-gm-surface-hover disabled:invisible" onClick={() => control.current?.abort()}>停止生成</button>
           </div>}
         </div>
-        {!running && !finishing && (status || reasoningNote || error) && <div className="overflow-y-auto py-2 text-caption" style={{ ...modalInset, maxHeight: '20vh' }}>
-          {status && <p role="status" className="break-words">{status}</p>}
-          {reasoningNote && <p className="text-gm-text-secondary">{reasoningNote}</p>}
-          {error && <p role="alert" className="gm-daily-review-error text-gm-error">{error}</p>}
-        </div>}
-        <footer className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-gm-border-subtle py-4" style={modalInset}>
-          <div className="min-w-0 flex-1 text-caption" style={{ minWidth: 'min(180px, 100%)' }}>
-            <p className="font-medium">已选 {materials.length} 项{running
-              ? (runningSupplementCount ? ` · 补读 ${runningSupplementCount} 段` : '')
-              : (approvedSupplements ? ` · 补读 ${approvedSupplements.materials.length} 段` : '')}</p>
-          </div>
-          {!running && !finishing && <>
-            {draftId && <button className={buttonClass} type="button" onClick={() => { useEditorStore.getState().setActiveTab(draftId); onClose() }}>查看草稿</button>}
-            <button type="button" className={primaryClass} disabled={!range || !materials.length || loading || pendingFile || preparingSupplements} onClick={() => void generate()}>{draftId || error ? '重新生成' : '生成回顾'}</button>
-          </>}
-        </footer>
       </div>
       </div>
     </dialog>, document.body,

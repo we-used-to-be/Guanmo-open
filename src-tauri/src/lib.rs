@@ -1413,6 +1413,41 @@ fn path_exists(app: tauri::AppHandle, path: String) -> Result<bool, String> {
 }
 
 #[tauri::command]
+fn review_document_accessible(app: tauri::AppHandle, path: String) -> bool {
+    let state = app.state::<FsAccessState>();
+    wait_for_file_access_restore_state(state.inner());
+    is_review_document_accessible(state.inner(), &PathBuf::from(path))
+}
+
+fn is_local_review_probe_path(requested: &Path) -> bool {
+    // Passive suggestions must not resolve an unsolicited UNC/device path
+    // before the existing canonical-path authorization can be evaluated.
+    #[cfg(windows)]
+    {
+        matches!(
+            requested.components().next(),
+            Some(std::path::Component::Prefix(prefix))
+                if matches!(prefix.kind(), std::path::Prefix::Disk(_) | std::path::Prefix::VerbatimDisk(_))
+        ) && requested.is_absolute()
+    }
+    #[cfg(not(windows))]
+    {
+        requested.is_absolute() && !requested.to_string_lossy().starts_with("//")
+    }
+}
+
+fn is_review_document_accessible(state: &FsAccessState, requested: &Path) -> bool {
+    if !is_local_review_probe_path(requested) || !is_markdown_file_path(requested) {
+        return false;
+    }
+    let Ok(canonical) = ensure_allowed_existing_text_file(state, requested, FileAction::ReadText)
+    else {
+        return false;
+    };
+    is_markdown_file_path(&canonical) && fs::File::open(canonical).is_ok()
+}
+
+#[tauri::command]
 fn remove_file_by_path(app: tauri::AppHandle, path: String) -> Result<(), String> {
     let state = app.state::<FsAccessState>();
     wait_for_file_access_restore_state(state.inner());
@@ -1533,14 +1568,57 @@ fn prepare_markdown_assets_dir(app: tauri::AppHandle, markdown_path: String) -> 
 #[cfg(test)]
 mod tests {
     use super::{
-        is_authorized_for_action, read_bytes_with_limit, read_text_file_with_limit,
-        resolve_markdown_preview_image, snapshot_persisted_file_access, FileAccessRestoreGate,
-        FileAction, FsAccessState, PersistedFileAccess, FILE_TOO_LARGE_PREFIX,
+        is_authorized_for_action, is_review_document_accessible, read_bytes_with_limit,
+        read_text_file_with_limit, resolve_markdown_preview_image, snapshot_persisted_file_access,
+        FileAccessRestoreGate, FileAction, FsAccessState, PersistedFileAccess,
+        FILE_TOO_LARGE_PREFIX,
     };
     use std::io::Cursor;
     use std::path::{Path, PathBuf};
     use std::sync::{mpsc, Arc};
     use std::thread;
+
+    #[test]
+    fn review_access_requires_existing_authorized_markdown() {
+        let root = std::env::temp_dir().join(format!(
+            "guanmo-review-access-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let file = root.join("sample.md");
+        let other = root.join("sample.txt");
+        std::fs::write(&file, "匿名").unwrap();
+        std::fs::write(&other, "匿名").unwrap();
+        let state = FsAccessState::default();
+        assert!(!is_review_document_accessible(&state, &file));
+        state
+            .selected_files
+            .lock()
+            .unwrap()
+            .insert(file.canonicalize().unwrap());
+        assert!(is_review_document_accessible(&state, &file));
+        assert!(!is_review_document_accessible(&state, &other));
+        std::fs::remove_file(&file).unwrap();
+        assert!(!is_review_document_accessible(&state, &file));
+        std::fs::remove_file(&other).unwrap();
+        std::fs::remove_dir(&root).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn review_never_probes_unrequested_unc_or_device_paths() {
+        use super::is_local_review_probe_path;
+        assert!(is_local_review_probe_path(Path::new(r"C:\notes\sample.md")));
+        assert!(is_local_review_probe_path(Path::new(r"\\?\C:\notes\sample.md")));
+        assert!(!is_local_review_probe_path(Path::new(r"\\server\share\sample.md")));
+        assert!(!is_local_review_probe_path(Path::new(r"\\?\UNC\server\share\sample.md")));
+        assert!(!is_local_review_probe_path(Path::new(r"\\.\C:\notes\sample.md")));
+        assert!(!is_local_review_probe_path(Path::new(r"C:sample.md")));
+    }
 
     #[test]
     fn sidebar_prefix_preserves_the_display_parent_and_legacy_wire_format() {
@@ -2328,6 +2406,7 @@ pub fn run() {
             write_binary_file_by_path,
             create_text_file_by_path,
             path_exists,
+            review_document_accessible,
             remove_file_by_path,
             create_dir_by_path,
             rename_text_file_by_path,

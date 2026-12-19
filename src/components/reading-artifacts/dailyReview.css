@@ -1,20 +1,18 @@
-.gm-review-switch {
-  appearance: none;
-  width: 34px;
-  height: 20px;
-  border-radius: 12px;
-  background: var(--gm-border);
-  cursor: pointer;
+.gm-daily-review { accent-color: var(--gm-primary); }
+
+.gm-dr-summary > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  padding-block: 0.14rem;
 }
-.gm-review-switch::before {
-  content: "";
-  display: block;
-  margin: 3px;
-  width: 14px;
-  height: 14px;
-  background: white;
-  border-radius: 50%;
+.gm-dr-summary dd {
+  margin: 0;
+  text-align: end;
+  color: var(--gm-text);
+  font-variant-numeric: tabular-nums;
 }
-.gm-review-switch:checked { background: var(--gm-primary); }
-.gm-review-switch:checked::before { transform: translateX(14px); }
-.gm-daily-review input { accent-color: var(--gm-primary); }
+
+@media (min-width: 768px) {
+  .gm-dr-options { overflow-y: auto; }
+}

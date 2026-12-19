@@ -1,3 +1,4 @@
+import {bindReviewDocument} from './documentLinks'
 import { FileReadingHistory } from '@/services/fileReadingHistory'
 import { getDatabase, isDatabaseReady } from '@/services/database/db'
 import type { ReviewRange } from './date'
@@ -10,11 +11,13 @@ export interface ReviewMaterial {
   text: string
   sessionId?: string
   sourceMessageId?: string
+  parentMessageId?: string
+  documentGroup?: string
   createdAt?: number
   speaker?: 'user'|'assistant'
   sourceLabel?: string
 }
-type Row = { id: string; stamp: number; title: string; body: string | null; session?: string; message?: string; role?: string; label?: string; proof?: string }
+type Row = { id: string; stamp: number; title: string; body: string | null; session?: string; message?: string; role?: string; label?: string; proof?: string; parent?: string }
 // Not a source label: this is private local proof for resolving the exact
 // original mark at the next step. It does not survive spreading/serialization.
 export type ReviewMarkProof = readonly [string,string,number,number,string,number,string,number,string,string,number]
@@ -30,6 +33,7 @@ export function bindReviewMarkProof(material: ReviewMaterial, raw: string): void
     if ([0,1,4,6,8,9].some(i => typeof values[i] !== 'string')
       || [2,3,5,7,10].some(i => !Number.isSafeInteger(values[i]) || values[i] < 0)
       || !values[0] || !values[1] || !values[4] || !values[6] || values[3] <= values[2]) return
+    bindReviewDocument(material,values[1])
     markProof.set(material, Object.freeze([...values]) as unknown as ReviewMarkProof)
   } catch { /* no exact origin proof: supplementation must refuse this mark */ }
 }
@@ -59,7 +63,7 @@ const noteProof = `CASE WHEN length(document_path) <= 4096 AND length(document_i
  context_before,context_after, CASE WHEN updated_at > 0 AND updated_at < 1000000000000 THEN updated_at*1000 ELSE updated_at END)
  END AS proof`
 const specs = [
-  ['chat','chat_messages','created_at',chat,"'' AS title, session_id AS session,NULL AS message,role,NULL AS label,NULL AS proof", "role IN ('user','assistant')"],
+  ['chat','chat_messages','created_at',chat,"'' AS title, session_id AS session,NULL AS message,role,NULL AS label,NULL AS proof,parent_id AS parent", "role IN ('user','assistant')"],
   ['artifact','reading_artifacts','created_at','content',`title,NULL AS session,source_message_id AS message,NULL AS role,${basename('COALESCE(source_file_name,source_file_path)')} AS label,NULL AS proof`,"status='active'"],
   ['highlight','reading_marks','created_at','quote',`'高亮' AS title,NULL AS session,NULL AS message,NULL AS role,${basename('document_path')} AS label,${noteProof}`,`NULLIF(trim(note),'') IS NULL OR ${millis('note_created_at')} > ${millis('created_at')}`],
   ['annotation','reading_marks','note_created_at',"quote || char(10) || '批注：' || note",`'批注' AS title,NULL AS session,NULL AS message,NULL AS role,${basename('document_path')} AS label,${noteProof}`,"NULLIF(trim(note),'') IS NOT NULL"],
@@ -82,8 +86,8 @@ export async function collectReviewMaterials(range: ReviewRange, signal?: AbortS
       check(signal)
       // Only mark rows include proof; it is immediately moved into a private WeakMap.
       // Bounded transfers; oversize input is never silently shortened.
-      const sql = `SELECT id,stamp,title,session,message,role,label,proof, CASE WHEN length(body) BETWEEN 1 AND ${ITEM_CHARS} THEN body END AS body FROM
-        (SELECT id,${millis(field)} AS stamp,${extra},${projection} AS body FROM ${table} WHERE (${where}) AND ${within(field)}
+      const sql = `SELECT id,stamp,title,session,message,role,label,proof,parent, CASE WHEN length(body) BETWEEN 1 AND ${ITEM_CHARS} THEN body END AS body FROM
+        (SELECT id,${millis(field)} AS stamp,${extra}${kind === 'chat' ? '' : ',NULL AS parent'},${projection} AS body FROM ${table} WHERE (${where}) AND ${within(field)}
          ORDER BY stamp,id LIMIT ${Math.min(ROWS,MAX_ROWS-offset)} OFFSET ${offset}) ORDER BY stamp,id`
       let rows: Row[]
       try { rows = await db.select<Row>(sql,params) } catch { check(signal); warnings.push('部分本地记录未能读取：'+kind); break }
@@ -95,7 +99,7 @@ export async function collectReviewMaterials(range: ReviewRange, signal?: AbortS
         const chatTitle = row.role === 'user' ? '我的提问' : 'AI 回复'
         const material: ReviewMaterial = {id:kind+':'+row.id, kind,text:row.body,title:kind==='chat'?chatTitle:(row.title||'阅读成果'),createdAt:row.stamp,
           ...(row.label ? {sourceLabel:row.label}:{}),
-          ...(kind==='chat'?{sessionId:row.session,sourceMessageId:row.id,speaker:row.role==='user'?'user' as const:'assistant' as const}:row.message?{sourceMessageId:row.message}:{})}
+          ...(kind==='chat'?{sessionId:row.session,sourceMessageId:row.id,parentMessageId:row.parent || undefined,speaker:row.role==='user'?'user' as const:'assistant' as const}:row.message?{sourceMessageId:row.message}:{})}
         if(typeof row.proof === 'string') bindReviewMarkProof(material, row.proof)
         materials.push(material)
       }
@@ -109,13 +113,25 @@ export async function collectReviewMaterials(range: ReviewRange, signal?: AbortS
   return {materials,warnings}
 }
 type Recent = {path:string;name:string;lastOpened:number}
+export function reviewDocumentPathKey(path: string): string {
+  const forward = path.replace(/\\/g, '/')
+  const local = forward.replace(/^\/\/\?\/UNC\//i, '//').replace(/^\/\/\?\/(?=[A-Za-z]:\/)/, '')
+  return /^[A-Za-z]:\//.test(local) || /^\/\/[^/.?][^/]*\/[^/]/.test(local)
+    ? local.toLowerCase() : path
+}
 export function recentReviewSuggestions(range:ReviewRange,recentFiles:readonly Recent[]): Recent[] {
-  const merged = new Map(recentFiles.map(r=>[r.path.toLowerCase(),r]))
+  const merged = new Map<string, Recent>()
+  for (const item of recentFiles) {
+    const key = reviewDocumentPathKey(item.path)
+    const previous = merged.get(key)
+    if (!previous || item.lastOpened > previous.lastOpened) merged.set(key, item)
+  }
   try {
     const positions = new FileReadingHistory(()=>window.localStorage)
     for(const item of positions.listRecentPaths()) {
-      const stored = merged.get(item.path.toLowerCase())
-      if(!stored || item.at>stored.lastOpened) merged.set(item.path.toLowerCase(), {path:stored?.path??item.path,name:stored?.name??item.path.split(/[\\/]/).pop()??'文档',lastOpened:item.at})
+      const key = reviewDocumentPathKey(item.path)
+      const stored = merged.get(key)
+      if(!stored || item.at>stored.lastOpened) merged.set(key, {path:stored?.path??item.path,name:stored?.name??item.path.split(/[\\/]/).pop()??'文档',lastOpened:item.at})
     }
   } catch { /* storage may be disabled */ }
   return [...merged.values()].sort((a,b)=>b.lastOpened-a.lastOpened).filter(x=>x.lastOpened>=range.startMs&&x.lastOpened<range.endMs&&/\.(?:md|markdown|mdown)$/i.test(x.path))

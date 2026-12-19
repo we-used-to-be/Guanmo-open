@@ -27,7 +27,8 @@ function runtime(window=8192) {
 const execute=(materials:readonly ReviewMaterial[],rt:ReviewRuntime)=>runDailyReview({...options,materials,signal:new AbortController().signal,onUpdate:vi.fn()},rt)
 const payload=(req:ChatRequest)=>JSON.parse(req.messages[1].content)
 const size=(req:ChatRequest)=>req.messages.reduce((v,m)=>v+8+estimateModelTokens(m.content),128)
-const limit=(window:number)=>window-Math.min(Math.floor(window*.4),3200)-Math.max(128,Math.ceil(window*.07))
+// Short deep-thinking reviews reserve 2,200 output tokens plus 3,000 for reasoning.
+const limit=(window:number)=>window-Math.min(Math.floor(window*.4),5200)-Math.max(128,Math.ceil(window*.07))
 
 describe('Daily Review supplement request budget',()=>{
   it('preflight sends nothing, and the approved bounded additions preserve every original on the actual request',async()=>{

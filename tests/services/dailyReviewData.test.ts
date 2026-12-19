@@ -39,6 +39,17 @@ describe('daily review local collection',()=>{
   expect(JSON.stringify(result)).not.toContain('canary')
   expect(result.warnings[0]).toMatch(/5 条/)
  })
+ it('keeps parent identity for replies selected on the learning day without reading an earlier question',async()=>{
+  const add=context.db.prepare("INSERT INTO chat_messages(id,session_id,role,parent_id,content,created_at) VALUES(?,'s',?,?,?,?)")
+  add.run('before','user',null,'旧问题',day.startMs-1)
+  add.run('question','user',null,'当天问题',day.startMs)
+  add.run('reply','assistant','question','当天回答',day.startMs+1)
+  add.run('cross','assistant','before','跨日回答',day.startMs+2)
+  const rows=(await collectReviewMaterials(day)).materials.filter(x=>x.kind==='chat')
+  expect(rows.map(x=>x.sourceMessageId)).toEqual(['question','reply','cross'])
+  expect(rows.find(x=>x.sourceMessageId==='reply')?.parentMessageId).toBe('question')
+  expect(rows.some(x=>x.text==='旧问题')).toBe(false)
+ })
  it('uses mixed artifact and note creation, not archive/color/edit times; preserves source identity',async()=>{
   context.db.prepare("INSERT INTO reading_artifacts(id,type,title,content,source_message_id,created_at) VALUES('a','note','标题','保存的答复','reply',?)").run(day.startMs/1000)
   const mark=context.db.prepare("INSERT INTO reading_marks(id,document_id,document_path,type,start_block_id,start_block_offset,end_block_id,end_block_offset,start_offset,end_offset,quote,color,note,created_at,updated_at,note_created_at) VALUES(?,'doc','/canary-path/p.md','highlight','b',0,'b',1,0,1,'选中文本','pink',?,?,?,?)")
@@ -107,5 +118,16 @@ describe('daily review local collection',()=>{
  })
  it('recommends only day-matched Markdown paths',()=>{
   expect(recentReviewSuggestions(day,[{path:'x.md',name:'x',lastOpened:day.startMs},{path:'y.md',name:'y',lastOpened:day.endMs}]).map(x=>x.path)).toEqual(['x.md'])
+ })
+ it('deduplicates Windows local path variants but preserves same-name files in other folders',()=>{
+  const items = [
+   {path:'D:\\notes\\02.md',name:'02.md',lastOpened:day.startMs},
+   {path:'\\\\?\\D:\\notes\\02.md',name:'02.md',lastOpened:day.startMs+1},
+   {path:'d:/notes/02.md',name:'02.md',lastOpened:day.startMs+2},
+   {path:'D:\\other\\02.md',name:'02.md',lastOpened:day.startMs+3},
+   {path:'\\\\server\\share\\02.md',name:'02.md',lastOpened:day.startMs+4},
+   {path:'\\\\?\\UNC\\server\\share\\02.md',name:'02.md',lastOpened:day.startMs+5},
+  ]
+  expect(recentReviewSuggestions(day,items).map(item=>item.path)).toEqual(['\\\\?\\UNC\\server\\share\\02.md','D:\\other\\02.md','d:/notes/02.md'])
  })
 })

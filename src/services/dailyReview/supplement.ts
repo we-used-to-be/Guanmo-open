@@ -1,8 +1,9 @@
+import {bindReviewDocument} from './documentLinks'
 import { createMarkdownPreviewModel, findBlockIndexByOffset, type MarkdownPreviewModel, type PreviewBlock } from '@/services/markdownPreviewModel'
 import { readFile } from '@/hooks/useTauri'
 import { getReadingMarkById, resolveReadingMarkAnchors, type ReadingMark } from '@/services/readingMarks'
 import { getTextForSourceRange } from '@/services/previewHighlight'
-import { readReviewMarkProof, type ReviewMaterial } from './collector'
+import { readReviewMarkProof, reviewDocumentPathKey, type ReviewMaterial } from './collector'
 import type { ReviewDocument } from './sections'
 import { isDailyReviewDocument } from './marker'
 
@@ -55,19 +56,17 @@ function basename(path: string): string {
 }
 
 function pathKey(path: string): string | undefined {
-  // Rust canonicalizes local drive paths with a verbatim prefix. Keep the
-  // original path for native authorization and reject UNC/device namespaces.
-  if (/^\\\\\?\\[A-Za-z]:\\/.test(path)) path = path.slice(4)
-  const posix = path.startsWith('/') && !path.startsWith('//') && !path.includes('\\')
-  const windows = /^[A-Za-z]:[\\/]/.test(path)
-  const normalized = windows ? path.replace(/\\/g, '/') : path
+  // Share the UI’s lexical drive/extended-drive identity for attached and
+  // explicitly removed snapshots. The original path still goes through native authorization.
+  const normalized = reviewDocumentPathKey(path)
+  const windows = /^[A-Za-z]:\//.test(normalized)
+  const posix = normalized.startsWith('/') && !normalized.startsWith('//') && !normalized.includes('\\')
   const tail = windows ? normalized.slice(3) : normalized.slice(1)
-  // Do not auto-read relative paths, network paths, alternate data streams or traversal.
   for (let i = 0; i < path.length; i++) if (path.charCodeAt(i) < 0x20) return undefined
   if ((!posix && !windows) || (windows && tail.includes(':'))
     || tail.split('/').some(part => part === '..' || part === '.' || !part)
     || !/\.(?:md|markdown|mdown)$/i.test(tail)) return undefined
-  return windows ? normalized.toLowerCase() : normalized
+  return normalized
 }
 
 function sourceMaterial(mark: ReadingMark): string {
@@ -258,7 +257,7 @@ export async function discoverReviewSupplements(
       while (heading >= 0 && model.toc[heading].line > fromLine) heading--
       const sectionTitle = model.toc[heading]?.text
       candidates.push({
-        material: { id: `supplement:${candidates.length+1}`, kind:'document', title, text:block.rawSource.trim() },
+        material: bindReviewDocument<ReviewMaterial>({ id: `supplement:${candidates.length+1}`, kind:'document', title, text:block.rawSource.trim() },group.path),
         fileName, sectionTitle, fromLine, toLine,
       })
     }

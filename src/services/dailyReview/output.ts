@@ -1,3 +1,4 @@
+import {parseEChartsOption} from '../echartsOption'
 import {ReviewRunError} from './errors'
 import {remark} from 'remark'
 import remarkGfm from 'remark-gfm'
@@ -5,7 +6,7 @@ import remarkMath from 'remark-math'
 import type {LedgerEntry} from './context'
 
 const parser=remark().use(remarkGfm,{singleTilde:false}).use(remarkMath)
-interface Node {type:string; value?:string;lang?:string|null;children?:Node[];position?:{start:{offset?:number};end:{offset?:number}}}
+interface Node {type:string;depth?:number; value?:string;lang?:string|null;children?:Node[];position?:{start:{offset?:number};end:{offset?:number}}}
 // Only elementary flowcharts, without directives, interactions, HTML or assets.
 const nodeId='[A-Za-z][A-Za-z0-9_]{0,20}(?:\\[[\\p{L}\\p{N} _，、]{1,32}\\])?'
 const edge=new RegExp('^'+nodeId+'(?:\\s*-->\\s*'+nodeId+')?$', 'u')
@@ -14,6 +15,35 @@ function safeDiagram(value:string) {
   return value.length<=2400 && lines.length>=2 && lines.length<=32 && /^(?:flowchart|graph) (?:TD|TB|LR|RL|BT)$/.test(lines[0])
     && lines.slice(1).every(s=>edge.test(s)&& !/^(?:click|style|class|subgraph|linkStyle|end)\b/i.test(s))
 }
+// Decode only a complete, bounded XML drawing. Rebuild from geometry and
+// text, never insert the provider's HTML or permit external references.
+const shapes=new Set('svg g rect circle ellipse line polyline polygon path text tspan title desc'.split(' '))
+const attributes=new Set(('viewBox width height x y x1 x2 y1 y2 cx cy r rx ry d points fill stroke stroke-width '+
+  'stroke-dasharray stroke-linecap stroke-linejoin text-anchor font-size font-weight dominant-baseline opacity transform').split(' '))
+function staticSvg(source:string):string|undefined {
+  if(source.length>16000 || !/^<svg[\s>]/.test(source.trim()) || /<(!|\?)|\b(?:url|var)\s*\(/i.test(source))return
+  const root=new DOMParser().parseFromString(source,'image/svg+xml').documentElement
+  if(root.tagName!=='svg'||root.querySelectorAll('*').length>200)return
+  function draw(el:Element,depth:number):string {
+    if(depth>12||!shapes.has(el.tagName)||depth && el.tagName==='svg')throw new Error()
+    let out='<'+el.tagName
+    for(const attr of Array.from(el.attributes)){
+      if(attr.name==='xmlns' && !depth && attr.value==='http://www.w3.org/2000/svg')continue
+      if(!attributes.has(attr.name)||!/^[a-zA-Z0-9.,%# +()-]+$/.test(attr.value)||/url\s*\(|var\s*\(/i.test(attr.value))throw new Error()
+      if(!depth && attr.name==='width')continue
+      out+=' '+attr.name+'="'+attr.value+'"'
+    }
+    out+=depth?'>':' width="100%">'
+    for(const child of Array.from(el.childNodes)){
+      if(child.nodeType===1)out+=draw(child as Element,depth+1)
+      else if(child.nodeType===3)out+=(child.textContent||'').replace(/\s+/g,' ').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
+      else throw new Error()
+    }
+    return out+'</'+el.tagName+'>'
+  }
+  try{return draw(root,0)}catch{return}
+}
+
 function safePass(raw:string) {
   const edits:{from:number;to:number;text:string}[]=[]
   const passive=new Set(['','text','txt','plaintext','python','py','js','javascript','ts','typescript','rust','c','cpp','css','json','sql','bash','sh','yaml','toml','java','kotlin','swift','go','diff'])
@@ -24,7 +54,12 @@ function safePass(raw:string) {
     // Exact allowlist (including casing-normalized checks): an alias such as
     // "echarts.extra" must not reach a renderer which extracts only the prefix.
     if(n.type==='code' && language==='mermaid' && !safeDiagram(n.value||'')) replacement='（不受支持的流程图已省略）'
-    if(n.type==='code' && language!=='mermaid' && language!=='math' && !passive.has(language))replacement='（不受支持的嵌入块已省略）'
+    if(n.type==='code' && language!=='mermaid' && language!=='math' && !passive.has(language)){
+      const source=n.value||''
+      const allowed=language==='echarts' && source.length<=16000 && parseEChartsOption(source).ok
+        || language==='svg' && staticSvg(source)
+      if(!allowed)replacement='（不受支持的嵌入块已省略）'
+    }
     if((n.type==='math'||n.type==='inlineMath'||n.type==='code'&&language==='math')&& /\\(?:href|url|includegraphics|html(?:Class|Style|Id|Data)|require|def|gdef|newcommand|renewcommand|csname|catcode)\b/i.test(n.value||''))replacement='（不受支持的公式已省略）'
     if(replacement!==undefined && typeof n.position?.start.offset==='number' && typeof n.position.end.offset==='number') {
       edits.push({from:n.position.start.offset,to:n.position.end.offset,text:replacement})
@@ -59,8 +94,8 @@ function visibleProse(node:Node):string {
 function scanCitations(clean:string,ledger:LedgerEntry[]) {
   const allowed=new Set(ledger.map(item=>item.source))
   const rejected:{from:number;to:number}[]=[]
-  let cited=false, invalid=false
-  function visit(node:Node,supporting=true) {
+  let invalid=false
+  function visit(node:Node) {
     if(literalBlock.has(node.type))return
     if(citationBlock.has(node.type)) {
       const ids=[...visibleProse(node).matchAll(/\[(S\d+)\]/gi)].map(hit=>hit[1].toUpperCase())
@@ -68,58 +103,197 @@ function scanCitations(clean:string,ledger:LedgerEntry[]) {
         invalid=true
         const from=node.position?.start.offset,to=node.position?.end.offset
         if(typeof from==='number' && typeof to==='number')rejected.push({from,to})
-      } else if(supporting && ids.length)cited=true
-      return
-    }
-    const qualifies=supporting && node.type!=='blockquote' && node.type!=='footnoteDefinition'
-    node.children?.forEach(child=>visit(child,qualifies))
-  }
-  const tree=parser.parse(clean)
-  visit(tree)
-  return {tree,cited,invalid,rejected}
-}
-/** Protect the visible partial before it becomes a local document or preview. */
-export function prepareReviewDraft(raw:string,ledger:LedgerEntry[]):string {
-  const clean=inertMarkdown(raw)
-  const {invalid,rejected}=scanCitations(clean,ledger)
-  if(!invalid)return clean
-  if(!rejected.length)return '（尚有未确认的资料引用）'
-  let offset=0,result=''
-  for(const {from,to} of rejected) {
-    result+=clean.slice(offset,from)+'（含未确认的资料引用）'
-    offset=to
-  }
-  return inertMarkdown(result+clean.slice(offset))
-}
-export function verifyReview(raw:string,ledger:LedgerEntry[]) {
-  const {tree,cited,invalid}=scanCitations(inertMarkdown(raw),ledger)
-  if(invalid)throw new ReviewRunError('回顾包含未选择的来源编号，草稿尚未通过校验，请重试。')
-  if(!cited)throw new ReviewRunError('没有可核对的来源引用，草稿尚未通过校验，请重试。')
-  const q=new Set<string>(), a=new Set<string>()
-  let answers=false
-  function visit(node:Node) {
-    if(literalBlock.has(node.type)||['blockquote','footnoteDefinition','table'].includes(node.type))return
-    const text=visibleProse(node)
-    if(node.type==='heading' && /^(?:[一二三四五六七八九十\d]+[、.．：:]\s*)?(?:参考答案|答案解析|答案与解析|答案)(?:$|[（(\s])/.test(text.trim()))answers=true
-    if(node.type==='paragraph'||node.type==='heading') {
-      for(const line of text.split('\n')) {
-        const hit=/^\s*Q(\d+)(?=[\s、：:.)）、.，？！?？。]|\b)[\s、：:.)）、.，]*\S/i.exec(line)
-        if(hit)(answers?a:q).add(hit[1])
       }
       return
     }
     node.children?.forEach(visit)
   }
+  const tree=parser.parse(clean)
   visit(tree)
-  if(!answers||!q.size||q.size!==a.size||[...q].some(k=>!a.has(k)))throw new ReviewRunError('主动回忆题与答案编号没有对应，草稿尚未通过校验，请重试。')
+  return {invalid,rejected}
 }
-export function formatSources(ledger:LedgerEntry[]) {
-  const bySource=new Map<string,Set<string>>()
-  for(const row of ledger){
-    if(!bySource.has(row.source))bySource.set(row.source,new Set())
-    // Labels are inert literal text, not model/user-controlled Markdown.
-    const title=row.title.replace(/[^\p{L}\p{N} _，、.（）()·-]/gu,' ').replace(/\s+/g,' ').trim()
-    bySource.get(row.source)!.add(title||'已选材料')
+type Edit={from:number;to:number;text:string}
+function applyEdits(value:string,edits:Edit[]){
+  const chunks:string[]=[]
+  let end=0
+  // Insertions before deletions at the same offset (last question before answers).
+  for(const edit of edits.sort((a,b)=>a.from-b.from||a.to-b.to)){
+    chunks.push(value.slice(end,edit.from),edit.text)
+    end=edit.to
   }
-  return inertMarkdown('\n\n## 资料来源\n\n'+Array.from(bySource,([key,titles])=>'- '+key+'：'+Array.from(titles).join('；')).join('\n')+'\n')
+  chunks.push(value.slice(end))
+  return chunks.join('')
+}
+
+function withoutSources(clean:string):string{
+  const tree=parser.parse(clean)
+  const edits:Edit[]=[]
+  let skipping=0
+  function visit(node:Node){
+    if(literalBlock.has(node.type))return
+    if(node.type==='text' && node.position){
+      const from=node.position.start.offset,to=node.position.end.offset
+      if(from===undefined||to===undefined)return
+      const raw=clean.slice(from,to)
+      const text=raw.replace(/\[S\d+\]/gi,'')
+      if(text!==raw)edits.push({from,to,text})
+    }
+    node.children?.forEach(visit)
+  }
+  for(const node of tree.children){
+    if(node.type==='heading' && (!skipping || node.depth<=skipping)){
+      const title=visibleProse(node).trim().replace(/^[一二三四五六七八九十\d]+[、.．：:]\s*/,'')
+      if(node.depth===2 && /^迁移自测题?[：:]?$/.test(title)){
+        skipping=0
+        edits.push({from:node.position!.start.offset!,to:node.position!.end.offset!,text:'## 迁移应用'})
+        continue
+      }
+      skipping=/^(?:相关文档|资料来源|参考资料|来源列表|参考文献|来源|明[日天](?:复习)?(?:行动|计划|行动计划))[：:]?$/.test(title)?node.depth:0
+    }
+    if(skipping && node.position)edits.push({from:node.position.start.offset!,to:node.position.end.offset!,text:''})
+    else visit(node)
+  }
+  return inertMarkdown(applyEdits(clean,edits).trimEnd())
+}
+
+/** Protect the visible partial before it becomes a local document or preview. */
+export function prepareReviewDraft(raw:string,ledger:LedgerEntry[]):string {
+  const clean=inertMarkdown(raw)
+  const {invalid,rejected}=scanCitations(clean,ledger)
+  if(!invalid)return withoutSources(clean)
+  if(!rejected.length)return '（尚有未确认的资料引用）'
+  return withoutSources(applyEdits(clean,rejected.map(range=>({...range,text:'（含未确认的资料引用）'}))))
+}
+
+const mismatch=()=>new ReviewRunError('回顾题目与答案编号没有对应，草稿尚未通过校验，请重试。')
+function presentBlocks(value:string){
+  // Only split plain prose. Do not touch equations, lists, code, tables or
+  // constructs that could acquire Markdown semantics at a new line boundary.
+  const edits:Edit[]=[]
+  for(const node of parser.parse(value).children){
+    if(node.type==='paragraph' && node.position && node.children.every(child=>child.type==='text')){
+      const from=node.position.start.offset!,to=node.position.end.offset!
+      const raw=value.slice(from,to)
+      if(raw.length>150 && !/[\n$\\]/.test(raw)){
+        let start=0
+        for(const hit of raw.matchAll(/[。！？](?=[\p{L}])/gu)){
+          const offset=hit.index!+1
+          if(offset-start<65||raw.length-offset<20)continue
+          edits.push({from:from+offset,to:from+offset,text:'\n\n'})
+          start=offset
+        }
+      }
+    }
+    if(node.type==='code' && node.lang?.toLowerCase()==='svg' && node.position){
+      edits.push({from:node.position.start.offset!,to:node.position.end.offset!,text:staticSvg(node.value)??'（图形已省略）'})
+    }
+  }
+  return applyEdits(value,edits)
+}
+
+function foldedAnswer(answer:string){
+  return '\n\n<details>\n<summary>展开查看参考答案</summary>\n\n'+inertMarkdown(answer)+'\n\n</details>\n\n'
+}
+
+const questionPattern=/^(?:#{1,6}[ \t]+)?(?:\*\*)?Q(\d+)(?=[ \t、：:.)）、.，？！?？。*]|$)[ \t、：:.)）、.，*]*/gim
+
+// Recover unnumbered heading/answer pairs locally. Never invent an
+// application scenario from a topic name or interpret a bare exercise as its solution.
+function exerciseEdits(value:string,nodes:ReturnType<typeof parser.parse>['children']){
+  const edits:Edit[]=[]
+  for(let i=0;i<nodes.length;i++){
+    const heading=nodes[i]
+    if(heading.type!=='heading'||heading.depth!==2)continue
+    const section=visibleProse(heading).trim().match(/^(?:[一二三四五六七八九十\d]+[、.．：:]\s*)?(主动回忆|迁移应用)题?[：:]?$/)
+    if(!section)continue
+    const application=section[1]==='迁移应用'
+    let end=i+1,numbered=false
+    const topics:number[]=[]
+    for(;end<nodes.length;end++){
+      const node=nodes[end]
+      if(node.type==='heading' && node.depth<=2)break
+      if(node.type==='heading' && node.depth===3)topics.push(end)
+      if((node.type==='paragraph'||node.type==='heading') &&
+        value.slice(node.position!.start.offset,node.position!.end.offset).match(questionPattern))numbered=true
+    }
+    if(numbered)continue
+    if(end===i+1 || (application && topics[0]!==i+1))throw mismatch()
+    if(topics[0]!==i+1)topics.unshift(i)
+    topics.forEach((index,n)=>{
+      const pos=nodes[index].position!
+      const from=index===i?pos.end.offset!:pos.start.offset!
+      const to=nodes[topics[n+1]??end]?.position?.start.offset??value.length
+      const title=value.slice(pos.start.offset,pos.end.offset).replace(/^###\s+/,'').trim()
+      const answer=value.slice(pos.end.offset,to).trim()
+      if(!answer || (application && !/[？?]$|^【(?:计算|分析|应用|辨析|综合)】/.test(title)))throw mismatch()
+      const question=application?title:index===i?'今天学到的关键知识有哪些？':
+        /[？?]$/.test(title)?title:/公式$/.test(title)?'如何写出「'+title+'」并解释各变量？':'如何解释「'+title+'」？'
+      edits.push({from,to,text:'\n\n**'+(application?'应用 ':'回忆 ')+(n+1)+'** '+question+foldedAnswer(answer)})
+    })
+  }
+  return edits
+}
+
+// Use top-level Markdown offsets so Q-like text in a formula, quote, table,
+// diagram or code block never creates a question or terminates an answer.
+export function formatReview(raw:string,ledger:LedgerEntry[]):string {
+  const clean=inertMarkdown(raw)
+  if(scanCitations(clean,ledger).invalid)throw new ReviewRunError('回顾包含未选择的来源编号，草稿尚未通过校验，请重试。')
+  const value=withoutSources(clean)
+  const questions=new Map<string,number>(),answers=new Map<string,string>()
+  let answerSection=false,sectionStart=-1,sectionEnd=value.length
+  let pending:{id:string;body:number}|undefined
+  function finish(end:number){
+    if(!pending)return
+    const {id,body}=pending
+    const content=value.slice(body,end).trim()
+    if(!content || !content.replace(/[*_~\s]/g,''))throw mismatch()
+    if(answerSection){
+      if(answers.has(id))throw mismatch()
+      answers.set(id,content)
+    }else{
+      if(questions.has(id))throw mismatch()
+      questions.set(id,end)
+    }
+    pending=undefined
+  }
+  const nodes=parser.parse(value).children
+  const edits=exerciseEdits(value,nodes)
+  let current=0
+  for(const node of nodes){
+    if(!node.position)continue
+    const from=node.position.start.offset!,to=node.position.end.offset!
+    while(current<edits.length && edits[current].to<=from)current++
+    if(current<edits.length && from>=edits[current].from)continue
+    if(node.type==='heading'){
+      finish(from)
+      if(/^(?:[一二三四五六七八九十\d]+[、.．：:]\s*)?(?:参考答案|答案解析|答案与解析|答案)[：:]?$/.test(visibleProse(node).trim())){
+        if(sectionStart>=0)throw mismatch()
+        answerSection=true
+        sectionStart=from
+        continue
+      }
+      if(answerSection && node.depth<=2){sectionEnd=from;answerSection=false}
+    }
+    if(node.type!=='paragraph' && node.type!=='heading')continue
+    const chunk=value.slice(from,to)
+    for(const hit of chunk.matchAll(questionPattern)){
+      const start=from+hit.index!
+      finish(start)
+      pending={id:hit[1],body:start+hit[0].length}
+    }
+  }
+  finish(value.length)
+  if((!edits.length&&!questions.size)||questions.size!==answers.size)throw mismatch()
+  if(sectionStart>=0)edits.push({from:sectionStart,to:sectionEnd,text:''})
+  for(const [id,end] of questions){
+    const answer=answers.get(id)
+    if(!answer)throw mismatch()
+    edits.push({from:end,to:end,text:foldedAnswer(answer)})
+  }
+  return presentBlocks(applyEdits(value,edits).trim())
+}
+
+export function verifyReview(raw:string,ledger:LedgerEntry[]){
+  formatReview(raw,ledger)
 }

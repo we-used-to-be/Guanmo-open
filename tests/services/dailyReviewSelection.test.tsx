@@ -1,0 +1,87 @@
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { expect, it, vi } from 'vitest'
+import type { ReviewMaterial } from '@/services/dailyReview/collector'
+
+const fixture = vi.hoisted(() => ({
+  run: vi.fn(),
+  ai:{apiKeyConfigured:true,baseUrl:'https://example.invalid',protocol:'openai-chat',provider:'custom',chatModel:'fixture',maxContextLength:4096,streamEnabled:false},
+  materials: [
+    { id:'chat:a', kind:'chat', title:'AI 回复', text:'匿名回答', sessionId:'s', sourceMessageId:'a', parentMessageId:'q', speaker:'assistant', createdAt:1 },
+    { id:'chat:q', kind:'chat', title:'我的提问', text:'匿名提问', sessionId:'s', sourceMessageId:'q', speaker:'user', createdAt:2 },
+  ] as ReviewMaterial[],
+}))
+vi.mock('@/services/dailyReview/collector', () => ({
+  collectReviewMaterials: async () => ({materials:fixture.materials,warnings:[]}),
+  recentReviewSuggestions: () => [],
+}))
+vi.mock('@/services/dailyReview/runner', () => ({
+  runDailyReview: fixture.run, canDisableReviewReasoning: () => false, getDailyReviewError: () => '生成失败',
+  estimateReviewInput: () => ({tokens:30,limit:100,requiresCompaction:false}),
+}))
+vi.mock('@/services/ai/aiClient', () => ({
+  getAiConfig: () => null, getAiClient: () => ({}), isAiReady: () => false,
+  createChatProvider: () => ({}),
+}))
+vi.mock('@/services/settingsSecrets', () => ({ensureSettingsSecretsHydrated: async () => {}}))
+vi.mock('@/stores/settingsStore', () => ({useSettingsStore:{getState:()=>({ai:fixture.ai})}}))
+vi.mock('@/hooks/useTauri', () => ({isTauri:()=>true,reviewDocumentAccessible:async()=>true}))
+vi.mock('@/services/fileSystem', () => ({openFile:async()=>null}))
+vi.mock('@/stores/editorStore', () => ({useEditorStore:Object.assign((fn:(s:{recentFiles:never[]})=>unknown)=>fn({recentFiles:[]}),{getState:()=>({})})}))
+vi.mock('@/services/dailyReview/draft', () => ({createDailyReviewDraft:()=>({tabId:'draft',finish:()=>{},update:()=>true})}))
+import { DailyReviewDialog } from '@/components/reading-artifacts/DailyReviewDialog'
+
+it('selects and sends one linked question with its answer as a single item', async () => {
+  fixture.run.mockClear()
+  Object.defineProperty(HTMLDialogElement.prototype,'showModal',{configurable:true,value:function(this:HTMLDialogElement){this.open=true}})
+  fixture.run.mockResolvedValue('# 回顾')
+  render(<DailyReviewDialog onClose={()=>{}} />)
+  const checkbox = await screen.findByRole('checkbox',{name:'选用 匿名提问'})
+  fireEvent.click(checkbox)
+  expect(screen.getByLabelText('本次回顾')).toHaveTextContent('AI 对话 1 组')
+  const item = checkbox.parentElement!
+  fireEvent.click(within(item).getByText(/^匿名提问 ·/))
+  expect(checkbox).toBeChecked()
+  expect(within(item).getByText('匿名回答')).toBeInTheDocument()
+  await waitFor(()=>expect(screen.getByRole('button',{name:'生成回顾'})).toBeEnabled())
+  fireEvent.click(screen.getByRole('button',{name:'生成回顾'}))
+  await waitFor(()=>expect(fixture.run).toHaveBeenCalledOnce())
+  expect(fixture.run.mock.calls[0][0].materials.map((x:ReviewMaterial)=>x.text)).toEqual(['匿名提问','匿名回答'])
+})
+
+
+it('bulk-selects only search results and keeps explicitly selected questions from other results visible in the count', async () => {
+  fixture.run.mockClear()
+  fixture.materials.push(...Array.from({length:9},(_,i)=>({
+    kind:'chat' as const, id:`chat:bulk-${i}`, title:'我的提问', speaker:'user' as const,
+    sessionId:'synthetic-session', sourceMessageId:`bulk-${i}`, text:`批量选材合成 ${i}`, createdAt:i+10,
+  })))
+  try {
+    fixture.run.mockResolvedValue('# 合成回顾')
+    render(<DailyReviewDialog onClose={()=>{}} />)
+    fireEvent.click(await screen.findByRole('checkbox',{name:'选用 批量选材合成 1'}))
+    const search=screen.getByRole('textbox',{name:'搜索对话提问'})
+    fireEvent.change(search,{target:{value:'合成 8'}})
+    expect(screen.getByText(/仍选中 1 组/)).toBeVisible()
+    fireEvent.click(screen.getByRole('button',{name:'全选搜索结果'}))
+    await waitFor(()=>expect(screen.getByRole('button',{name:'生成回顾'})).toBeEnabled())
+    fireEvent.click(screen.getByRole('button',{name:'生成回顾'}))
+    await waitFor(()=>expect(fixture.run).toHaveBeenCalledOnce())
+    expect(fixture.run.mock.calls[0][0].materials.map((x:ReviewMaterial)=>x.text)).toEqual(['批量选材合成 1','批量选材合成 8'])
+  } finally { fixture.materials.splice(2) }
+})
+
+it('shows reading results beneath a section header and divider, without an extra collapsed parent', async () => {
+  fixture.materials.push({id:'result:reading',kind:'artifact',title:'归纳',text:'笔记内容'})
+  try {
+    Object.defineProperty(HTMLDialogElement.prototype,'showModal',{configurable:true,value:function(this:HTMLDialogElement){this.open=true}})
+    render(<DailyReviewDialog onClose={()=>{}} />)
+    const chat = await screen.findByRole('region',{name:'AI 对话'})
+    const reading = screen.getByRole('region',{name:'阅读成果'})
+    expect(chat.className).toBe(reading.className)
+    expect(within(reading).getByRole('heading',{name:/阅读成果 · 已选/})).toBeVisible()
+    expect(within(reading).getByRole('checkbox',{name:'选用 阅读成果 笔记内容'})).toBeVisible()
+    expect(screen.getByLabelText('本次回顾')).toHaveTextContent('阅读成果 0 项')
+    fireEvent.click(within(reading).getByRole('button',{name:'全选'}))
+    expect(screen.getByLabelText('本次回顾')).toHaveTextContent('阅读成果 1 项')
+  } finally { fixture.materials.splice(2) }
+})
