@@ -24,6 +24,7 @@ export async function loadAllReadingMarksForBackup(): Promise<ReadingMark[]> {
     },
     color: row.color,
     note: row.note || undefined,
+    ...(Number.isSafeInteger(row.note_created_at) ? { noteCreatedAt: row.note_created_at } : {}),
     createdAt: row.created_at > 0 && row.created_at < 1_000_000_000_000 ? row.created_at * 1000 : row.created_at,
     updatedAt: row.updated_at > 0 && row.updated_at < 1_000_000_000_000 ? row.updated_at * 1000 : row.updated_at,
   }))

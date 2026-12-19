@@ -4,6 +4,8 @@ import remarkGfm from 'remark-gfm'
 import remarkMath from 'remark-math'
 import rehypeKatex from 'rehype-katex'
 import { dirnamePath, isTauri, joinPath, readBinaryFile, saveFileDialog, writeFile } from '@/hooks/useTauri'
+import { isDailyReviewDocument } from '@/services/dailyReview/marker'
+import { inertMarkdown } from '@/services/dailyReview/output'
 import { isSameFilePath } from '@/services/pathIdentity'
 import { normalizeLatexBlockDelimiters, remarkStandaloneDisplayMath } from '@/services/markdownMath'
 
@@ -14,15 +16,22 @@ function escapeHtml(text: string): string {
     .replace(/>/g, '&gt;')
 }
 
-function renderBody(markdown: string): string {
+function renderBody(markdown: string, offlineReview: boolean): string {
   return renderToStaticMarkup(
     <ReactMarkdown
       remarkPlugins={[remarkGfm, remarkMath, remarkStandaloneDisplayMath]}
-      rehypePlugins={[rehypeKatex]}
+      rehypePlugins={offlineReview
+        ? [[rehypeKatex, { output: 'mathml', trust: false }]]
+        : [rehypeKatex]}
+      skipHtml={offlineReview}
       components={{
+        ...(offlineReview && {
+          a: ({ children }) => <span>{children}</span>,
+          img: ({ alt }) => alt ? <span>{alt}</span> : null,
+        }),
         code: ({ children, className }) => {
           const language = className?.replace('language-', '')
-          if (language === 'mermaid') {
+          if (!offlineReview && language === 'mermaid') {
             return <pre className="mermaid">{String(children)}</pre>
           }
           return <code className={className}>{children}</code>
@@ -54,14 +63,17 @@ function getDefaultExportPath(title: string, extension: string, sourcePath?: str
 
 export function buildMarkdownHtml(markdown: string, title: string): string {
   const safeTitle = escapeHtml(title || 'Markdown Export')
-  const body = renderBody(markdown)
+  const offlineReview = isDailyReviewDocument(markdown)
+  const body = renderBody(offlineReview ? inertMarkdown(markdown) : markdown, offlineReview)
   return `<!doctype html>
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>${safeTitle}</title>
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.22/dist/katex.min.css" />
+  ${offlineReview
+    ? `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; style-src 'unsafe-inline'" />`
+    : '<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.22/dist/katex.min.css" />'}
   <style>
     body { margin: 0; background: #fbfaf6; color: #4f3520; font: 16px/1.75 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
     main { max-width: 860px; margin: 0 auto; padding: 48px 28px; background: #fffdf8; min-height: 100vh; }
@@ -105,14 +117,14 @@ export function buildMarkdownHtml(markdown: string, title: string): string {
 </head>
 <body>
   <main>${body}</main>
-  <script type="module">
+  ${offlineReview ? '' : `<script type="module">
     window.__guanmoExportReady = import('https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs')
       .then(({ default: mermaid }) => {
         mermaid.initialize({ startOnLoad: false, theme: 'base', securityLevel: 'strict' });
         return mermaid.run({ querySelector: '.mermaid' });
       })
       .catch(() => undefined);
-  </script>
+  </script>`}
 </body>
 </html>`
 }
@@ -215,7 +227,8 @@ export async function exportMarkdownAsPdf(markdown: string, title: string, sourc
 
 async function buildExportHtml(markdown: string, title: string, sourcePath?: string | null): Promise<string> {
   const html = buildMarkdownHtml(markdown, title)
-  if (!sourcePath || !isTauri()) return html
+  // Review export must not open local image paths or contact external font/script hosts.
+  if (isDailyReviewDocument(markdown) || !sourcePath || !isTauri()) return html
 
   const document = new DOMParser().parseFromString(html, 'text/html')
   const sourceDir = await dirnamePath(sourcePath)

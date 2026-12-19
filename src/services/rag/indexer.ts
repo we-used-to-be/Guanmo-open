@@ -1,3 +1,4 @@
+import { isDailyReviewDocument } from '@/services/dailyReview/marker'
 import { readFile, joinPath } from '@/hooks/useTauri'
 import { listDirectory } from '@/services/fileSystem'
 import { shouldSkipWorkspaceDirectory } from '@/services/fileTree'
@@ -165,7 +166,7 @@ export function scheduleMarkdownDocumentIndex(
 
   // 自动索引仍在 WebView 主线程同步解析 Markdown。超长文档打开/保存后若继续调度，
   // 会在延迟到期时造成数秒无响应；显式知识库索引走 Async API，不受此保护影响。
-  if (content.length >= AUTO_INDEX_MAX_CONTENT_LENGTH) {
+  if (isDailyReviewDocument(content) || content.length >= AUTO_INDEX_MAX_CONTENT_LENGTH) {
     cancelPendingIndexTimers(filePath)
     return false
   }
@@ -269,7 +270,7 @@ export async function indexWorkspaceMarkdown(
 
       try {
         const content = await readFile(fullPath)
-        if (await performMarkdownDocumentIndex(fullPath, entry.name, content)) {
+        if (!isDailyReviewDocument(content) && await performMarkdownDocumentIndex(fullPath, entry.name, content)) {
           result.indexed++
         } else {
           result.skipped++

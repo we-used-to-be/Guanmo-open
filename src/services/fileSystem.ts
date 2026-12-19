@@ -106,9 +106,9 @@ export function requestFileWritePermission(path: string): Promise<PermissionStat
   return requestBrowserFileWritePermission(path)
 }
 
-export async function selectSaveTarget(): Promise<Omit<FileHandle, 'content'> | null> {
+export async function selectSaveTarget(suggestedName?: string): Promise<Omit<FileHandle, 'content'> | null> {
   if (isTauri()) {
-    const path = await saveFileDialog()
+    const path = await saveFileDialog(suggestedName)
     if (!path) return null
     if (!isWorkspaceDisplayFile(path)) {
       throw new Error('仅支持保存为 .md 文件')
@@ -117,14 +117,14 @@ export async function selectSaveTarget(): Promise<Omit<FileHandle, 'content'> | 
     return { path, name }
   }
 
-  const picked = await selectBrowserSaveTarget('untitled.md')
+  const picked = await selectBrowserSaveTarget(suggestedName || 'untitled.md')
   if (picked) {
     if (!isWorkspaceDisplayFile(picked.name)) throw new Error('仅支持保存为 .md 文件')
     return picked
   }
 
   // Web fallback
-  const name = prompt('文件名:', 'untitled.md')
+  const name = prompt('文件名:', suggestedName || 'untitled.md')
   if (!name) return null
   if (!isWorkspaceDisplayFile(name)) {
     throw new Error('仅支持保存为 .md 文件')

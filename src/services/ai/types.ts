@@ -239,7 +239,11 @@ export interface ChatRequest {
   stream?: boolean
   temperature?: number
   maxTokens?: number
+  /** Optional host for consent for this request only; never serialized to the API. */
+  authorizationHost?: HTMLDialogElement
   signal?: AbortSignal
+  /** Optional surface notification; never includes provider response content. */
+  onReasoningUnavailable?: (reason: 'unsupported' | 'fallback') => void
   tools?: ChatTool[]
   toolChoice?: 'auto' | 'none'
   /** 深度思考模式：'off' 关闭 | 'on' 开启 */

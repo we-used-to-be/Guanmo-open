@@ -1,3 +1,4 @@
+import { isDailyReviewDocument } from '@/services/dailyReview/marker'
 import { useEditorStore, type Tab } from '@/stores/editorStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { requestFileWritePermission, saveFile, selectSaveTarget } from '@/services/fileSystem'
@@ -215,7 +216,7 @@ export function saveDocumentAs(tabId: string): Promise<SaveReceipt | null> {
   const existing = selectors.get(owner.identity)
   if (existing) return existing
   const promise = (async () => {
-    const target = await selectSaveTarget()
+    const target = await (isDailyReviewDocument(tab.content) ? selectSaveTarget(tab.title) : selectSaveTarget())
     const latest = current(owner)
     if (!target || !latest) return null
     return enqueue({ owner, path: target.path, title: target.name, content: latest.content, source: 'manual', bind: true })

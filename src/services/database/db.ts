@@ -11,6 +11,7 @@ import {
   DB_LEGACY_BACKFILL_STATEMENTS,
   DB_MIGRATIONS,
   DB_NAME,
+  REVIEW_DATE_INDEXES,
   DB_POST_MIGRATION_STATEMENTS,
   DB_SCHEMA,
   splitDatabaseSchemaStatements,
@@ -64,6 +65,15 @@ export async function initializeDatabaseSchema(database: SchemaDatabase): Promis
   }
   if (version === CURRENT_DB_SCHEMA_VERSION) return
 
+  // v4 → v5 is strictly additive; do not rebuild FTS or touch historical marks.
+  if (version === 4) {
+    if (!await hasColumn(database, 'reading_marks', 'note_created_at')) {
+      await database.execute('ALTER TABLE reading_marks ADD COLUMN note_created_at INTEGER')
+    }
+    for (const sql of REVIEW_DATE_INDEXES) await database.execute(sql)
+    await database.execute(`PRAGMA user_version = ${CURRENT_DB_SCHEMA_VERSION}`)
+    return
+  }
   const existingSchema = await hasApplicationSchema(database)
   await executeLatestSchema(database)
 
@@ -79,6 +89,9 @@ export async function initializeDatabaseSchema(database: SchemaDatabase): Promis
     }
   }
 
+  if (existingSchema && !await hasColumn(database, 'reading_marks', 'note_created_at')) {
+    await database.execute('ALTER TABLE reading_marks ADD COLUMN note_created_at INTEGER')
+  }
   await executeLatestSchema(database, true)
   for (const statement of DB_POST_MIGRATION_STATEMENTS) {
     await database.execute(statement)

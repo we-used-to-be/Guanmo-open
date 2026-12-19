@@ -1,7 +1,7 @@
 import './aiChatLayout.css'
 import 'katex/dist/katex.min.css'
-import { Brain, FileText, Globe, Check, CircleAlert, CirclePause } from 'lucide-react'
-import { memo, useId, useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo, type CSSProperties, type PointerEventHandler } from 'react'
+import { History, Brain, FileText, Globe, Check, CircleAlert, CirclePause } from 'lucide-react'
+import { lazy, Suspense, memo, useId, useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo, type CSSProperties, type PointerEventHandler } from 'react'
 import { createPortal, flushSync } from 'react-dom'
 import { motion } from 'motion/react'
 import { useAppStore } from '@/stores/appStore'
@@ -100,6 +100,8 @@ type AiPanelProps = {
     onPointerCancel: PointerEventHandler<HTMLDivElement>
   }
 }
+
+const DailyReviewDialog = lazy(() => import('@/components/reading-artifacts/DailyReviewDialog').then(module => ({ default: module.DailyReviewDialog })))
 
 const COMPACT_REPLY_TOP_INSET_PX = 72
 const REPLY_BOTTOM_GAP_PX = 32
@@ -1418,6 +1420,8 @@ export function AiPanel({ fullscreenDragHandleProps, productTourActive = false }
     },
   } : undefined)
 
+  const [dailyReviewOpen, setDailyReviewOpen] = useState(false)
+
   // Empty fixed-size proxy: animate transforms instead of relaying out a
   // left/top/width/height rectangle during every frame of the spring.
   const dot = SEND_ANIMATION_POINT_SIZE
@@ -1432,6 +1436,7 @@ export function AiPanel({ fullscreenDragHandleProps, productTourActive = false }
         '--gm-ai-chat-meta-font-size': `calc(${assistantFontSize}px - 2px)`,
       } as CSSProperties}
     >
+      {dailyReviewOpen && <Suspense fallback={null}><DailyReviewDialog onClose={() => setDailyReviewOpen(false)} /></Suspense>}
       {fullscreenDragHandleProps && aiPanelOpen && panelView === 'chat' && messages.length > 0 && (
         <div
           aria-hidden="true"
@@ -1468,6 +1473,13 @@ export function AiPanel({ fullscreenDragHandleProps, productTourActive = false }
             <span className="text-body font-bold text-gm-text">
               {panelView === 'artifacts' ? '阅读成果' : panelView === 'reminders' ? '阅读提醒' : 'AI 助手'}
             </span>
+          )}
+          {panelView !== 'reminders' && (
+            <button type="button" title="今日回顾" aria-label="今日回顾" aria-haspopup="dialog"
+              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-gm-text-secondary hover:bg-gm-surface-hover hover:text-gm-text focus-visible:ring-1 focus-visible:ring-gm-primary"
+              onPointerDown={event => event.stopPropagation()} onClick={() => setDailyReviewOpen(true)}>
+              <History size={16} aria-hidden="true" />
+            </button>
           )}
 
         </div>
@@ -1543,8 +1555,10 @@ export function AiPanel({ fullscreenDragHandleProps, productTourActive = false }
       )}
 
       {(artifactsVisited || panelView === 'artifacts') && (
-        <div hidden={panelView !== 'artifacts'} className={panelView === 'artifacts' ? `flex-1 min-h-0 overflow-hidden min-w-0 bg-gm-canvas ${fullscreenDragHandleProps ? 'pt-3' : ''}` : 'hidden'}>
-          <ReadingArtifactCenter active={aiPanelOpen && panelView === 'artifacts'} onOpenAiSource={handleOpenArtifactSource} focusKey={artifactFocusKey} onCloseFocus={() => setArtifactFocusKey(null)} />
+        <div hidden={panelView !== 'artifacts'} className={panelView === 'artifacts' ? `flex-1 min-h-0 flex flex-col overflow-hidden min-w-0 bg-gm-canvas ${fullscreenDragHandleProps ? 'pt-3' : ''}` : 'hidden'}>
+          <div className="min-h-0 flex-1 overflow-hidden">
+            <ReadingArtifactCenter active={aiPanelOpen && panelView === 'artifacts'} onOpenAiSource={handleOpenArtifactSource} focusKey={artifactFocusKey} onCloseFocus={() => setArtifactFocusKey(null)} />
+          </div>
         </div>
       )}
 

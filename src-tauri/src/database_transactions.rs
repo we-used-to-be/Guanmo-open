@@ -273,6 +273,8 @@ pub struct ReadingMarkInput {
     anchor: ReadingMarkAnchorInput,
     color: String,
     note: Option<String>,
+    #[serde(default)]
+    note_created_at: Option<i64>,
     created_at: i64,
     updated_at: i64,
 }
@@ -2554,11 +2556,12 @@ async fn upsert_reading_mark_row(
 ) -> Result<ReadingMarkOutput, String> {
     validate_reading_mark(&mark)?;
     sqlx::query(
-        "INSERT INTO reading_marks (id, document_id, document_path, type, start_block_id, start_block_offset, end_block_id, end_block_offset, start_offset, end_offset, quote, context_before, context_after, color, note, created_at, updated_at) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, unixepoch() * 1000) \
+        "INSERT INTO reading_marks (id, document_id, document_path, type, start_block_id, start_block_offset, end_block_id, end_block_offset, start_offset, end_offset, quote, context_before, context_after, color, note, created_at, updated_at, note_created_at) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, unixepoch() * 1000, CASE WHEN NULLIF(trim(?),'') IS NOT NULL THEN ? END) \
          ON CONFLICT(id) DO UPDATE SET document_id = excluded.document_id, document_path = excluded.document_path, type = excluded.type, \
          start_block_id = excluded.start_block_id, start_block_offset = excluded.start_block_offset, end_block_id = excluded.end_block_id, end_block_offset = excluded.end_block_offset, \
-         start_offset = excluded.start_offset, end_offset = excluded.end_offset, quote = excluded.quote, context_before = excluded.context_before, context_after = excluded.context_after, color = excluded.color, note = excluded.note, updated_at = unixepoch() * 1000",
+         start_offset = excluded.start_offset, end_offset = excluded.end_offset, quote = excluded.quote, context_before = excluded.context_before, context_after = excluded.context_after, color = excluded.color, note_created_at = CASE WHEN NULLIF(trim(excluded.note),'') IS NULL THEN NULL \
+         WHEN NULLIF(trim(reading_marks.note),'') IS NULL THEN unixepoch() * 1000 ELSE reading_marks.note_created_at END, note = excluded.note, updated_at = unixepoch() * 1000",
     )
     .bind(&mark.id)
     .bind(&mark.document_id)
@@ -2574,6 +2577,8 @@ async fn upsert_reading_mark_row(
     .bind(&mark.anchor.context_before)
     .bind(&mark.anchor.context_after)
     .bind(&mark.color)
+    .bind(&mark.note)
+    .bind(mark.created_at)
     .bind(&mark.note)
     .bind(mark.created_at)
     .execute(pool)
@@ -3371,7 +3376,7 @@ async fn import_backup_rows(
     for mark in &payload.reading_marks {
         validate_reading_mark(mark).map_err(sqlx::Error::Protocol)?;
         sqlx::query(
-            "INSERT OR REPLACE INTO reading_marks (id, document_id, document_path, type, start_block_id, start_block_offset, end_block_id, end_block_offset, start_offset, end_offset, quote, context_before, context_after, color, note, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT OR REPLACE INTO reading_marks (id, document_id, document_path, type, start_block_id, start_block_offset, end_block_id, end_block_offset, start_offset, end_offset, quote, context_before, context_after, color, note, created_at, updated_at, note_created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, (SELECT note_created_at FROM reading_marks WHERE id=? AND document_id=? AND quote=? AND note=?)))",
         )
         .bind(&mark.id)
         .bind(&mark.document_id)
@@ -3390,6 +3395,11 @@ async fn import_backup_rows(
         .bind(&mark.note)
         .bind(mark.created_at)
         .bind(mark.updated_at)
+        .bind(mark.note_created_at)
+        .bind(&mark.id)
+        .bind(&mark.document_id)
+        .bind(&mark.anchor.quote)
+        .bind(&mark.note)
         .execute(&mut **transaction)
         .await?;
     }
@@ -3580,7 +3590,7 @@ mod tests {
             "CREATE TABLE memories (id TEXT PRIMARY KEY, content TEXT NOT NULL, category TEXT NOT NULL, source TEXT NOT NULL, locked INTEGER NOT NULL, status TEXT NOT NULL, scope_type TEXT NOT NULL, scope_key TEXT, subject TEXT, fact_key TEXT, fact_value TEXT, confidence REAL NOT NULL, evidence TEXT, supersedes_id TEXT, embedding TEXT, embedding_model TEXT, content_hash TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)",
             "CREATE TABLE reading_artifacts (id TEXT PRIMARY KEY, type TEXT NOT NULL, title TEXT NOT NULL, content TEXT NOT NULL, structured_content TEXT, source_file_path TEXT, source_file_name TEXT, source_content_hash TEXT, source_heading_path TEXT, source_start_line INTEGER, source_end_line INTEGER, source_quote TEXT, source_message_id TEXT, source_scope TEXT, status TEXT NOT NULL DEFAULT 'active', created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)",
             "CREATE TABLE reading_reminders (id TEXT PRIMARY KEY, title TEXT NOT NULL, description TEXT, due_at_utc INTEGER NOT NULL, created_timezone TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', source_artifact_id TEXT, source_file_path TEXT, source_message_id TEXT, notification_id INTEGER, error_code TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)",
-            "CREATE TABLE reading_marks (id TEXT PRIMARY KEY, document_id TEXT NOT NULL, document_path TEXT NOT NULL, type TEXT NOT NULL, start_block_id TEXT NOT NULL, start_block_offset INTEGER NOT NULL, end_block_id TEXT NOT NULL, end_block_offset INTEGER NOT NULL, start_offset INTEGER NOT NULL, end_offset INTEGER NOT NULL, quote TEXT NOT NULL, context_before TEXT NOT NULL, context_after TEXT NOT NULL, color TEXT NOT NULL, note TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)",
+            "CREATE TABLE reading_marks (id TEXT PRIMARY KEY, document_id TEXT NOT NULL, document_path TEXT NOT NULL, type TEXT NOT NULL, start_block_id TEXT NOT NULL, start_block_offset INTEGER NOT NULL, end_block_id TEXT NOT NULL, end_block_offset INTEGER NOT NULL, start_offset INTEGER NOT NULL, end_offset INTEGER NOT NULL, quote TEXT NOT NULL, context_before TEXT NOT NULL, context_after TEXT NOT NULL, color TEXT NOT NULL, note TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, note_created_at INTEGER)",
             "CREATE TABLE reading_artifact_categories (id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE)",
             "CREATE TABLE reading_artifact_organization (artifact_key TEXT PRIMARY KEY, favorite INTEGER NOT NULL DEFAULT 0, category_ids TEXT NOT NULL DEFAULT '[]')",
         ] {
@@ -3632,7 +3642,7 @@ mod tests {
     async fn legacy_mark_migration_rolls_back_when_a_write_fails() {
         let pool = test_pool().await;
         for id in ["m1", "m2"] {
-            sqlx::query("INSERT INTO reading_marks VALUES (?, 'path:c:/file.md', 'C:/file.md', 'annotation', 'old', 0, 'old', 2, 0, 2, 'ab', '', '', 'pink', 'note', 123, 456)")
+            sqlx::query("INSERT INTO reading_marks (id, document_id, document_path, type, start_block_id, start_block_offset, end_block_id, end_block_offset, start_offset, end_offset, quote, context_before, context_after, color, note, created_at, updated_at) VALUES (?, 'path:c:/file.md', 'C:/file.md', 'annotation', 'old', 0, 'old', 2, 0, 2, 'ab', '', '', 'pink', 'note', 123, 456)")
                 .bind(id).execute(&pool).await.unwrap();
         }
         let candidate = crate::RelinkCandidate {
@@ -3670,7 +3680,7 @@ mod tests {
             .iter()
             .map(|request| request.expected_snapshot.clone())
             .collect();
-        sqlx::query("INSERT INTO reading_marks VALUES ('m3', 'path:c:/file.md', 'C:/file.md', 'annotation', 'old', 0, 'old', 2, 0, 2, 'ab', '', '', 'pink', 'note', 123, 456)")
+        sqlx::query("INSERT INTO reading_marks (id, document_id, document_path, type, start_block_id, start_block_offset, end_block_id, end_block_offset, start_offset, end_offset, quote, context_before, context_after, color, note, created_at, updated_at) VALUES ('m3', 'path:c:/file.md', 'C:/file.md', 'annotation', 'old', 0, 'old', 2, 0, 2, 'ab', '', '', 'pink', 'note', 123, 456)")
             .execute(&pool).await.unwrap();
         assert!(
             run_legacy_mark_migration(&pool, &candidate, requests.clone(), snapshots.clone())
@@ -3746,7 +3756,7 @@ mod tests {
     async fn workspace_relink_transaction_rolls_back_all_files_on_mid_batch_failure() {
         let pool = test_pool().await;
         for id in ["m1", "m2"] {
-            sqlx::query("INSERT INTO reading_marks VALUES (?, 'path:c:/old/file.md', 'C:/old/file.md', 'annotation', 'b', 0, 'b', 2, 0, 2, '原文', '', '', 'pink', '笔记', 123, 456)")
+            sqlx::query("INSERT INTO reading_marks (id, document_id, document_path, type, start_block_id, start_block_offset, end_block_id, end_block_offset, start_offset, end_offset, quote, context_before, context_after, color, note, created_at, updated_at) VALUES (?, 'path:c:/old/file.md', 'C:/old/file.md', 'annotation', 'b', 0, 'b', 2, 0, 2, '原文', '', '', 'pink', '笔记', 123, 456)")
                 .bind(id)
                 .execute(&pool)
                 .await
@@ -3911,7 +3921,7 @@ mod tests {
     #[tokio::test]
     async fn reading_relink_transaction_rejects_stale_and_preserves_organization() {
         let pool = test_pool().await;
-        sqlx::query("INSERT INTO reading_marks VALUES ('m', 'path:c:/old.md', 'C:/old.md', 'annotation', 'b', 0, 'b', 2, 0, 2, '原文', '', '', 'pink', '笔记', 123, 456)").execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO reading_marks (id, document_id, document_path, type, start_block_id, start_block_offset, end_block_id, end_block_offset, start_offset, end_offset, quote, context_before, context_after, color, note, created_at, updated_at) VALUES ('m', 'path:c:/old.md', 'C:/old.md', 'annotation', 'b', 0, 'b', 2, 0, 2, '原文', '', '', 'pink', '笔记', 123, 456)").execute(&pool).await.unwrap();
         sqlx::query(
             "INSERT INTO reading_artifact_organization VALUES ('mark:m', 1, '[\"category\"]')",
         )
@@ -3954,7 +3964,7 @@ mod tests {
             content: "前前前前原文".into(),
             content_hash: "hash".into(),
         };
-        sqlx::query("INSERT INTO reading_marks SELECT 'm2', document_id, document_path, type, start_block_id, start_block_offset, end_block_id, end_block_offset, start_offset, end_offset, quote, context_before, context_after, color, note, created_at, updated_at FROM reading_marks WHERE id='m'").execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO reading_marks (id, document_id, document_path, type, start_block_id, start_block_offset, end_block_id, end_block_offset, start_offset, end_offset, quote, context_before, context_after, color, note, created_at, updated_at) SELECT 'm2', document_id, document_path, type, start_block_id, start_block_offset, end_block_id, end_block_offset, start_offset, end_offset, quote, context_before, context_after, color, note, created_at, updated_at FROM reading_marks WHERE id='m'").execute(&pool).await.unwrap();
         let mut second = request.clone();
         second.id = "m2".into();
         second.expected_snapshot = sqlx::query_scalar(RELINK_MARK_SNAPSHOT)
@@ -5544,6 +5554,7 @@ mod tests {
             },
             color: "pink".into(),
             note: Some("我的批注".into()),
+            note_created_at: None,
             created_at: 1,
             updated_at: 2,
         };

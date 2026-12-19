@@ -77,7 +77,7 @@ export class OpenAICompatibleProvider implements AiProvider {
     }
   }
 
-  private fetch(operation: 'chat' | 'models' | 'embedding', init: { body?: string; signal?: AbortSignal; timeoutMs?: number }): Promise<Response> {
+  private fetch(operation: 'chat' | 'models' | 'embedding', init: { body?: string; signal?: AbortSignal; timeoutMs?: number; authorizationHost?: HTMLDialogElement }): Promise<Response> {
     if (import.meta.env?.MODE === 'web' && this.kind === 'chat' && operation === 'chat') {
       return import('@/web/webAiClient').then(({ requestWebChatResponse }) => requestWebChatResponse(this.config.baseUrl, init))
     }
@@ -109,12 +109,15 @@ export class OpenAICompatibleProvider implements AiProvider {
       reasoningApplied = applyReasoningMode(this.config.provider, this.config.chatModel, body, request.reasoningMode)
     }
 
+    if (request.signal?.aborted) throw new DOMException('已取消请求', 'AbortError')
+    if (request.reasoningMode === 'on' && !reasoningApplied) request.onReasoningUnavailable?.('unsupported')
     const abort = this.createAbortContext(request.signal)
 
     try {
       const res = await this.fetch('chat', {
         body: JSON.stringify(body),
         signal: abort.signal,
+        authorizationHost: request.authorizationHost,
         timeoutMs: this.config.timeout,
       })
 
@@ -123,13 +126,16 @@ export class OpenAICompatibleProvider implements AiProvider {
         const text = await res.text()
         // 如果开启了思考模式且请求失败，尝试移除思考参数重试
         if (reasoningApplied && (res.status === 400 || res.status === 422)) {
+          if (abort.signal.aborted) throw new DOMException('已取消请求', 'AbortError')
           removeReasoningParams(this.config.provider, body)
           const retryRes = await this.fetch('chat', {
             body: JSON.stringify(body),
             signal: abort.signal,
+            authorizationHost: request.authorizationHost,
             timeoutMs: this.config.timeout,
           })
           if (retryRes.ok) {
+            if (request.reasoningMode === 'on') request.onReasoningUnavailable?.('fallback')
             const data = await retryRes.json()
             const message = data.choices[0].message
             return {
@@ -221,6 +227,8 @@ export class OpenAICompatibleProvider implements AiProvider {
       reasoningApplied = applyReasoningMode(this.config.provider, this.config.chatModel, body, request.reasoningMode)
     }
 
+    if (request.signal?.aborted) throw new DOMException('已取消请求', 'AbortError')
+    if (request.reasoningMode === 'on' && !reasoningApplied) request.onReasoningUnavailable?.('unsupported')
     const abort = this.createAbortContext(request.signal)
     const strictSseErrors = import.meta.env?.MODE === 'web' && this.kind === 'chat'
 
@@ -228,6 +236,7 @@ export class OpenAICompatibleProvider implements AiProvider {
       const res = await this.fetch('chat', {
         body: JSON.stringify(body),
         signal: abort.signal,
+        authorizationHost: request.authorizationHost,
         timeoutMs: this.config.timeout,
       })
 
@@ -236,13 +245,16 @@ export class OpenAICompatibleProvider implements AiProvider {
         const text = await res.text()
         // 如果开启了思考模式且请求失败，尝试移除思考参数重试
         if (reasoningApplied && (res.status === 400 || res.status === 422)) {
+          if (abort.signal.aborted) throw new DOMException('已取消请求', 'AbortError')
           removeReasoningParams(this.config.provider, body)
           const retryRes = await this.fetch('chat', {
             body: JSON.stringify(body),
             signal: abort.signal,
+            authorizationHost: request.authorizationHost,
             timeoutMs: this.config.timeout,
           })
           if (retryRes.ok) {
+            if (request.reasoningMode === 'on') request.onReasoningUnavailable?.('fallback')
             abort.refreshTimeout()
             for await (const chunk of parseSSEStream(retryRes, { strictErrors: strictSseErrors })) {
               abort.refreshTimeout()

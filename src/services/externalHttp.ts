@@ -81,13 +81,24 @@ function toExternalHttpError(value: unknown): ExternalHttpError {
   return new ExternalHttpError('NETWORK_ERROR', String(value))
 }
 
-function showOriginAuthorizationDialog(origin: string): Promise<OriginAuthorizationChoice> {
-  if (typeof document === 'undefined') return Promise.resolve('cancel')
+function isReviewAuthorizationHost(host: HTMLDialogElement): boolean {
+  return host.isConnected && host.open && host.hasAttribute('data-daily-review-authorization-host')
+}
+
+function showOriginAuthorizationDialog(origin: string, host?: HTMLDialogElement, signal?: AbortSignal): Promise<OriginAuthorizationChoice> {
+  if (typeof document === 'undefined' || signal?.aborted || host && !isReviewAuthorizationHost(host)) return Promise.resolve('cancel')
   return new Promise((resolve) => {
     const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    const overlay = document.createElement('div')
+    const modal = host ? document.createElement('dialog') : null
+    const overlay = modal ?? document.createElement('div')
     overlay.className = 'fixed inset-0 z-[10000] flex items-center justify-center bg-black/45 p-4'
-    overlay.setAttribute('role', 'presentation')
+    if (modal) {
+      modal.setAttribute('aria-labelledby', 'api-origin-dialog-title')
+      Object.assign(modal.style, {
+        position: 'fixed', inset: '0', width: '100vw', height: '100dvh', maxWidth: 'none', maxHeight: 'none',
+        margin: '0', border: '0', boxSizing: 'border-box',
+      })
+    } else overlay.setAttribute('role', 'presentation')
     if (!reduceMotion) {
       overlay.style.opacity = '0'
       overlay.style.transition = 'opacity 160ms ease-out'
@@ -95,9 +106,11 @@ function showOriginAuthorizationDialog(origin: string): Promise<OriginAuthorizat
 
     const dialog = document.createElement('div')
     dialog.className = 'w-full max-w-md rounded-xl border border-gm-border bg-gm-surface p-5 shadow-2xl'
-    dialog.setAttribute('role', 'dialog')
-    dialog.setAttribute('aria-modal', 'true')
-    dialog.setAttribute('aria-labelledby', 'api-origin-dialog-title')
+    if (!modal) {
+      dialog.setAttribute('role', 'dialog')
+      dialog.setAttribute('aria-modal', 'true')
+      dialog.setAttribute('aria-labelledby', 'api-origin-dialog-title')
+    }
     if (!reduceMotion) {
       dialog.style.opacity = '0'
       dialog.style.transform = 'translateY(8px) scale(0.98)'
@@ -125,11 +138,15 @@ function showOriginAuthorizationDialog(origin: string): Promise<OriginAuthorizat
       if (closing) return
       closing = true
       document.removeEventListener('keydown', onKeyDown)
+      modal?.removeEventListener('cancel', onModalCancel)
+      host?.removeEventListener('close', onAbort)
+      signal?.removeEventListener('abort', onAbort)
       const complete = () => {
+        if (modal?.open) modal.close()
         overlay.remove()
         resolve(choice)
       }
-      if (reduceMotion) {
+      if (reduceMotion || modal) {
         complete()
         return
       }
@@ -144,7 +161,17 @@ function showOriginAuthorizationDialog(origin: string): Promise<OriginAuthorizat
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') finish('cancel')
     }
-    document.addEventListener('keydown', onKeyDown)
+    const onModalCancel = (event: Event) => {
+      event.preventDefault()
+      event.stopPropagation()
+      finish('cancel')
+    }
+    const onAbort = () => finish('cancel')
+    if (modal) {
+      modal.addEventListener('cancel', onModalCancel)
+      host?.addEventListener('close', onAbort, { once: true })
+      signal?.addEventListener('abort', onAbort, { once: true })
+    } else document.addEventListener('keydown', onKeyDown)
 
     const buttons: Array<[string, OriginAuthorizationChoice, string]> = [
       ['取消', 'cancel', 'border border-gm-border text-gm-text-secondary'],
@@ -162,7 +189,14 @@ function showOriginAuthorizationDialog(origin: string): Promise<OriginAuthorizat
 
     dialog.append(title, description, address, actions)
     overlay.appendChild(dialog)
-    document.body.appendChild(overlay)
+    // The native Daily Review dialog is already in the browser's top layer.
+    // A second native modal inside it is isolated from other requests and can
+    // receive focus and input, unlike a high-z-index sibling under body.
+    if (modal && host) {
+      host.appendChild(modal)
+      try { modal.showModal() } catch { finish('cancel'); return }
+      if (signal?.aborted || !isReviewAuthorizationHost(host)) { finish('cancel'); return }
+    } else document.body.appendChild(overlay)
     if (!reduceMotion) {
       requestAnimationFrame(() => {
         overlay.style.opacity = '1'
@@ -170,7 +204,7 @@ function showOriginAuthorizationDialog(origin: string): Promise<OriginAuthorizat
         dialog.style.transform = 'translateY(0) scale(1)'
       })
     }
-    ;(actions.lastElementChild as HTMLButtonElement | null)?.focus()
+    ;((modal ? actions.firstElementChild : actions.lastElementChild) as HTMLButtonElement | null)?.focus()
   })
 }
 
@@ -342,10 +376,19 @@ async function measureExternalRequest(run: () => Promise<Response>): Promise<Res
   }
 }
 
+interface ExternalApiRequestOptions {
+  body?: string
+  signal?: AbortSignal
+  timeoutMs?: number
+  query?: string
+  count?: number
+  authorizationHost?: HTMLDialogElement
+}
+
 export async function externalApiFetch(
   connection: ApiConnection,
   operation: 'chat' | 'models' | 'embedding' | 'search',
-  init: { body?: string; signal?: AbortSignal; timeoutMs?: number; query?: string; count?: number } = {},
+  init: ExternalApiRequestOptions = {},
 ): Promise<Response> {
   return measureExternalRequest(() => externalApiFetchInner(connection, operation, init))
 }
@@ -353,7 +396,7 @@ export async function externalApiFetch(
 async function externalApiFetchInner(
   connection: ApiConnection,
   operation: 'chat' | 'models' | 'embedding' | 'search',
-  init: { body?: string; signal?: AbortSignal; timeoutMs?: number; query?: string; count?: number },
+  init: ExternalApiRequestOptions,
 ): Promise<Response> {
   if (!isTauri()) throw new UnsupportedCapabilityError('外部 API 请求')
   if (init.signal?.aborted) throw new DOMException('Request aborted', 'AbortError')
@@ -370,9 +413,16 @@ async function externalApiFetchInner(
   } catch (error) {
     const normalized = toExternalHttpError(error)
     if (normalized.code !== 'ORIGIN_NOT_AUTHORIZED' || !normalized.origin) throw error
-    const choice = await requestAuthorization(normalized.origin)
+    const host = init.authorizationHost
+    if (host && normalized.origin !== new URL(connection.baseUrl).origin) throw normalized
+    // A scoped review approval is never coalesced with a background request.
+    const choice = host
+      ? await showOriginAuthorizationDialog(normalized.origin, host, init.signal)
+      : await requestAuthorization(normalized.origin)
+    if (host && (init.signal?.aborted || !isReviewAuthorizationHost(host))) throw new DOMException('Request aborted', 'AbortError')
     if (choice === 'cancel') throw normalized
     await authorizeApiOrigin(normalized.origin, choice)
+    if (host && (init.signal?.aborted || !isReviewAuthorizationHost(host))) throw new DOMException('Request aborted', 'AbortError')
     return invokeStream(request, init.signal)
   }
 }

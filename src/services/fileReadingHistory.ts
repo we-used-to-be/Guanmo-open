@@ -171,6 +171,11 @@ export class FileReadingHistory {
       this.state = 'protected';
     }
   }
+  /** Weak local recommendations only, never return selection snapshots/position payload. */
+  listRecentPaths(): Array<{ path: string; at: number }> {
+    this.load();
+    return [...new Map([...this.entries, ...this.patches]).values()].filter(e => this.live(e)).map(e => ({ path: e.path, at: e.at }));
+  }
   capture(path: string, text: string, scope: FilePositionScope, position: ReadingPosition, layout: string) {
     const k = key(path), value = pickPosition(position);
     if (!k || !value || layout.length > 512)

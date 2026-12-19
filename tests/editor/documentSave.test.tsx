@@ -1,3 +1,4 @@
+import { DAILY_REVIEW_MARKER } from '@/services/dailyReview/marker'
 import { act, renderHook } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { useEditorStore } from '@/stores/editorStore'
@@ -339,4 +340,16 @@ it('文件树另存为副本保持源 Tab 路径，并在选择结束读取最�
   expect(writer).toHaveBeenCalledWith('X:/anon/copy.md', 'B')
   expect(useEditorStore.getState().tabs.find((tab) => tab.id === 'save-a')).toMatchObject({ filePath: 'X:/anon/a.md', content: 'B', savedContent: '' })
   expect(useEditorStore.getState().tabs.find((tab) => tab.filePath === 'X:/anon/copy.md')).toMatchObject({ content: 'B', savedContent: 'B' })
+})
+
+it('回顾初次另存使用建议名，取消后不绑定同名路径也不写盘', async () => {
+  useEditorStore.setState(state => ({ tabs: state.tabs.map(t => ({
+    ...t, filePath: null, title: '2026-12-20-今日回顾.md', content: DAILY_REVIEW_MARKER + '答案',
+  })) }))
+  picker.mockResolvedValue(null)
+  expect(await saveDocument('save-a', 'auto')).toBeNull()
+  expect(picker).not.toHaveBeenCalled()
+  expect(await saveDocument('save-a', 'manual')).toBeNull()
+  expect(picker).toHaveBeenCalledWith('2026-12-20-今日回顾.md')
+  expect(writer).not.toHaveBeenCalled()
 })

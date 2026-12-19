@@ -3,6 +3,13 @@
  * These will be used with Tauri's SQLite plugin.
  */
 
+export const REVIEW_DATE_INDEXES = [
+  'CREATE INDEX IF NOT EXISTS idx_review_chat_messages_created_at ON chat_messages(CASE WHEN created_at > 100000000000 THEN created_at ELSE created_at*1000 END, id)',
+  'CREATE INDEX IF NOT EXISTS idx_review_reading_artifacts_created_at ON reading_artifacts(CASE WHEN created_at > 100000000000 THEN created_at ELSE created_at*1000 END, id)',
+  'CREATE INDEX IF NOT EXISTS idx_review_reading_marks_created_at ON reading_marks(CASE WHEN created_at > 100000000000 THEN created_at ELSE created_at*1000 END, id)',
+  'CREATE INDEX IF NOT EXISTS idx_review_reading_marks_note_created_at ON reading_marks(CASE WHEN note_created_at > 100000000000 THEN note_created_at ELSE note_created_at*1000 END, id)',
+] as const
+
 export const DB_SCHEMA = `
 -- Documents table
 CREATE TABLE IF NOT EXISTS documents (
@@ -179,6 +186,7 @@ CREATE TABLE IF NOT EXISTS reading_marks (
   context_after TEXT NOT NULL DEFAULT '',
   color TEXT NOT NULL CHECK (color IN ('yellow', 'green', 'blue', 'pink')),
   note TEXT,
+  note_created_at INTEGER,
   created_at INTEGER NOT NULL DEFAULT (unixepoch()),
   updated_at INTEGER NOT NULL DEFAULT (unixepoch()),
   CHECK (start_offset >= 0 AND end_offset > start_offset)
@@ -208,6 +216,7 @@ CREATE INDEX IF NOT EXISTS idx_reading_artifacts_source ON reading_artifacts(sou
 CREATE INDEX IF NOT EXISTS idx_reading_reminders_status ON reading_reminders(status);
 CREATE INDEX IF NOT EXISTS idx_reading_reminders_due_at ON reading_reminders(due_at_utc);
 CREATE INDEX IF NOT EXISTS idx_reading_marks_document_id ON reading_marks(document_id);
+${REVIEW_DATE_INDEXES.join(';\n')};
 `
 
 export const DB_MIGRATIONS = [
@@ -301,7 +310,7 @@ export const DB_MIGRATIONS = [
   },
 ] as const
 
-export const CURRENT_DB_SCHEMA_VERSION = 4
+export const CURRENT_DB_SCHEMA_VERSION = 5
 
 export const DB_LEGACY_BACKFILL_STATEMENTS = [
   `WITH ordered_messages AS (

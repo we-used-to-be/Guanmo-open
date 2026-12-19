@@ -1,3 +1,6 @@
+import { DAILY_REVIEW_MARKER } from '@/services/dailyReview/marker'
+import { readFile, joinPath } from '@/hooks/useTauri'
+import { listDirectory } from '@/services/fileSystem'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ingestDocument, runSerializedDocumentOperation } from '@/services/rag/pipeline'
 
@@ -48,6 +51,7 @@ vi.mock('@/services/rag/nativeIndex', () => ({ refreshNativeRagIndexDocument: vi
 import {
   cancelPendingIndexTimers,
   getPendingIndexTimerPaths,
+  indexWorkspaceMarkdown,
   indexMarkdownDocumentAsync,
   scheduleMarkdownDocumentIndex,
 } from '@/services/rag/indexer'
@@ -88,6 +92,18 @@ describe('automatic Markdown indexing schedule', () => {
   afterEach(() => {
     cancelPendingIndexTimers(getPendingIndexTimerPaths())
     vi.useRealTimers()
+  })
+
+  it('skips generated reviews both on re-open and during a bulk workspace scan', async () => {
+    const path = 'D:/anonymous/renamed.md'
+    expect(scheduleMarkdownDocumentIndex(path, 'old', 'original')).toBe(true)
+    expect(scheduleMarkdownDocumentIndex(path, 'renamed', DAILY_REVIEW_MARKER + 'recap')).toBe(false)
+    expect(getPendingIndexTimerPaths()).toEqual([])
+    vi.mocked(listDirectory).mockResolvedValue([{name:'renamed.md',isFile:true,isDirectory:false}])
+    vi.mocked(joinPath).mockResolvedValue(path)
+    vi.mocked(readFile).mockResolvedValue(DAILY_REVIEW_MARKER + 'recap')
+    expect(await indexWorkspaceMarkdown('D:/anonymous')).toMatchObject({indexed:0,skipped:1,failed:0})
+    expect(ingestDocument).not.toHaveBeenCalled()
   })
 
   it('does not schedule synchronous automatic indexing for huge documents', () => {

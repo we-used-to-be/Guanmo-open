@@ -73,6 +73,7 @@ interface EditorState {
   openTab: (tab: Tab) => void
   addTab: (filePath?: string, title?: string, content?: string) => void
   createNewDocument: () => void
+  retainEphemeralTab: (id: string) => void
   closeTab: (id: string) => void
   setActiveTab: (id: string) => void
   clearPreviewSwitching: (tabId?: string) => void
@@ -251,6 +252,10 @@ export const useEditorStore = create<EditorState>()(
       readingPositions: {},
       pendingReveal: null,
       previewSwitchingTabId: null,
+
+      retainEphemeralTab: (id) => set((state) => ({
+        tabs: state.tabs.map(t => t.id === id && t.ephemeral ? { ...t, ephemeral: false } : t),
+      })),
 
       openTab: (tab) => {
         const existing = get().tabs.find((t) => t.id === tab.id || isSameFilePath(t.filePath, tab.filePath))

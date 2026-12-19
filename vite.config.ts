@@ -22,7 +22,7 @@ export default defineConfig(({ mode, command }) => ({
       transform(code, id) {
         if (mode !== 'web' || !id.replaceAll('\\', '/').endsWith('/src/styles/global.css')) return
         const root = postcss.parse(code)
-        const desktopOnly = /\.(?:gm-mode-prewarm(?:[\w-]*)?|gm-usage-[\w-]+|gm-reading-mark-[\w-]+|gm-memory-[\w-]+|gm-animal-table|gm-legacy-[\w-]+|gm-kb-[\w-]+)(?![\w-])/
+        const desktopOnly = /\.(?:gm-mode-prewarm(?:[\w-]*)?|gm-usage-[\w-]+|gm-reading-mark-[\w-]+|gm-memory-[\w-]+|gm-animal-table|gm-legacy-[\w-]+|gm-kb-[\w-]+|gm-release-modal-[\w-]+|gm-ai-sprite-preview-[\w-]+|gm-settings-shortcut-row|gm-settings-key-(?:combo|plus)|gm-default-mode-segmented(?:__item)?)(?![\w-])/
         root.walkRules((rule) => {
           if (rule.selectors.every((selector) => desktopOnly.test(selector))) rule.remove()
         })
@@ -48,7 +48,8 @@ export default defineConfig(({ mode, command }) => ({
               '!./src/features/settings/DiagnosticsSettings.tsx',
               '!./src/features/settings/DesktopApiKeyControl.tsx',
               '!./src/features/settings/AdvancedTimeoutSettings.tsx',
-              '!./src/components/reading-artifacts/**',
+              // DailyReviewDialog is shared with Web. Only the artifact center is desktop-only.
+              '!./src/components/reading-artifacts/Artifact*.tsx',
               '!./src/components/update/**',
               '!./src/components/legacy/**',
               '!./src/components/layout/TitleBar.tsx',
