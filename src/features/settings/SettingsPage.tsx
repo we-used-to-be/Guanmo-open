@@ -75,6 +75,8 @@ import { LegacyMarkMigrationEntry } from '@/components/legacy/LegacyMarkMigratio
 import { KnowledgeBaseManager } from '@/features/settings/KnowledgeBaseManager'
 import { AiShortcutSettings } from '@/features/settings/AiShortcutSettings'
 import { UsageActivity } from '@/features/settings/UsageActivity'
+import { reportYears } from '@/features/annualReport/reportPeriod'
+import { requestAnnualReport } from '@/features/annualReport/annualReportNavigation'
 import { DEFAULT_REQUEST_TIMEOUT_MS } from '@/services/requestTimeout'
 import { AdvancedTimeoutSettings } from '@/features/settings/AdvancedTimeoutSettings'
 import { PreviewScrollSettings } from '@/features/settings/PreviewScrollSettings'
@@ -1405,6 +1407,7 @@ function ShortcutSettings() {
 }
 
 function GeneralSettings() {
+  const years = reportYears(new Date())
   const {
     appearance,
     editor,
@@ -1768,6 +1771,19 @@ function GeneralSettings() {
       </SettingField>
       <p className="mb-4 text-caption text-gm-text-tertiary">影响功能预加载、编辑器和预览保留，以及知识库索引初始化。</p>
       <Sep />
+      {isTauri() && years.length > 0 && (
+        <>
+          <div className="flex items-center justify-between gap-3 py-2">
+            <h3 className="text-body font-semibold text-gm-text">年度报告</h3>
+            <div className="flex gap-2">
+              {years.map(year => (
+                <Button key={year} type="default" size="small" onClick={() => requestAnnualReport(year)}>{year}</Button>
+              ))}
+            </div>
+          </div>
+          <Sep />
+        </>
+      )}
       <SectionTitle>数据管理</SectionTitle>
       <SettingField label="备份与恢复" description={databaseEnabled ? '导出或导入数据，不包含 API Key。' : '浏览器模式不支持数据库备份。'}>
         <div className="flex flex-wrap justify-end gap-2">

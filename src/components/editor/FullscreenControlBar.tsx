@@ -1,3 +1,4 @@
+import { nativeModalOwnsShortcuts } from '@/services/nativeModalShortcuts'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject } from 'react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { invoke } from '@tauri-apps/api/core'
@@ -269,6 +270,7 @@ export function FullscreenControlBar({
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (nativeModalOwnsShortcuts()) return
       if (e.key !== 'Escape') return
       if (document.querySelector('[data-editor-search-overlay], [data-context-menu="true"], [data-agent-timeline]')) return
       if (e.target instanceof Element && e.target.closest('[data-fullscreen-ai-navigation-expanded]')) return

@@ -2,6 +2,7 @@ import { hasApiCredential } from '@/services/apiConnection'
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { AppLayout, preloadAiPanel } from './components/layout/AppLayout'
 import { ToastContainer } from './components/common/ToastContainer'
+import { subscribeAnnualReport } from './features/annualReport/annualReportNavigation'
 import {
   getDatabaseRuntimeState,
   initDatabase,
@@ -44,6 +45,7 @@ syncDocumentTheme(useSettingsStore.getState().appearance.themeId)
 const DevPerfMonitorPanel = import.meta.env.DEV
   ? lazy(() => import('./components/devtools/PerfMonitorPanel').then((module) => ({ default: module.PerfMonitorPanel })))
   : null
+const AnnualReportDialog = lazy(() => import('./features/annualReport/AnnualReportDialog').then((module) => ({ default: module.AnnualReportDialog })))
 const UpdateManager = lazy(() => import('./components/update/UpdateManager').then((module) => ({ default: module.UpdateManager })))
 const LegacyDataNoticeModal = lazy(() => import('./components/legacy/LegacyDataNoticeModal').then((module) => ({ default: module.LegacyDataNoticeModal })))
 
@@ -395,6 +397,8 @@ function CustomCursorFrame({
 function App() {
   markStartupPoint('first-react-render')
   const [appReady, setAppReady] = useState(false)
+  const [annualYear, setAnnualYear] = useState<number | null>(null)
+  useEffect(() => isTauri() ? subscribeAnnualReport(setAnnualYear) : undefined, [])
   const [legacyDetection, setLegacyDetection] = useState<LegacyDetectionResult | null>(null)
   const customCursorEnabled = useSettingsStore((s) => s.appearance.customCursorEnabled)
   const themeId = useSettingsStore((s) => s.appearance.themeId)
@@ -481,6 +485,7 @@ function App() {
     let cancelled = false
     let stopReadingReminderRuntime: (() => void) | undefined
     let stopProactiveCareRuntime: (() => void) | undefined
+    let stopAnnualReportReminder: (() => void) | undefined
     let stopAiPanelPreload: (() => void) | undefined
     let stopRagWarmup: (() => void) | undefined
     async function init() {
@@ -562,6 +567,9 @@ function App() {
             : waitForStartupPoint('app-shell-first-visible')
           void surfaceReady.then(async () => {
             if (cancelled) return
+            void import('./features/annualReport/annualReportReminder').then(({ startAnnualReportReminder }) => {
+              if (!cancelled) stopAnnualReportReminder = startAnnualReportReminder(new Date(performance.timeOrigin))
+            }).catch(() => undefined)
             try {
               const { startProactiveCareRuntime } = await import('./services/proactiveCareRuntime')
               if (cancelled) return
@@ -608,6 +616,7 @@ function App() {
       cancelled = true
       stopReadingReminderRuntime?.()
       stopProactiveCareRuntime?.()
+      stopAnnualReportReminder?.()
       stopAiPanelPreload?.()
       stopRagWarmup?.()
     }
@@ -619,6 +628,9 @@ function App() {
         <AppLayout databaseReady={appReady} />
       </CustomCursorFrame>
       <ToastContainer />
+      {annualYear !== null && <Suspense fallback={null}>
+        <AnnualReportDialog key={annualYear} initialYear={annualYear} onClose={() => setAnnualYear(null)} />
+      </Suspense>}
       {DevPerfMonitorPanel && <Suspense fallback={null}><DevPerfMonitorPanel /></Suspense>}
       <Suspense fallback={null}><UpdateManager /></Suspense>
       <GlobalTooltip />

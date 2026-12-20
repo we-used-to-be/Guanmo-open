@@ -1,3 +1,4 @@
+import { nativeModalOwnsShortcuts } from '@/services/nativeModalShortcuts'
 import { useEffect, useRef } from 'react'
 
 type KeyHandler = (e: KeyboardEvent) => void
@@ -14,7 +15,7 @@ export function useKeyboardShortcuts(shortcuts: ShortcutMap) {
     const handleKeyDown = (e: KeyboardEvent) => {
       const key = buildKeyString(e)
       const handler = shortcutsRef.current[key]
-      if (handler) {
+      if (handler && !nativeModalOwnsShortcuts()) {
         e.preventDefault()
         e.stopPropagation()
         handler(e)

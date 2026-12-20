@@ -1,3 +1,4 @@
+import { nativeModalOwnsShortcuts } from '@/services/nativeModalShortcuts'
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from 'react'
 import { EditorView } from '@codemirror/view'
 import { useAppStore } from '@/stores/appStore'
@@ -1689,6 +1690,7 @@ export function EditorArea({ databaseReady = true }: EditorAreaProps) {
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
+      if (nativeModalOwnsShortcuts()) return
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f' && !e.altKey) {
         e.preventDefault()
         if (e.repeat) return

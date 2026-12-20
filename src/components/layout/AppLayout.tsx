@@ -1,3 +1,4 @@
+import { nativeModalOwnsShortcuts } from '@/services/nativeModalShortcuts'
 import { lazy, Suspense, useState, useCallback, useRef, useEffect, useLayoutEffect, useMemo } from 'react'
 import { useAppStore, type FullscreenAiPosition, type FullscreenAiSize } from '@/stores/appStore'
 import { useEditorStore } from '@/stores/editorStore'
@@ -695,6 +696,7 @@ export function AppLayout({ databaseReady }: AppLayoutProps) {
   // Intercept browser default shortcuts (Ctrl+S save, Ctrl+F find, etc.)
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
+      if (nativeModalOwnsShortcuts()) return
       if ((e.ctrlKey || e.metaKey) && !e.altKey) {
         const key = e.key.toLowerCase()
         const isSettingsShortcut = key === 'i'
@@ -895,7 +897,7 @@ export function AppLayout({ databaseReady }: AppLayoutProps) {
         open={settingsOpen}
         width={860}
         className={`gm-settings-modal ${customCursorEnabled ? '' : 'gm-system-cursor'}`}
-        maskClassName={`gm-settings-mask ${customCursorEnabled ? '' : 'gm-system-cursor'}`}
+        maskClassName={`gm-settings-mask gm-main-settings-mask ${customCursorEnabled ? '' : 'gm-system-cursor'}`}
         onClose={() => setSettingsOpen(false)}
         footer={null}
         typewriter={false}

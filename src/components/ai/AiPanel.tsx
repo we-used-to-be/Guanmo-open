@@ -1,3 +1,4 @@
+import { nativeModalOwnsShortcuts } from '@/services/nativeModalShortcuts'
 import './aiChatLayout.css'
 import 'katex/dist/katex.min.css'
 import { History, Brain, FileText, Globe, Check, CircleAlert, CirclePause } from 'lucide-react'
@@ -338,6 +339,7 @@ export function AiPanel({ fullscreenDragHandleProps, productTourActive = false }
       setAgentTimelineOpen(false)
     }
     const handleKeyDown = (event: KeyboardEvent) => {
+      if (nativeModalOwnsShortcuts()) return
       if (event.key !== 'Escape') return
       event.preventDefault()
       event.stopImmediatePropagation()

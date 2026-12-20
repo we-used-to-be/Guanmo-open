@@ -1,3 +1,4 @@
+import { nativeModalOwnsShortcuts } from '@/services/nativeModalShortcuts'
 import ReactMarkdown, { type Components, type Options } from 'react-markdown'
 import 'katex/dist/katex.min.css'
 import remarkGfm from 'remark-gfm'
@@ -2629,6 +2630,7 @@ export const MarkdownPreview = memo(forwardRef(function MarkdownPreview({
     }
     const closeOnEscape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return
+      if (nativeModalOwnsShortcuts()) return
       const pending = pendingSelectionRef.current
       if (pending?.mode === 'text') {
         event.preventDefault()

@@ -37,6 +37,7 @@ export default defineConfig(({ mode, command }) => ({
           ? [
               ...Object.keys(config.resolve?.alias ?? {}).filter((alias) => alias.startsWith('@/'))
                 .map((alias) => `!./src/${alias.slice(2)}.{ts,tsx}`),
+              '!./src/features/annualReport/**',
               '!./src/features/settings/SettingsPage.tsx',
               '!./src/features/settings/UsageActivity.tsx',
               '!./src/features/settings/UsageReceiptDialog.tsx',

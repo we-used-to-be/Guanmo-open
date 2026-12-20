@@ -1,3 +1,4 @@
+import { nativeModalOwnsShortcuts } from '@/services/nativeModalShortcuts'
 import { useState, useRef, useEffect, useLayoutEffect } from 'react'
 import { Decoration, DecorationSet, EditorView, ViewPlugin, ViewUpdate } from '@codemirror/view'
 import { StateField, StateEffect, Range, Compartment, Text } from '@codemirror/state'
@@ -309,6 +310,7 @@ export function SearchOverlay({ onClose, editorViewRef, editorView, targetKey, s
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
+      if (nativeModalOwnsShortcuts()) return
       if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onClose() }
     }
     window.addEventListener('keydown', handler, true)

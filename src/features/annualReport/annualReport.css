@@ -1,0 +1,242 @@
+.ar-dialog {
+  margin:auto; padding:12px; border:0; width:100%; height:100%;
+  max-width:none; max-height:none; font-size:14px;
+}
+.ar-dialog[open] { display:grid; grid-template-columns:minmax(0,1fr); place-items:center }
+.ar-dialog::backdrop { background:transparent; backdrop-filter:blur(12px) }
+/* Keep the settings DOM mounted so the tab, scroll position and focus survive. */
+body:has(.ar-dialog[open]) .gm-main-settings-mask { opacity:0!important }
+.ar-dialog .gm-settings-modal { position:relative; width:min(860px,100%); min-width:0 }
+.ar-dialog .gm-settings-modal > .shell {
+  padding:0!important; overflow:hidden; border:0; max-height:calc(100dvh - 96px);
+}
+.ar-dialog .story { position:relative; background:#0c0b12; color:#fff6e2 }
+.ar-dialog .annual-status button { text-decoration:underline }
+.ar-dialog .frame {
+  position:relative; overflow:auto; max-height:calc(100dvh - 96px);
+  background:#0c0b12; color:#fff6e2; touch-action:pan-y pinch-zoom;
+}
+.ar-dialog .annual-status { display:grid; place-content:center; text-align:center; gap:12px; min-height:300px; padding:20px }
+.ar-dialog .stage { position:relative; display:grid; overflow:clip }
+.ar-dialog .scene {
+  --tint:#f1cd93; --ice:#d4c7ff; --tint-rgb:121,92,183;
+  position:relative; grid-area:1/1; display:grid; grid-template-columns:1fr 1fr; align-items:center;
+  min-height:clamp(540px,72vh,600px); padding:36px 6%; gap:5%;
+  background:radial-gradient(ellipse at 80% 48%,rgba(var(--tint-rgb),.26),transparent 63%),#0c0b12;
+}
+.ar-dialog .copy { min-width:0 }
+.ar-dialog .copy h2 { font:600 clamp(21px,3vw,30px)/1.5 Georgia,"Songti SC",SimSun,serif; letter-spacing:.04em }
+.ar-dialog .metric { font:normal clamp(36px,calc(min(10vw,96px) * var(--metric-scale)),96px)/1.2 "Times New Roman",serif; color:#f9d59e; margin:6px 0 0 }
+.ar-dialog .unit { font:500 18px system-ui; margin-left:8px }
+.ar-dialog .caption,.ar-dialog figcaption { color:#cbc4db; font-size:13px }
+.ar-dialog .deck { margin-top:22px; font-size:15px; line-height:1.9; text-wrap:balance; color:#eeeada }
+.ar-dialog .visual { min-width:0; display:grid; justify-items:center; gap:8px; grid-template-columns:minmax(0,1fr) }
+.ar-dialog .visual svg { width:100%; max-height:136px; overflow:visible }
+.ar-dialog .visual .hero,.ar-dialog .without-detail svg { max-height:310px }
+.ar-dialog .dl { width:100% }
+.ar-dialog .dl>div { display:flex; align-items:baseline; justify-content:space-between; padding:6px 0; border-bottom:1px solid #cabce142 }
+.ar-dialog .dl dd { font-size:18px }
+.ar-dialog .subunit { margin-left:4px; font-size:13px }
+.ar-dialog .controls { position:absolute; inset:0; display:flex }
+.ar-dialog .move { width:50%; background:transparent; cursor:pointer; touch-action:pan-y pinch-zoom }
+.ar-dialog .move[aria-disabled=true] { cursor:default }
+.ar-dialog .move:focus-visible { outline:1px solid #f5d8a699; outline-offset:-5px }
+.ar-dialog .turn-hint {
+  display:none; position:absolute; top:calc(100% + 12px); left:50%; translate:-50% 0;
+  color:#fff9ed; background:#15121ec9; border-radius:22px; padding:6px 17px;
+  font-size:13px; letter-spacing:.06em; white-space:nowrap; pointer-events:none;
+}
+.ar-dialog .gm-settings-modal:has([data-phase=reading] .cover:not(.leaving)) .turn-hint { display:block }
+.ar-dialog .end .deck span { display:block }
+@media(prefers-reduced-motion:no-preference) {
+  .ar-dialog .cover .copy { animation:ar-rise .65s .08s both }
+  .ar-dialog .usage .metric { animation:ar-rise .44s .06s both }
+  .ar-dialog .chat .deck { animation:ar-reply .42s .29s both }
+  .ar-dialog .marks .metric { animation:ar-mark .52s .14s both }
+  .ar-dialog .saved .dl>div,.ar-dialog .end .deck span,.ar-dialog .end .dl {
+    animation:ar-rise .46s .14s both;
+  }
+  .ar-dialog :is(.saved .dl>div,.end .deck span):nth-child(2) { animation-delay:.21s }
+  .ar-dialog :is(.saved .dl>div,.end .deck span):nth-child(3) { animation-delay:.28s }
+  .ar-dialog .saved .dl>div:nth-child(4) { animation-delay:.35s }
+  .ar-dialog .end .dl { animation-delay:.42s }
+}
+@keyframes ar-rise { from { opacity:0; translate:0 12px } }
+@keyframes ar-reply { from { opacity:0; translate:12px 0 } }
+@keyframes ar-mark { from { background-size:0% 100% } to { background-size:100% 100% } }
+@media(min-width:681px) {
+  .ar-dialog .usage { grid-template-columns:1fr; gap:0; align-content:center; background:linear-gradient(#211c34,#0c0b12) }
+  .ar-dialog .usage .copy { display:grid; grid-template-columns:1fr auto; align-items:center }
+  .ar-dialog .usage .metric { grid-area:1/2; font-size:calc(76px * var(--metric-scale)); margin:0; text-align:right }
+  .ar-dialog .usage .caption { grid-column:2; grid-row:2; text-align:right }
+  .ar-dialog .usage .deck { margin:0; grid-area:2/1; font-size:14px }
+  .ar-dialog .usage .motif { display:none }
+  .ar-dialog .usage .visual .chart { max-height:230px; margin-top:12px }
+  .ar-dialog .chat { background:radial-gradient(ellipse at 20% 32%,#2b2346,transparent 63%),#0c0b12 }
+  .ar-dialog .chat .visual { grid-area:1/1; gap:28px }
+  .ar-dialog .chat .copy { padding-left:9%; border-left:1px solid #eac98c44 }
+  .ar-dialog .chat .deck { padding:12px 18px; background:#d5c0ff12; border-radius:0 20px 20px 20px }
+  .ar-dialog .marks { grid-template-columns:1fr 1.25fr; background:linear-gradient(110deg,#0c0b12 42%,#241d39) }
+  .ar-dialog .marks .copy { display:grid; grid-template-columns:56px 1fr; align-items:center; gap:12px }
+  .ar-dialog .marks h2 { writing-mode:vertical-rl; grid-area:1/1/4/2; letter-spacing:.23em }
+  .ar-dialog .marks .deck { margin:0 }
+  .ar-dialog .marks .metric { background:linear-gradient(transparent 72%,#d7995144 72% 87%,transparent 87%) no-repeat; width:fit-content }
+  .ar-dialog .marks .motif { max-height:200px; transform:rotate(-6deg) }
+  .ar-dialog .marks .dl { width:70%; margin-top:24px }
+  .ar-dialog .saved,.ar-dialog .end { grid-template-columns:1fr; text-align:center; align-content:center; gap:18px }
+  .ar-dialog .saved .motif { display:none }
+  .ar-dialog .saved .deck { margin-top:10px }
+  .ar-dialog .saved .metric { line-height:1 }
+  .ar-dialog :is(.saved,.end) .dl { display:flex; justify-content:center; gap:16px }
+  .ar-dialog .saved .dl>div {
+    display:grid; justify-items:start; align-content:space-between; width:21%; height:128px;
+    padding:15px 18px; background:#f5dfb9; color:#231d31; border-radius:3px 10px 10px 3px;
+    box-shadow:inset 6px 0 #0002,inset 8px 0 #fff4,inset 0 -5px #0002;
+  }
+  .ar-dialog .saved .dl>div:nth-child(even) { background:#c9bfe7; transform:translateY(8px) }
+  .ar-dialog .saved dd { font:36px Georgia,serif }
+  .ar-dialog .end { background:radial-gradient(ellipse at 50% 0,#352849,transparent 65%),#0c0b12 }
+  .ar-dialog .end .metric { font-size:80px; margin:0 }
+  .ar-dialog .end .deck { max-width:27em; margin:10px auto; font:18px/2 SimSun,serif }
+  .ar-dialog .end .motif { position:absolute; top:12%; left:0; width:100%; max-height:180px; opacity:.18 }
+  .ar-dialog .end .dl>div { flex-direction:column; align-items:center; padding:4px 18px; border:0 }
+  .ar-dialog .end dt { color:#d3cbe0; font-size:13px }
+  .ar-dialog .end dd { color:#f9d59e; font-size:23px }
+}
+@media(max-width:680px) {
+  .ar-dialog .scene { grid-template-columns:minmax(0,1fr); gap:16px; padding:24px 6%; text-align:center; align-content:center; min-height:min(610px,calc(100dvh - 96px)) }
+  .ar-dialog .metric { font-size:calc(64px * var(--metric-scale)); margin-top:4px }
+  .ar-dialog .deck { margin-top:10px; font-size:14px; line-height:1.7 }
+  .ar-dialog .visual svg { max-height:104px }
+  .ar-dialog .visual .hero,.ar-dialog .without-detail svg { max-height:180px }
+  .ar-dialog .saved .visual:has(.dl) svg { display:none }
+  .ar-dialog .end .motif { position:absolute; top:8%; opacity:.18 }
+
+}
+@media(prefers-reduced-motion:reduce) {
+  .ar-dialog,.ar-dialog .gm-settings-modal { animation:none }
+}
+.ar-dialog .scene.leaving,.ar-dialog .scene.entering{pointer-events:none;will-change:opacity,transform}
+.ar-dialog .visual .chart{max-height:150px}.ar-dialog .visual .chart .datum-label,.ar-dialog .visual .chart .tick{fill:#eae6fa;font-weight:650}.ar-dialog .visual .chart .tick{font-weight:520}
+.ar-dialog .art-orbit,.ar-dialog .art-faint,.ar-dialog .art-line,.ar-dialog .art-ice{fill:none;stroke-linecap:round;stroke-linejoin:round}.ar-dialog .art-line{stroke:var(--tint);stroke-width:1.8}.ar-dialog .art-ice{stroke:var(--ice);stroke-width:1.65}.ar-dialog .art-orbit{stroke:var(--tint);stroke-width:.95;opacity:.36}.ar-dialog .art-faint{stroke:#ab9dc7;stroke-width:1;opacity:.39}
+.ar-dialog .art-dot{fill:var(--ice)}.ar-dialog .art-fill{fill:#201b32;stroke:var(--tint);stroke-width:1.35}.ar-dialog .art-dark{fill:#211e34;stroke:#c9ab7c;stroke-width:1.4}.ar-dialog .glow{filter:drop-shadow(0 0 9px var(--tint))}.ar-dialog .iceglow{filter:drop-shadow(0 0 7px var(--ice))}
+.ar-dialog .figlegend{display:flex;justify-content:center;align-items:center;gap:7px;color:#bdb5d3;font-size:12px}.ar-dialog .figlegend:before{content:"";width:12px;height:10px;border:1px solid #9182af;background:repeating-linear-gradient(135deg,transparent 0 3px,#b3a5cf 3px 4px,transparent 4px 5px)}
+.ar-dialog .sr{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden;white-space:nowrap}
+.ar-dialog .draw{stroke-dasharray:1;stroke-dashoffset:0;animation:stroke-in .93s cubic-bezier(.28,.62,.25,1) .08s both}.ar-dialog .shape-in{transform-box:fill-box;transform-origin:center;animation:shape-in .73s cubic-bezier(.21,.7,.24,1) var(--delay,.1s) both}.ar-dialog .wipe{transform-box:fill-box;transform-origin:left center;animation:wipe .64s cubic-bezier(.2,.61,.22,1) .19s both}.ar-dialog .chart .bar{transform-box:fill-box;transform-origin:center bottom;animation:bar-in .57s cubic-bezier(.2,.7,.24,1) var(--delay,.16s) both}.ar-dialog .chart .datum-label{animation:ink-in .42s ease-in-out var(--delay,.25s) both}
+@keyframes stroke-in{from{stroke-dashoffset:1}to{stroke-dashoffset:0}}@keyframes shape-in{from{opacity:0;transform:translate(3px,17px) scale(.94)}to{opacity:1;transform:none}}@keyframes wipe{from{transform:scaleX(0)}to{transform:scaleX(1)}}@keyframes bar-in{from{transform:scaleY(0)}to{transform:scaleY(1)}}@keyframes ink-in{from{opacity:0}to{opacity:1}}
+@media(prefers-reduced-motion:reduce){.ar-dialog .draw,.ar-dialog .shape-in,.ar-dialog .wipe,.ar-dialog .chart .bar,.ar-dialog .chart .datum-label{animation:none!important}}
+
+.ar-dialog .report-year { display:flex; align-items:center; gap:12px; font:17px Georgia,serif }
+.ar-dialog .report-year::before,.ar-dialog .report-year::after {
+  content:""; width:36px; height:1px; background:currentColor; opacity:.62;
+}
+.ar-dialog .saved .dl>div { position:relative; overflow:hidden }
+@media(prefers-reduced-motion:no-preference) {
+  .ar-dialog .celestial { transform-origin:center; animation:ar-orbit 88s linear infinite }
+  .ar-dialog .usage .chart g .bar { animation:bar-in .57s var(--delay) both, ar-light 3s var(--pulse) infinite }
+  .ar-dialog .chat .shape-in .art-dot { animation:ar-typing 1.8s 1s infinite }
+  .ar-dialog .chat .shape-in .art-dot:nth-of-type(2) { animation-delay:1.2s }
+  .ar-dialog .chat .shape-in .art-dot:nth-of-type(3) { animation-delay:1.4s }
+  .ar-dialog .marks .wipe { animation:wipe .64s .19s both, ar-ink 2.6s 1s ease-in-out infinite }
+  .ar-dialog .saved .dl>div::after {
+    content:""; position:absolute; inset:0; pointer-events:none;
+    background:linear-gradient(115deg,transparent 32%,#fff4 50%,transparent 68%);
+    animation:ar-sheen 3.6s 1s infinite both;
+  }
+  .ar-dialog .saved .dl>div:nth-child(even)::after { animation-delay:1.6s }
+  .ar-dialog .end .motif { animation:ar-tide 3s 1s ease-in-out infinite alternate }
+}
+@keyframes ar-orbit { to { transform:rotate(360deg) } }
+@keyframes ar-light { 0%,28%,100% { filter:brightness(1) } 14% { filter:brightness(1.7) } }
+@keyframes ar-typing { 0%,50%,100% { translate:0 0; opacity:.65 } 25% { translate:0 -10px; opacity:1 } }
+@keyframes ar-ink { 0%,100% { opacity:.35 } 50% { opacity:.95 } }
+@media(prefers-reduced-motion:no-preference) {
+  .ar-dialog .marks .motif { animation:ar-note 3s ease-in-out infinite alternate }
+  .ar-dialog .saved .dl>div::after { background:linear-gradient(115deg,transparent 32%,#fff8 50%,transparent 68%) }
+}
+@keyframes ar-note { to { translate:0 -10px; rotate:4deg } }
+
+@keyframes ar-sheen { 0% { translate:-110% 0 } 55%,100% { translate:110% 0 } }
+@keyframes ar-tide { to { translate:0 -14px; opacity:.46 } }
+
+/* The flap follows the pointer. The pocket moves only after release. */
+.ar-dialog .letter { position:relative; isolation:isolate; background:#100e1a }
+.ar-dialog .envelope {
+  position:absolute; inset:0; width:100%; height:100%; display:block;
+  color:#f7e0b6; perspective:1200px; touch-action:none; user-select:none;
+  overflow:hidden; cursor:grab; --lift:0;
+}
+.ar-dialog [data-phase=sealed] .envelope {
+  position:relative; height:min(clamp(540px,72vh,600px),calc(100dvh - 96px));
+  background:linear-gradient(115deg,#201c33,#37304b);
+}
+.ar-dialog .envelope:focus-visible { outline:1px solid #e6cda277; outline-offset:-9px }
+.ar-dialog .pocket,.ar-dialog .pocket::before,.ar-dialog .pocket::after {
+  position:absolute; inset:0; background:linear-gradient(145deg,#27223d,#151322 80%);
+}
+.ar-dialog .pocket { clip-path:polygon(0 0,50% 54%,100% 0,100% 100%,0 100%) }
+.ar-dialog .pocket::before {
+  content:""; clip-path:polygon(100% 0,100% 100%,50% 54%); background:linear-gradient(135deg,#514666,#262039);
+}
+.ar-dialog .pocket::after {
+  content:""; clip-path:polygon(0 100%,50% 41%,100% 100%);
+  background:radial-gradient(ellipse at 50% 35%,#3e3556,#191624 78%);
+}
+.ar-dialog .flap {
+  position:absolute; inset:0 0 44%; transform-origin:top;
+  transform:rotateX(calc(var(--lift) * 90deg)); transition:transform .2s cubic-bezier(.18,.85,.3,1);
+  filter:drop-shadow(0 10px 14px #08061288);
+}
+.ar-dialog .flap::before,.ar-dialog .flap::after {
+  content:""; position:absolute; inset:0; clip-path:polygon(0 0,100% 0,50% 100%);
+  background:linear-gradient(90deg,#75624e,#f1d5a1,#75624e);
+}
+.ar-dialog .flap::after {
+  bottom:2px; background:radial-gradient(ellipse at 50% 100%,#483d61,#26213b 62%,#1c192d);
+}
+.ar-dialog .address,.ar-dialog .unseal { position:absolute; left:0; right:0; text-align:center }
+.ar-dialog .address { top:65%; letter-spacing:.16em; font:36px "Times New Roman",SimSun,serif }
+.ar-dialog .unseal { bottom:8%; color:#ddd3eb; font-size:13px; letter-spacing:.16em }
+.ar-dialog .unseal::before {
+  content:""; display:block; width:11px; height:11px; margin:0 auto 7px;
+  border:solid currentColor; border-width:1px 1px 0 0; rotate:-45deg;
+}
+.ar-dialog .envelope[data-dragging] { cursor:grabbing }
+.ar-dialog [data-dragging] .flap { transition:none }
+.ar-dialog [data-phase=reading] .envelope { display:none }
+.ar-dialog [data-phase=opening] .flap { transform:rotateX(90deg) }
+.ar-dialog [data-phase=opening] .envelope { animation:ar-release .46s cubic-bezier(.36,.04,.32,1) both }
+.ar-dialog [data-phase=opening] .story { animation:ar-paper .46s cubic-bezier(.19,.8,.3,1) both }
+.ar-dialog [data-phase=returning] .envelope { animation:ar-unseal .85s reverse both }
+.ar-dialog [data-phase=returning] .story { animation:ar-unfold .85s reverse both }
+.ar-dialog [data-phase=returning] .flap { animation:ar-fold .85s both }
+.ar-dialog [data-phase=returning] .unseal { display:none }
+.ar-dialog .gm-settings-modal:has([data-phase=returning]) { animation:ar-away .38s .76s both }
+.ar-dialog .letter:not([data-phase=reading]) .story { pointer-events:none }
+@keyframes ar-release {
+  from { translate:0 0 }
+  to { translate:0 105% }
+}
+@keyframes ar-paper {
+  from { translate:0 15%; opacity:.48 }
+  75% { translate:0 -1%; opacity:1 }
+  to { translate:0 0 }
+}
+@keyframes ar-unseal {
+  0%,32% { translate:0 0 }
+  100% { translate:0 105% }
+}
+@keyframes ar-unfold {
+  0%,24% { translate:0 18%; opacity:.45 }
+  100% { translate:0 0; opacity:1 }
+}
+@keyframes ar-fold { 0%,55% { transform:rotateX(90deg) } 100% { transform:rotateX(0) } }
+@keyframes ar-away { to { opacity:0; translate:0 28px } }
+@media(prefers-reduced-motion:no-preference) {
+  .ar-dialog .unseal::before { animation:ar-lift 1.8s ease-in-out infinite }
+}
+@keyframes ar-lift { 50% { translate:0 -5px } }
+@media(prefers-reduced-motion:reduce) {
+  .ar-dialog .flap { transition:none }
+  .ar-dialog .letter .envelope,.ar-dialog .letter .story { animation-duration:1ms }
+}
