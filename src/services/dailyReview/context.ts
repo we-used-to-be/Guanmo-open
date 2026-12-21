@@ -43,8 +43,11 @@ export function freezeMaterials(inputs: readonly ReviewMaterial[]) {
   for (const m of inputs) {
     if (!m.id || keys.has(m.id)) throw new ReviewRunError('材料编号缺失或重复，请重新选择。')
     keys.add(m.id)
-    const text = m.text.trim()
-    if (!text) continue
+    const body = m.text.trim()
+    if (!body) continue
+    // Only send controlled activity labels, never arbitrary titles or file paths.
+    const activity = m.kind === 'annotation' && /^(新增批注|更新批注|批注（按标记日期）)(（后来有修改，显示当前内容）)?$/.test(m.title)
+    const text = activity ? `【${m.title}】\n${body}` : body
     if ((chars += text.length) > MAX_INPUT_CHARS) throw new ReviewRunError('所选材料超过单次本地处理上限（400万字符），请分次生成；尚未发送。')
     // Never collapse unrelated follow-up questions or similar-but-not-identical notes.
     const group = m.sourceMessageId || (m.kind === 'chat' || m.kind === 'message' ? m.id : '')

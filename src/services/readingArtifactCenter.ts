@@ -1,3 +1,4 @@
+import { markResultTime } from './database/markTime'
 import type { ReadingArtifact, ReadingArtifactReference } from '@/services/database/readingArtifacts'
 import {
   getAnnotationStructuredContent,
@@ -72,6 +73,8 @@ export interface ReadingArtifactItem {
   originalSelections?: OriginalSelectionSnapshot[]
   referencedSourceIds?: SourceReferenceId[]
   createdAt: number
+  noteUpdatedAt?: number
+  noteDateEstimated?: boolean
   updatedAt: number
 }
 
@@ -463,7 +466,8 @@ export function adaptReadingMark(
     quote: mark.anchor.quote,
     content: mark.note,
     color: mark.color,
-    createdAt: mark.createdAt,
+    createdAt: markResultTime(mark),
+    ...(type === 'annotation' ? { noteUpdatedAt: mark.noteUpdatedAt, noteDateEstimated: !mark.noteCreatedAt } : {}),
     updatedAt: mark.updatedAt,
   }
 }

@@ -11,11 +11,14 @@ it('skips missing chapters and separates the next year wish from the report tota
   const finish = vi.fn()
   render(<AnnualReportStory onFinish={finish} data={{
     year: 2026, closedYear: true, throughDate: '2026-12-31',
-    usage: null, chat: null, marks: 3, annotations: null, artifacts: null,
+    usage: null, chat: null, marks: 352, annotatedMarks: 42, annotations: 2, priorMarkNotes: 1, artifacts: null,
   }} />)
   const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
   click('下一步')
-  expect(screen.getByText('这一年留下的原文标记')).toBeVisible()
+  expect(screen.getByText('本年创建的原文标记 · 按当前内容分类')).toBeVisible()
+  expect(screen.getByText('高亮').nextElementSibling).toHaveTextContent('310处')
+  expect(screen.getByText('批注').nextElementSibling).toHaveTextContent('42处')
+  expect(screen.getByText(/另有 1 处往年标记/)).toBeVisible()
   click('下一步')
   expect(screen.getByText('2027')).toBeVisible()
   expect(screen.getByText('2026', { selector: 'figcaption' })).toBeVisible()

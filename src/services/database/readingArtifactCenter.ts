@@ -1,3 +1,4 @@
+import { hasNote, markResultTime, markTimeMs } from './markTime'
 import { getDatabase, isDatabaseReady } from './db'
 import { artifactOrganizationClause, type ArtifactOrganizationFilter } from './artifactOrganization'
 import {
@@ -106,8 +107,8 @@ function likePattern(value: string): string {
 
 function markTypeClause(types: readonly string[]): string {
   const clauses: string[] = []
-  if (types.includes('highlight')) clauses.push("(note IS NULL OR trim(note) = '')")
-  if (types.includes('annotation')) clauses.push("(note IS NOT NULL AND trim(note) <> '')")
+  if (types.includes('highlight')) clauses.push(`NOT (${hasNote})`)
+  if (types.includes('annotation')) clauses.push(hasNote)
   if (!clauses.length) return '0 = 1'
   return `(${clauses.join(' OR ')})`
 }
@@ -173,9 +174,13 @@ function effectiveReferences(alias: string): string {
     )) END)`
 }
 
+// Match decodeTimestamp in readingArtifacts.ts before LIMIT and MAX.
+const artifactTimeMs = `CASE WHEN reading_artifacts.created_at > 0 AND reading_artifacts.created_at < 1000000000000
+  THEN reading_artifacts.created_at * 1000 ELSE reading_artifacts.created_at END`
+
 function sourceOrderExpression(tableAlias: string): string {
   const json = relinkJson(tableAlias)
-  return `COALESCE(CASE WHEN json_type(${json}, '$.sourceRelinkProjection.references') = 'array' THEN json_extract(${json}, '$.sourceRelinkProjection.source.startLine') ELSE ${tableAlias}.source_start_line END, (SELECT MIN(CAST(json_extract(value, '$.startLine') AS INTEGER)) FROM json_each(${effectiveReferences(tableAlias)}) WHERE json_extract(value, '$.kind') = 'local'), 9223372036854775807)`
+  return `COALESCE(CASE WHEN json_type(${json}, '$.sourceRelinkProjection.references') = 'array' THEN json_extract(${json}, '$.sourceRelinkProjection.source.startLine') ELSE ${tableAlias}.source_start_line END, (SELECT MIN(CAST(json_extract(value, '$.startLine') AS INTEGER)) FROM json_each(${effectiveReferences(tableAlias)}) WHERE json_extract(value, '$.kind') = 'local'), 9007199254740991)`
 }
 
 /** 查询指定旧路径的全部成果，不受界面筛选和分页影响。 */
@@ -269,20 +274,25 @@ async function loadPageFromDatabase(options: ReadingArtifactCenterPageOptions): 
   const artifactCountRows = await db.select<{ total: number }>(`SELECT COUNT(*) AS total FROM reading_artifacts WHERE ${artifactWhereSql}`, artifactParams)
   const total = Number(markCountRows[0]?.total || 0) + Number(artifactCountRows[0]?.total || 0)
   const sourceLimit = offset + limit
-  const marksQuery = `SELECT * FROM reading_marks WHERE ${markWhereSql} ORDER BY ${options.sort === 'source' ? 'start_offset ASC, created_at ASC, id ASC' : 'created_at DESC, id DESC'} LIMIT $${markParams.length + 1} OFFSET $${markParams.length + 2}`
-  const artifactQuery = `SELECT * FROM reading_artifacts WHERE ${artifactWhereSql} ORDER BY ${options.sort === 'source' ? `${sourceOrderExpression('reading_artifacts')} ASC, created_at ASC, id ASC` : 'created_at DESC, id DESC'} LIMIT $${artifactParams.length + 1} OFFSET $${artifactParams.length + 2}`
+  const marksQuery = `SELECT *, (SELECT MAX(edited_at) FROM reading_mark_events WHERE mark_id=reading_marks.id) AS note_updated_at FROM reading_marks WHERE ${markWhereSql} ORDER BY ${options.sort === 'source' ? `start_offset ASC, ${markTimeMs} ASC, id ASC` : `${markTimeMs} DESC, id ASC`} LIMIT $${markParams.length + 1} OFFSET $${markParams.length + 2}`
+  // Reuse SQLite's resolved line (including local references) when merging the page.
+  const sourceLine = options.sort === 'source' ? sourceOrderExpression('reading_artifacts') : 'NULL'
+  const artifactQuery = `SELECT *, ${sourceLine} AS sort_line FROM reading_artifacts WHERE ${artifactWhereSql} ORDER BY ${options.sort === 'source' ? `sort_line ASC, ${artifactTimeMs} ASC, id ASC` : `${artifactTimeMs} DESC, id ASC`} LIMIT $${artifactParams.length + 1} OFFSET $${artifactParams.length + 2}`
   const [markRows, artifactRows] = await Promise.all([
     db.select<Record<string, unknown>>(marksQuery, [...markParams, sourceLimit, 0]),
-    db.select<ReadingArtifactRow>(artifactQuery, [...artifactParams, sourceLimit, 0]),
+    db.select<ReadingArtifactRow & { sort_line: number | null }>(artifactQuery, [...artifactParams, sourceLimit, 0]),
   ])
   const mappedMarks = markRows.map(decodeReadingMarkRow)
-  const mappedArtifacts = artifactRows.map(decodeReadingArtifact)
+  // Stable sort preserves SQLite binary ID order within each source, including page boundaries.
   const merged = [
-    ...mappedMarks.map((mark) => ({ kind: 'mark' as const, value: mark, key: `mark:${mark.id}`, createdAt: mark.createdAt, source: mark.anchor.startOffset })),
-    ...mappedArtifacts.map((artifact) => ({ kind: 'artifact' as const, value: artifact, key: `ai:${artifact.id}`, createdAt: artifact.createdAt, source: getEffectiveReadingArtifactSource(artifact)?.startLine ?? Number.MAX_SAFE_INTEGER })),
+    ...mappedMarks.map((mark) => ({ kind: 'mark' as const, value: mark, createdAt: markResultTime(mark), source: mark.anchor.startOffset })),
+    ...artifactRows.map((row) => {
+      const artifact = decodeReadingArtifact(row)
+      return { kind: 'artifact' as const, value: artifact, createdAt: artifact.createdAt, source: row.sort_line ?? Number.MAX_SAFE_INTEGER }
+    }),
   ].sort((left, right) => {
-    if (options.sort === 'source') return left.source - right.source || left.createdAt - right.createdAt || left.key.localeCompare(right.key)
-    return right.createdAt - left.createdAt || left.key.localeCompare(right.key)
+    if (options.sort === 'source') return left.source - right.source || left.createdAt - right.createdAt || left.kind.localeCompare(right.kind)
+    return right.createdAt - left.createdAt || left.kind.localeCompare(right.kind)
   }).slice(offset, offset + limit)
   return {
     marks: merged.filter((entry) => entry.kind === 'mark').map((entry) => entry.value),
@@ -302,11 +312,11 @@ async function loadPageFallback(options: ReadingArtifactCenterPageOptions): Prom
   const marks = marksResult ?? []
   const artifactPage = artifactPageResult ?? { artifacts: [], total: 0 }
   const merged = [
-    ...marks.map((mark) => ({ kind: 'mark' as const, value: mark, key: `mark:${mark.id}`, createdAt: mark.createdAt, source: mark.anchor.startOffset })),
-    ...artifactPage.artifacts.map((artifact) => ({ kind: 'artifact' as const, value: artifact, key: `ai:${artifact.id}`, createdAt: artifact.createdAt, source: getEffectiveReadingArtifactSource(artifact)?.startLine ?? Number.MAX_SAFE_INTEGER })),
+    ...marks.map((mark) => ({ kind: 'mark' as const, value: mark, createdAt: markResultTime(mark), source: mark.anchor.startOffset })),
+    ...artifactPage.artifacts.map((artifact) => ({ kind: 'artifact' as const, value: artifact, createdAt: artifact.createdAt, source: getEffectiveReadingArtifactSource(artifact)?.startLine ?? Number.MAX_SAFE_INTEGER })),
   ].sort((left, right) => options.sort === 'source'
-    ? left.source - right.source || left.createdAt - right.createdAt || left.key.localeCompare(right.key)
-    : right.createdAt - left.createdAt || left.key.localeCompare(right.key))
+    ? left.source - right.source || left.createdAt - right.createdAt || left.kind.localeCompare(right.kind)
+    : right.createdAt - left.createdAt || left.kind.localeCompare(right.kind))
     .slice(offset, offset + limit)
   return {
     marks: merged.filter((entry) => entry.kind === 'mark').map((entry) => entry.value),
@@ -370,13 +380,13 @@ export async function loadReadingArtifactDocumentSummariesPage(options: Artifact
   const markFilter = [`${markTypes}`, ...(searchParts[0] ? [searchParts[0]] : []), ...(markOrganization ? [markOrganization] : [])].join(' AND ')
   const artifactFilter = [`${artifactTypes}`, "reading_artifacts.status = 'active'", ...(searchParts[1] ? [searchParts[1]] : []), ...(aiOrganization ? [aiOrganization] : [])].join(' AND ')
   const sql = `WITH docs AS (
-    SELECT lower(replace(document_path, '\\', '/')) AS document_id, document_path AS file_path, document_path AS file_name, created_at, CASE WHEN note IS NULL OR trim(note) = '' THEN 1 ELSE 0 END AS highlights, CASE WHEN note IS NOT NULL AND trim(note) <> '' THEN 1 ELSE 0 END AS annotations, 0 AS ai_artifacts, id AS item_id FROM reading_marks WHERE ${markFilter}
+    SELECT lower(replace(document_path, '\\', '/')) AS document_id, document_path AS file_path, document_path AS file_name, ${markTimeMs} AS created_at, NOT (${hasNote}) AS highlights, ${hasNote} AS annotations, 0 AS ai_artifacts, id AS item_id FROM reading_marks WHERE ${markFilter}
     UNION ALL
-    SELECT lower(replace(${effectiveSource('reading_artifacts', 'filePath')}, '\\', '/')), ${effectiveSource('reading_artifacts', 'filePath')}, COALESCE(${effectiveSource('reading_artifacts', 'fileName')}, ${effectiveSource('reading_artifacts', 'filePath')}), created_at, 0, 0, 1, id FROM reading_artifacts WHERE ${artifactFilter} AND NULLIF(trim(${effectiveSource('reading_artifacts', 'filePath')}), '') IS NOT NULL
+    SELECT lower(replace(${effectiveSource('reading_artifacts', 'filePath')}, '\\', '/')), ${effectiveSource('reading_artifacts', 'filePath')}, COALESCE(${effectiveSource('reading_artifacts', 'fileName')}, ${effectiveSource('reading_artifacts', 'filePath')}), ${artifactTimeMs}, 0, 0, 1, id FROM reading_artifacts WHERE ${artifactFilter} AND NULLIF(trim(${effectiveSource('reading_artifacts', 'filePath')}), '') IS NOT NULL
     UNION ALL
-    SELECT CASE WHEN NULLIF(trim(json_extract(value, '$.filePath')), '') IS NOT NULL THEN lower(replace(json_extract(value, '$.filePath'), '\\', '/')) ELSE 'legacy-source:' || reading_artifacts.id || ':' || lower(json_extract(value, '$.fileName')) END, json_extract(value, '$.filePath'), json_extract(value, '$.fileName'), reading_artifacts.created_at, 0, 0, 1, reading_artifacts.id FROM reading_artifacts, json_each(${effectiveReferences('reading_artifacts')}) WHERE ${artifactFilter} AND json_extract(value, '$.kind') = 'local'
+    SELECT CASE WHEN NULLIF(trim(json_extract(value, '$.filePath')), '') IS NOT NULL THEN lower(replace(json_extract(value, '$.filePath'), '\\', '/')) ELSE 'legacy-source:' || reading_artifacts.id || ':' || lower(json_extract(value, '$.fileName')) END, json_extract(value, '$.filePath'), json_extract(value, '$.fileName'), ${artifactTimeMs}, 0, 0, 1, reading_artifacts.id FROM reading_artifacts, json_each(${effectiveReferences('reading_artifacts')}) WHERE ${artifactFilter} AND json_extract(value, '$.kind') = 'local'
     UNION ALL
-    SELECT '__independent__', NULL, '独立成果', created_at, 0, 0, 1, id FROM reading_artifacts WHERE ${artifactFilter} AND NULLIF(trim(${effectiveSource('reading_artifacts', 'filePath')}), '') IS NULL AND NULLIF(trim(${effectiveSource('reading_artifacts', 'fileName')}), '') IS NULL AND NOT EXISTS (SELECT 1 FROM json_each(${effectiveReferences('reading_artifacts')}) WHERE json_extract(value, '$.kind') = 'local')
+    SELECT '__independent__', NULL, '独立成果', ${artifactTimeMs}, 0, 0, 1, id FROM reading_artifacts WHERE ${artifactFilter} AND NULLIF(trim(${effectiveSource('reading_artifacts', 'filePath')}), '') IS NULL AND NULLIF(trim(${effectiveSource('reading_artifacts', 'fileName')}), '') IS NULL AND NOT EXISTS (SELECT 1 FROM json_each(${effectiveReferences('reading_artifacts')}) WHERE json_extract(value, '$.kind') = 'local')
   ), deduped AS (
     SELECT document_id, item_id, MAX(file_path) AS file_path, MAX(file_name) AS file_name, MAX(created_at) AS created_at, MAX(highlights) AS highlights, MAX(annotations) AS annotations, MAX(ai_artifacts) AS ai_artifacts FROM docs GROUP BY document_id, item_id
   ), grouped AS (

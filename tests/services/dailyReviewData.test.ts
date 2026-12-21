@@ -1,8 +1,9 @@
 // @vitest-environment node
+import { freezeMaterials } from '@/services/dailyReview/context'
 import { DatabaseSync } from 'node:sqlite'
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
 import { currentReviewDay, reviewDayRange } from '@/services/dailyReview/date'
-import { DB_SCHEMA, splitDatabaseSchemaStatements } from '@/services/database/schema'
+import { DB_SCHEMA, MARK_EDIT_TRIGGERS, splitDatabaseSchemaStatements } from '@/services/database/schema'
 import { collectReviewMaterials, recentReviewSuggestions, readReviewMarkProof } from '@/services/dailyReview/collector'
 import { readFileSync } from 'node:fs'
 const context=vi.hoisted(()=>({ db:null as unknown as DatabaseSync, ready:true }))
@@ -12,6 +13,7 @@ const previousKey='2026-12-17'
 beforeEach(()=>{
  context.db=new DatabaseSync(':memory:');context.ready=true
  for (const sql of splitDatabaseSchemaStatements(DB_SCHEMA)) context.db.exec(sql)
+ for (const sql of MARK_EDIT_TRIGGERS) context.db.exec(sql)
  context.db.exec("INSERT INTO chat_sessions (id,title) VALUES ('s','canary-private-yesterday-title')")
 })
 afterEach(()=>context.db.close())
@@ -64,6 +66,32 @@ describe('daily review local collection',()=>{
   expect(readReviewMarkProof(selectedMark)?.slice(0,4)).toEqual(['doc','/canary-path/p.md',0,1])
   expect(readReviewMarkProof({...selectedMark})).toBeUndefined()
   expect(JSON.stringify(result)).not.toMatch(/canary-path|旧批注/)
+ })
+ it('deduplicates edits across learning-day boundaries and distinguishes inferred dates', async () => {
+  const db = context.db
+  const add = db.prepare(`INSERT INTO reading_marks(id,document_id,document_path,type,start_block_id,start_block_offset,end_block_id,end_block_offset,start_offset,end_offset,quote,color,note,created_at,updated_at,note_created_at)
+    VALUES(?,'doc','a.md','highlight','b',0,'b',1,0,1,'quote','pink',?,?,?,?)`)
+  add.run('first','text',day.startMs,day.startMs+1,day.startMs+1)
+  add.run('legacy','old',day.startMs,day.startMs,null)
+  add.run('edited','prior',day.startMs-5000,day.startMs-4000,day.startMs-4000)
+  const edit = db.prepare('UPDATE reading_marks SET note=?,updated_at=? WHERE id=?')
+  edit.run('a',day.startMs,'edited')
+  edit.run('b',day.endMs-1,'edited')
+  edit.run('c',day.endMs,'edited')
+  edit.run('text2',day.startMs+4,'first')
+  db.exec("UPDATE reading_marks SET color='blue', note=note")
+  const result = await collectReviewMaterials(day)
+  expect(result.warnings).toEqual([])
+  expect(freezeMaterials(result.materials).rows[2].text).toContain('【更新批注（后来有修改，显示当前内容）】')
+  expect(result.materials.map(m=>m.title)).toEqual(['批注（按标记日期）','新增批注','更新批注（后来有修改，显示当前内容）'])
+  expect(result.materials.at(-1)).toMatchObject({id:'annotation:edited',createdAt:day.endMs-1,text:'quote\n批注：c'})
+  const next = reviewDayRange('2026-12-19','04:00')
+  expect((await collectReviewMaterials(next)).materials.map(m=>m.title)).toEqual(['更新批注'])
+  const {loadAllReadingMarksForBackup}=await import('@/services/database/readingMarks')
+  expect((await loadAllReadingMarksForBackup()).find(m=>m.id==='edited')?.noteEditTimes).toEqual([day.startMs,day.endMs-1,day.endMs])
+  edit.run(null,day.endMs+1,'edited')
+  db.exec("DELETE FROM reading_marks WHERE id='first'")
+  expect(db.prepare('SELECT count(*) AS n FROM reading_mark_events').get()?.n).toBe(0)
  })
  it('checks Rust upsert SQL against SQLite for mark note create/edit/remove/re-add and legacy values',()=>{
   const file=readFileSync('src-tauri/src/database_transactions.rs','utf8').split('async fn upsert_reading_mark_row(')[1]

@@ -1,3 +1,5 @@
+import { noteWhitespace } from './markTime'
+
 /**
  * SQLite database schema for 观墨.
  * These will be used with Tauri's SQLite plugin.
@@ -8,6 +10,37 @@ export const REVIEW_DATE_INDEXES = [
   'CREATE INDEX IF NOT EXISTS idx_review_reading_artifacts_created_at ON reading_artifacts(CASE WHEN created_at > 100000000000 THEN created_at ELSE created_at*1000 END, id)',
   'CREATE INDEX IF NOT EXISTS idx_review_reading_marks_created_at ON reading_marks(CASE WHEN created_at > 100000000000 THEN created_at ELSE created_at*1000 END, id)',
   'CREATE INDEX IF NOT EXISTS idx_review_reading_marks_note_created_at ON reading_marks(CASE WHEN note_created_at > 100000000000 THEN note_created_at ELSE note_created_at*1000 END, id)',
+] as const
+
+// Only note edits need history. Creation stays on the mark, and the latest
+// edit is the indexed MAX(edited_at), so no second timestamp can drift.
+export const MARK_EDIT_SCHEMA = [
+  `CREATE TABLE IF NOT EXISTS reading_mark_events (
+    mark_id TEXT NOT NULL REFERENCES reading_marks(id) ON DELETE CASCADE,
+    edited_at INTEGER NOT NULL CHECK (edited_at > 0),
+    PRIMARY KEY (mark_id, edited_at)
+  ) WITHOUT ROWID`,
+  'CREATE INDEX IF NOT EXISTS idx_mark_events_time ON reading_mark_events(edited_at, mark_id)',
+] as const
+
+// SQLite runs these in the same statement as the Rust write. Backup INSERTs,
+// color changes and relinking must never produce a study event.
+export const MARK_EDIT_TRIGGERS = [
+  `CREATE TRIGGER IF NOT EXISTS reading_mark_note_edit AFTER UPDATE OF note ON reading_marks
+   WHEN NULLIF(trim(old.note, ${noteWhitespace}), '') IS NOT NULL AND NULLIF(trim(new.note, ${noteWhitespace}), '') IS NOT NULL
+     AND trim(old.note, ${noteWhitespace}) <> trim(new.note, ${noteWhitespace})
+   BEGIN
+     INSERT INTO reading_mark_events(mark_id, edited_at) VALUES (new.id, new.updated_at)
+     ON CONFLICT(mark_id, edited_at) DO NOTHING;
+   END`,
+  `CREATE TRIGGER IF NOT EXISTS reading_mark_note_clear AFTER UPDATE OF note ON reading_marks
+   WHEN NULLIF(trim(new.note, ${noteWhitespace}), '') IS NULL AND old.note IS NOT NULL
+   BEGIN
+     DELETE FROM reading_mark_events WHERE mark_id = old.id;
+   END`,
+  `CREATE TRIGGER IF NOT EXISTS reading_mark_events_delete AFTER DELETE ON reading_marks BEGIN
+     DELETE FROM reading_mark_events WHERE mark_id = old.id;
+   END`,
 ] as const
 
 export const DB_SCHEMA = `
@@ -216,6 +249,7 @@ CREATE INDEX IF NOT EXISTS idx_reading_artifacts_source ON reading_artifacts(sou
 CREATE INDEX IF NOT EXISTS idx_reading_reminders_status ON reading_reminders(status);
 CREATE INDEX IF NOT EXISTS idx_reading_reminders_due_at ON reading_reminders(due_at_utc);
 CREATE INDEX IF NOT EXISTS idx_reading_marks_document_id ON reading_marks(document_id);
+${MARK_EDIT_SCHEMA.join(';\n')};
 ${REVIEW_DATE_INDEXES.join(';\n')};
 `
 
@@ -310,7 +344,7 @@ export const DB_MIGRATIONS = [
   },
 ] as const
 
-export const CURRENT_DB_SCHEMA_VERSION = 5
+export const CURRENT_DB_SCHEMA_VERSION = 7
 
 export const DB_LEGACY_BACKFILL_STATEMENTS = [
   `WITH ordered_messages AS (
@@ -352,6 +386,7 @@ export const DB_POST_MIGRATION_STATEMENTS = [
     INSERT INTO chunks_fts(rowid, content, heading, title_path)
     VALUES (new.rowid, new.content, new.heading, new.title_path);
   END`,
+  ...MARK_EDIT_TRIGGERS,
   `CREATE TRIGGER IF NOT EXISTS reading_mark_organization_delete AFTER DELETE ON reading_marks BEGIN
     DELETE FROM reading_artifact_organization WHERE artifact_key = 'mark:' || old.id;
   END`,

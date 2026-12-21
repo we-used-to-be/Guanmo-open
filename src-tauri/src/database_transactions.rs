@@ -275,6 +275,8 @@ pub struct ReadingMarkInput {
     note: Option<String>,
     #[serde(default)]
     note_created_at: Option<i64>,
+    #[serde(default)]
+    note_edit_times: Option<Vec<i64>>,
     created_at: i64,
     updated_at: i64,
 }
@@ -2467,6 +2469,8 @@ pub struct ReadingMarkOutput {
     anchor: ReadingMarkAnchorOutput,
     color: String,
     note: Option<String>,
+    note_created_at: Option<i64>,
+    note_updated_at: Option<i64>,
     created_at: i64,
     updated_at: i64,
 }
@@ -2520,7 +2524,7 @@ async fn read_reading_mark(
     pool: &SqlitePool,
     id: &str,
 ) -> Result<Option<ReadingMarkOutput>, String> {
-    let row = sqlx::query("SELECT * FROM reading_marks WHERE id = ?")
+    let row = sqlx::query("SELECT *, (SELECT MAX(edited_at) FROM reading_mark_events WHERE mark_id = reading_marks.id) AS note_updated_at FROM reading_marks WHERE id = ?")
         .bind(id)
         .fetch_optional(pool)
         .await
@@ -2545,11 +2549,14 @@ async fn read_reading_mark(
         },
         color: row.get("color"),
         note: row.get("note"),
+        note_created_at: row.get("note_created_at"),
+        note_updated_at: row.get("note_updated_at"),
         created_at: row.get("created_at"),
         updated_at: row.get("updated_at"),
     }))
 }
 
+// Match the JS trim set in database/markTime.ts, including BOM.
 async fn upsert_reading_mark_row(
     pool: &SqlitePool,
     mark: ReadingMarkInput,
@@ -2557,11 +2564,11 @@ async fn upsert_reading_mark_row(
     validate_reading_mark(&mark)?;
     sqlx::query(
         "INSERT INTO reading_marks (id, document_id, document_path, type, start_block_id, start_block_offset, end_block_id, end_block_offset, start_offset, end_offset, quote, context_before, context_after, color, note, created_at, updated_at, note_created_at) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, unixepoch() * 1000, CASE WHEN NULLIF(trim(?),'') IS NOT NULL THEN ? END) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CAST(ROUND((julianday('now') - 2440587.5) * 86400000) AS INTEGER), CASE WHEN NULLIF(trim(?, char(9,10,11,12,13,32,160,5760,8192,8193,8194,8195,8196,8197,8198,8199,8200,8201,8202,8232,8233,8239,8287,12288,65279)),'') IS NOT NULL THEN ? END) \
          ON CONFLICT(id) DO UPDATE SET document_id = excluded.document_id, document_path = excluded.document_path, type = excluded.type, \
          start_block_id = excluded.start_block_id, start_block_offset = excluded.start_block_offset, end_block_id = excluded.end_block_id, end_block_offset = excluded.end_block_offset, \
-         start_offset = excluded.start_offset, end_offset = excluded.end_offset, quote = excluded.quote, context_before = excluded.context_before, context_after = excluded.context_after, color = excluded.color, note_created_at = CASE WHEN NULLIF(trim(excluded.note),'') IS NULL THEN NULL \
-         WHEN NULLIF(trim(reading_marks.note),'') IS NULL THEN unixepoch() * 1000 ELSE reading_marks.note_created_at END, note = excluded.note, updated_at = unixepoch() * 1000",
+         start_offset = excluded.start_offset, end_offset = excluded.end_offset, quote = excluded.quote, context_before = excluded.context_before, context_after = excluded.context_after, color = excluded.color, note_created_at = CASE WHEN NULLIF(trim(excluded.note, char(9,10,11,12,13,32,160,5760,8192,8193,8194,8195,8196,8197,8198,8199,8200,8201,8202,8232,8233,8239,8287,12288,65279)),'') IS NULL THEN NULL \
+         WHEN NULLIF(trim(reading_marks.note, char(9,10,11,12,13,32,160,5760,8192,8193,8194,8195,8196,8197,8198,8199,8200,8201,8202,8232,8233,8239,8287,12288,65279)),'') IS NULL THEN excluded.updated_at ELSE reading_marks.note_created_at END, note = excluded.note, updated_at = excluded.updated_at",
     )
     .bind(&mark.id)
     .bind(&mark.document_id)
@@ -3235,6 +3242,21 @@ pub async fn delete_reading_mark(app: AppHandle, id: String) -> Result<(), Strin
     Ok(())
 }
 
+// Backup export normalizes legacy seconds to milliseconds.
+fn mark_time_ms(time: i64) -> i64 {
+    if (1..1_000_000_000_000).contains(&time) {
+        time * 1000
+    } else {
+        time
+    }
+}
+
+// ECMAScript trim includes BOM but excludes NEXT LINE (U+0085).
+fn has_note_body(note: &str) -> bool {
+    note.chars()
+        .any(|c| c == '\u{85}' || (!c.is_whitespace() && c != '\u{feff}'))
+}
+
 async fn import_backup_rows(
     transaction: &mut Transaction<'_, Sqlite>,
     payload: BackupPayloadInput,
@@ -3375,6 +3397,24 @@ async fn import_backup_rows(
 
     for mark in &payload.reading_marks {
         validate_reading_mark(mark).map_err(sqlx::Error::Protocol)?;
+        // REPLACE can cascade-delete events. Keep only history for the same
+        // document, original selection and body when merging an older backup.
+        let prior: Vec<(Option<i64>, Option<i64>)> = sqlx::query_as(
+            "SELECT note_created_at, edited_at FROM reading_marks LEFT JOIN reading_mark_events ON mark_id = id \
+             WHERE id=? AND document_id=? AND quote=? AND note=? \
+             AND CASE WHEN created_at > 0 AND created_at < 1000000000000 THEN created_at*1000 ELSE created_at END = ? \
+             AND (note_created_at IS NULL OR ? IS NULL OR \
+                  CASE WHEN note_created_at > 0 AND note_created_at < 1000000000000 THEN note_created_at*1000 ELSE note_created_at END = ?)",
+        )
+        .bind(&mark.id)
+        .bind(&mark.document_id)
+        .bind(&mark.anchor.quote)
+        .bind(&mark.note)
+        .bind(mark_time_ms(mark.created_at))
+        .bind(mark.note_created_at)
+        .bind(mark.note_created_at.map(mark_time_ms))
+        .fetch_all(&mut **transaction)
+        .await?;
         sqlx::query(
             "INSERT OR REPLACE INTO reading_marks (id, document_id, document_path, type, start_block_id, start_block_offset, end_block_id, end_block_offset, start_offset, end_offset, quote, context_before, context_after, color, note, created_at, updated_at, note_created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, (SELECT note_created_at FROM reading_marks WHERE id=? AND document_id=? AND quote=? AND note=?)))",
         )
@@ -3402,6 +3442,41 @@ async fn import_backup_rows(
         .bind(&mark.note)
         .execute(&mut **transaction)
         .await?;
+        // Also cover connections without foreign key enforcement.
+        sqlx::query("DELETE FROM reading_mark_events WHERE mark_id=?")
+            .bind(&mark.id)
+            .execute(&mut **transaction)
+            .await?;
+        let has_note = mark.note.as_deref().is_some_and(has_note_body);
+        // A legacy note can have edits but no creation date. An edit before the
+        // known creation proves the two histories belong to different notes.
+        // LEFT JOIN retains the known date even when that note has no edits.
+        let stored_date = prior.first().and_then(|row| row.0).map(mark_time_ms);
+        let incoming_date = mark.note_created_at.map(mark_time_ms);
+        let stored_edits = prior.iter().filter_map(|row| row.1);
+        let incoming_edits = mark.note_edit_times.as_deref().unwrap_or_default();
+        let keep_stored = stored_date.is_some()
+            || !incoming_date.is_some_and(|date| stored_edits.clone().any(|time| time < date));
+        let keep_incoming = incoming_date.is_some()
+            || !stored_date.is_some_and(|date| incoming_edits.iter().any(|&time| time < date));
+        for (edited_at, keep) in stored_edits
+            .map(|time| (time, keep_stored))
+            .chain(incoming_edits.iter().map(|&time| (time, keep_incoming)))
+        {
+            if !(1..=253_402_300_799_999).contains(&edited_at) || !has_note {
+                return Err(sqlx::Error::Protocol("无效的批注修改记录".into()));
+            }
+            if !keep {
+                continue;
+            }
+            sqlx::query(
+                "INSERT OR IGNORE INTO reading_mark_events(mark_id,edited_at) VALUES (?,?)",
+            )
+            .bind(&mark.id)
+            .bind(edited_at)
+            .execute(&mut **transaction)
+            .await?;
+        }
     }
 
     let mut category_ids = HashMap::new();
@@ -3591,6 +3666,7 @@ mod tests {
             "CREATE TABLE reading_artifacts (id TEXT PRIMARY KEY, type TEXT NOT NULL, title TEXT NOT NULL, content TEXT NOT NULL, structured_content TEXT, source_file_path TEXT, source_file_name TEXT, source_content_hash TEXT, source_heading_path TEXT, source_start_line INTEGER, source_end_line INTEGER, source_quote TEXT, source_message_id TEXT, source_scope TEXT, status TEXT NOT NULL DEFAULT 'active', created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)",
             "CREATE TABLE reading_reminders (id TEXT PRIMARY KEY, title TEXT NOT NULL, description TEXT, due_at_utc INTEGER NOT NULL, created_timezone TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', source_artifact_id TEXT, source_file_path TEXT, source_message_id TEXT, notification_id INTEGER, error_code TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)",
             "CREATE TABLE reading_marks (id TEXT PRIMARY KEY, document_id TEXT NOT NULL, document_path TEXT NOT NULL, type TEXT NOT NULL, start_block_id TEXT NOT NULL, start_block_offset INTEGER NOT NULL, end_block_id TEXT NOT NULL, end_block_offset INTEGER NOT NULL, start_offset INTEGER NOT NULL, end_offset INTEGER NOT NULL, quote TEXT NOT NULL, context_before TEXT NOT NULL, context_after TEXT NOT NULL, color TEXT NOT NULL, note TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, note_created_at INTEGER)",
+            "CREATE TABLE reading_mark_events (mark_id TEXT NOT NULL REFERENCES reading_marks(id) ON DELETE CASCADE, edited_at INTEGER NOT NULL, PRIMARY KEY(mark_id, edited_at))",
             "CREATE TABLE reading_artifact_categories (id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE)",
             "CREATE TABLE reading_artifact_organization (artifact_key TEXT PRIMARY KEY, favorite INTEGER NOT NULL DEFAULT 0, category_ids TEXT NOT NULL DEFAULT '[]')",
         ] {
@@ -5531,10 +5607,8 @@ mod tests {
         assert_eq!(notification_id, 42);
     }
 
-    #[tokio::test]
-    async fn reading_mark_upsert_and_backup_round_trip() {
-        let pool = test_pool().await;
-        let mark = ReadingMarkInput {
+    fn sample_reading_mark() -> ReadingMarkInput {
+        ReadingMarkInput {
             id: "mark-1".into(),
             document_id: "path:c:/anonymous/note.md".into(),
             document_path: "C:/anonymous/note.md".into(),
@@ -5555,25 +5629,128 @@ mod tests {
             color: "pink".into(),
             note: Some("我的批注".into()),
             note_created_at: None,
+            note_edit_times: None,
             created_at: 1,
             updated_at: 2,
-        };
+        }
+    }
+
+    #[tokio::test]
+    async fn reading_mark_backup_isolates_recreated_notes_in_both_orders() {
+        let mut legacy = backup_with_messages(&[]);
+        legacy.reading_marks.push(ReadingMarkInput {
+            created_at: 1_700_000_000,
+            note_edit_times: Some(vec![1_700_000_001_000]),
+            ..sample_reading_mark()
+        });
+        let mut recreated = legacy.clone();
+        recreated.reading_marks[0].created_at = 1_700_000_000_000;
+        recreated.reading_marks[0].note_created_at = Some(1_700_000_002);
+        for known_edits in [None, Some(vec![1_700_000_003_000])] {
+            recreated.reading_marks[0].note_edit_times = known_edits.clone();
+            for (first, second) in [(&legacy, &recreated), (&recreated, &legacy)] {
+                let pool = test_pool().await;
+                run_import_backup(&pool, first.clone()).await.unwrap();
+                run_import_backup(&pool, second.clone()).await.unwrap();
+                let restored = read_reading_mark(&pool, "mark-1").await.unwrap().unwrap();
+                assert_eq!(restored.note_created_at, Some(1_700_000_002));
+                let times = sqlx::query_scalar::<_, i64>(
+                    "SELECT edited_at FROM reading_mark_events ORDER BY edited_at",
+                )
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+                assert_eq!(times, known_edits.clone().unwrap_or_default());
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn reading_mark_upsert_and_backup_round_trip() {
+        let pool = test_pool().await;
+        let mark = sample_reading_mark();
         let inserted = upsert_reading_mark_row(&pool, mark.clone()).await.unwrap();
         assert_eq!(inserted.id, "mark-1");
         assert_eq!(inserted.anchor.quote, "匿名引用");
+        sqlx::query("UPDATE reading_marks SET note=char(12288,10,65279), note_created_at=NULL")
+            .execute(&pool)
+            .await
+            .unwrap();
         let updated = upsert_reading_mark_row(
             &pool,
             ReadingMarkInput {
                 note: Some("更新".into()),
                 color: "blue".into(),
-                ..mark
+                ..mark.clone()
             },
         )
         .await
         .unwrap();
         assert_eq!(updated.anchor.quote, "匿名引用");
         assert_eq!(updated.color, "blue");
+        assert_eq!(updated.note_created_at, Some(updated.updated_at));
         assert_eq!(updated.created_at, inserted.created_at);
+        let mut backup = backup_with_messages(&[]);
+        backup.reading_marks.push(ReadingMarkInput {
+            note_created_at: Some(10),
+            note_edit_times: Some(vec![20, 30]),
+            ..mark
+        });
+        run_import_backup(&pool, backup.clone()).await.unwrap();
+        backup.reading_marks[0].note_edit_times = None;
+        backup.reading_marks[0].note_created_at = None;
+        run_import_backup(&pool, backup.clone()).await.unwrap();
+        let restored = read_reading_mark(&pool, "mark-1").await.unwrap().unwrap();
+        assert_eq!(restored.note_created_at, Some(10));
+        assert_eq!(restored.note_updated_at, Some(30));
+        backup.reading_marks[0].note_edit_times = Some(vec![40, -1]);
+        assert!(run_import_backup(&pool, backup.clone()).await.is_err());
+        let times = sqlx::query_scalar::<_, i64>(
+            "SELECT edited_at FROM reading_mark_events ORDER BY edited_at",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(times, [20, 30]);
+        // A legacy row and its exported backup represent the same instant.
+        let mut legacy = backup.clone();
+        sqlx::query("UPDATE reading_marks SET created_at=1700000000 WHERE id='mark-1'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        legacy.reading_marks[0].created_at = 1_700_000_000_000;
+        legacy.reading_marks[0].note_edit_times = None;
+        run_import_backup(&pool, legacy.clone()).await.unwrap();
+        let times = sqlx::query_scalar::<_, i64>(
+            "SELECT edited_at FROM reading_mark_events ORDER BY edited_at",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(times, [20, 30]);
+        backup.reading_marks[0].created_at = legacy.reading_marks[0].created_at;
+        // Same text on the same highlight, but recreated after clearing.
+        backup.reading_marks[0].note_created_at = Some(50);
+        backup.reading_marks[0].note_edit_times = Some(vec![60]);
+        run_import_backup(&pool, backup.clone()).await.unwrap();
+        let times = sqlx::query_scalar::<_, i64>("SELECT edited_at FROM reading_mark_events")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+        assert_eq!(times, [60]);
+        let mut special = backup.clone();
+        special.reading_marks[0].note = Some("\u{85}".into());
+        run_import_backup(&pool, special.clone()).await.unwrap();
+        special.reading_marks[0].note = Some("\u{feff}\t\u{3000}".into());
+        assert!(run_import_backup(&pool, special).await.is_err());
+        let restored = read_reading_mark(&pool, "mark-1").await.unwrap().unwrap();
+        assert_eq!(restored.note.as_deref(), Some("\u{85}"));
+        assert_eq!(restored.note_updated_at, Some(60));
+        backup.reading_marks[0].note_edit_times = None;
+        backup.reading_marks[0].note = Some("另一条内容".into());
+        run_import_backup(&pool, backup).await.unwrap();
+        let replaced = read_reading_mark(&pool, "mark-1").await.unwrap().unwrap();
+        assert_eq!(replaced.note_updated_at, None);
         sqlx::query("DELETE FROM reading_marks WHERE id = 'mark-1'")
             .execute(&pool)
             .await

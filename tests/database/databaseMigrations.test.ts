@@ -128,6 +128,50 @@ describe('database schema versioning', () => {
     expect(database.userVersion).toBe(0)
   })
 
+  it('replaces v6 triggers and treats Unicode whitespace as empty', async () => {
+    const db = new DatabaseSync(':memory:')
+    try {
+      db.exec(`PRAGMA user_version=6;
+        CREATE TABLE reading_marks(id TEXT PRIMARY KEY, note TEXT, updated_at INTEGER);
+        CREATE TABLE reading_mark_events(mark_id TEXT, edited_at INTEGER, PRIMARY KEY(mark_id, edited_at));
+        CREATE TRIGGER reading_mark_note_edit AFTER UPDATE ON reading_marks BEGIN SELECT 1; END;
+        CREATE TRIGGER reading_mark_note_clear AFTER UPDATE ON reading_marks BEGIN SELECT 1; END;
+        INSERT INTO reading_marks VALUES ('m',char(12288,10,9,65279),1);`)
+      await initializeDatabaseSchema({
+        select: async <T>(sql: string) => db.prepare(sql).all() as T[],
+        execute: async (sql: string) => { db.exec(sql); return { rowsAffected: 0 } },
+      })
+      const events = db.prepare('SELECT edited_at FROM reading_mark_events')
+      db.exec("UPDATE reading_marks SET note='first',updated_at=2")
+      db.exec("UPDATE reading_marks SET note=char(9)||'first',updated_at=3")
+      expect(events.all()).toEqual([])
+      db.exec("UPDATE reading_marks SET note='second',updated_at=4")
+      expect(events.all()).toEqual([{ edited_at: 4 }])
+      db.exec('UPDATE reading_marks SET note=char(12288,10,9,65279),updated_at=5')
+      expect(events.all()).toEqual([])
+    } finally { db.close() }
+  })
+
+  it('upgrades v5 without synthesizing edits and commits edits with the mark', async () => {
+    const db = new DatabaseSync(':memory:')
+    try {
+      db.exec(`PRAGMA user_version=5;
+        CREATE TABLE reading_marks(id TEXT PRIMARY KEY, created_at INTEGER, updated_at INTEGER, note TEXT, note_created_at INTEGER);
+        CREATE TABLE chat_messages(id TEXT PRIMARY KEY,created_at INTEGER);
+        CREATE TABLE reading_artifacts(id TEXT PRIMARY KEY,created_at INTEGER);
+        INSERT INTO reading_marks VALUES ('m',1,2,'old',NULL);`)
+      await initializeDatabaseSchema({
+        select: async <T>(sql: string) => db.prepare(sql).all() as T[],
+        execute: async (sql: string) => { db.exec(sql); return { rowsAffected: 0 } },
+      })
+      expect(db.prepare('SELECT * FROM reading_mark_events').all()).toEqual([])
+      db.exec("UPDATE reading_marks SET note='changed',updated_at=3")
+      expect(db.prepare('SELECT * FROM reading_mark_events').all()).toEqual([{mark_id:'m',edited_at:3}])
+      expect(() => db.exec("UPDATE reading_marks SET note='bad',updated_at=0")).toThrow()
+      expect(db.prepare('SELECT note FROM reading_marks').get()?.note).toBe('changed')
+    } finally { db.close() }
+  })
+
   it('preserves v4 notes when retrying a partially completed SQLite upgrade', async () => {
     const db = new DatabaseSync(':memory:')
     try {

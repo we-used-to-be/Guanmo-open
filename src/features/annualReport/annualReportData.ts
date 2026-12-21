@@ -1,3 +1,4 @@
+import { hasNote } from '@/services/database/markTime'
 import { isTauri } from '@/hooks/useTauri'
 import { getDatabase, isDatabaseReady } from '@/services/database/db'
 import { annualReportPeriod } from './reportPeriod'
@@ -11,7 +12,9 @@ export interface AnnualReport {
   usage: { seconds: number; days: number; months: (number | null)[] } | null
   chat: { messages: number; conversations: number; months: (number | null)[] } | null
   marks: number | null
+  annotatedMarks: number
   annotations: number | null
+  priorMarkNotes: number
   artifacts: Partial<Record<ArtifactType, number>> | null
 }
 
@@ -48,10 +51,10 @@ export const ANNUAL_REPORT_SQL = `
   UNION ALL
   SELECT 'sessions', 0, COUNT(DISTINCT session_id), 0 FROM user_messages
   UNION ALL
-  SELECT 'marks', 0, COUNT(*), 0 FROM reading_marks WHERE ${within(created)}
+  SELECT 'marks', ${hasNote} AS bucket, COUNT(*), 0 FROM reading_marks WHERE ${within(created)} GROUP BY bucket
   UNION ALL
-  SELECT 'annotations', 0, COUNT(*), 0 FROM reading_marks
-    WHERE NULLIF(trim(note), '') IS NOT NULL AND ${within(noteCreated)}
+  SELECT 'annotations', (${created}) < $3 AS bucket, COUNT(*), 0 FROM reading_marks
+    WHERE ${hasNote} AND ${within(noteCreated)} GROUP BY bucket
   UNION ALL
   SELECT type, 0, COUNT(*), 0 FROM reading_artifacts WHERE ${within(created)} GROUP BY type
 `
@@ -68,7 +71,7 @@ export async function loadAnnualReport(year: number, now = new Date()): Promise<
   ])
   const result: AnnualReport = {
     year, throughDate: period.throughDate, closedYear: period.closedYear,
-    usage: null, chat: null, marks: null, annotations: null, artifacts: null,
+    usage: null, chat: null, marks: null, annotatedMarks: 0, annotations: null, priorMarkNotes: 0, artifacts: null,
   }
   const monthSeconds = months()
   const monthMessages = months()
@@ -83,9 +86,13 @@ export async function loadAnnualReport(year: number, now = new Date()): Promise<
     } else if (row.kind === 'messages' && monthIndex(row.bucket)) {
       monthMessages[row.bucket - 1] = row.value; messages += row.value
     } else if (row.kind === 'sessions') conversations = row.value
-    else if (row.kind === 'marks') result.marks = row.value
-    else if (row.kind === 'annotations') result.annotations = row.value
-    else if ((ARTIFACT_TYPES as readonly string[]).includes(row.kind)) {
+    else if (row.kind === 'marks') {
+      result.marks = (result.marks ?? 0) + row.value
+      if (row.bucket === 1) result.annotatedMarks = row.value
+    } else if (row.kind === 'annotations') {
+      result.annotations = (result.annotations ?? 0) + row.value
+      if (row.bucket === 1) result.priorMarkNotes = row.value
+    } else if ((ARTIFACT_TYPES as readonly string[]).includes(row.kind)) {
       const artifacts = result.artifacts ?? (result.artifacts = {})
       artifacts[row.kind as ArtifactType] = row.value
     }
@@ -108,7 +115,7 @@ export async function claimAnnualReportInvite(year: number, now: Date): Promise<
         EXISTS (SELECT 1 FROM usage_daily WHERE date >= $1 AND date < $2 AND foreground_seconds > 0)
         OR EXISTS (SELECT 1 FROM chat_messages WHERE role = 'user' AND ${within(created)})
         OR EXISTS (SELECT 1 FROM reading_marks WHERE ${within(created)})
-        OR EXISTS (SELECT 1 FROM reading_marks WHERE NULLIF(trim(note), '') IS NOT NULL AND ${within(noteCreated)})
+        OR EXISTS (SELECT 1 FROM reading_marks WHERE ${hasNote} AND ${within(noteCreated)})
         OR EXISTS (SELECT 1 FROM reading_artifacts WHERE ${within(created)})
       )
   `, [period.startDate, period.usageEndDate, period.startMs, period.endMs, `annual-report:invite:v1:${year}`])

@@ -87,7 +87,7 @@ describe('成果卡片虚拟卸载与正文隔离', () => {
     mocks.page.mockResolvedValue({ marks, artifacts: [], total: 60, hasMore: false })
     render(<ReadingArtifactCenter onOpenAiSource={vi.fn()} />)
     const first = (await screen.findByText('批注 0')).closest('article')!
-    fireEvent.click(within(first).getByRole('button', { name: '展开全文' }))
+    fireEvent.click(await within(first).findByRole('button', { name: '展开全文' }))
     fireEvent.click(within(first).getByRole('button', { name: '编辑批注' }))
     fireEvent.change(within(first).getByRole('textbox'), { target: { value: '未保存的匿名草稿' } })
     const second = screen.getByText('批注 1').closest('article')!

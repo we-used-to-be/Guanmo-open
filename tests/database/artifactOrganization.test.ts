@@ -32,6 +32,79 @@ afterEach(() => sqlite.close())
 
 const options = { view: 'recent' as const, types: ['summary', 'highlight'], limit: 40, offset: 0 }
 describe('阅读成果收藏与分类 SQLite 查询', () => {
+  it('按来源跨页时仅引用的成果与直接来源使用同一行号排序', async () => {
+    const documentPath = 'C:/anonymous/note.md'
+    const references = [{ kind: 'local', filePath: documentPath, fileName: 'note.md', startLine: 5, endLine: 5 }]
+    sqlite.prepare("UPDATE reading_artifacts SET source_file_path=NULL, structured_content=?, created_at=1600000000000 WHERE id='a0'")
+      .run(JSON.stringify({ references }))
+    sqlite.exec("UPDATE reading_artifacts SET source_start_line=5, source_end_line=5, created_at=1700000000 WHERE id='a1'")
+    for (const offset of [0, 1]) {
+      const page = await loadReadingArtifactCenterItemsPage({
+        ...options, view: 'detail', documentPath, categoryId: 'c2', sort: 'source', limit: 1, offset,
+      })
+      expect(page.artifacts.map(item => item.id)).toEqual([offset === 0 ? 'a0' : 'a1'])
+      expect(page.hasMore).toBe(offset === 0)
+    }
+  })
+
+  it.each(['time', 'source'] as const)('AI 成果混合秒和毫秒时按 %s 稳定分页', async (sort) => {
+    sqlite.exec(`
+      UPDATE reading_artifacts SET created_at=1700000000 WHERE id='a0';
+      UPDATE reading_artifacts SET created_at=1600000000000 WHERE id='a1';
+    `)
+    const ids = []
+    for (const offset of [0, 1]) {
+      const page = await loadReadingArtifactCenterItemsPage({ ...options, categoryId: 'c2', sort, offset, limit: 1 })
+      ids.push(...page.artifacts.map(item => item.id))
+    }
+    expect(ids).toEqual(sort === 'time' ? ['a0', 'a1'] : ['a1', 'a0'])
+  })
+
+  it('文档汇总在取最大值前统一直接来源、引用和独立成果的时间单位', async () => {
+    sqlite.exec(`
+      UPDATE reading_artifacts SET created_at=1700000000 WHERE id='a0';
+      UPDATE reading_artifacts SET created_at=1600000000000 WHERE id='a1';
+      UPDATE reading_artifacts SET source_file_path=NULL, created_at=1650000000 WHERE id='a2';
+    `)
+    const references = [{ kind: 'local', filePath: 'C:/anonymous/ref.md', fileName: 'ref.md', startLine: 1, endLine: 1 }]
+    sqlite.prepare("UPDATE reading_artifacts SET structured_content=? WHERE id='a0'").run(JSON.stringify({ references }))
+    const { documents } = await loadReadingArtifactDocumentSummariesPage(options)
+    expect(documents.map(doc => [doc.documentId, doc.latestCreatedAt])).toEqual([
+      ['c:/anonymous/note.md', 1700000000000],
+      ['c:/anonymous/ref.md', 1700000000000],
+      ['__independent__', 1650000000000],
+    ])
+  })
+
+  it('相同时间的批注和 AI 成果跨页不重复也不遗漏', async () => {
+    sqlite.exec(`
+      UPDATE reading_marks SET note='first', note_created_at=1700000000000;
+      INSERT INTO reading_marks(id,document_id,document_path,type,start_block_id,start_block_offset,end_block_id,end_block_offset,start_offset,end_offset,quote,color,note,created_at,updated_at,note_created_at)
+      SELECT 'M2',document_id,document_path,type,start_block_id,0,end_block_id,1,0,1,quote,color,'second',101,101,note_created_at FROM reading_marks;
+      UPDATE reading_artifacts SET created_at=1700000000000 WHERE id IN ('a0','a1');
+    `)
+    const ids = []
+    for (let offset = 0; offset < 4; offset++) {
+      const page = await loadReadingArtifactCenterItemsPage({ ...options, types: ['annotation', 'summary'], offset, limit: 1 })
+      ids.push(...page.artifacts.map(a => a.id), ...page.marks.map(m => m.id))
+    }
+    expect(ids).toEqual(['a0', 'a1', 'M2', 'm1'])
+  })
+
+  it('按批注首次添加时间分页、合并与汇总，后续编辑不改变排序', async () => {
+    sqlite.exec(`
+      UPDATE reading_marks SET note='first', note_created_at=1700000000 WHERE id='m1';
+      INSERT INTO reading_marks(id,document_id,document_path,type,start_block_id,start_block_offset,end_block_id,end_block_offset,start_offset,end_offset,quote,color,note,created_at,updated_at)
+      SELECT 'm2',document_id,document_path,type,start_block_id,0,end_block_id,1,0,1,quote,color,'legacy',1600000000000,1800000000000 FROM reading_marks;
+      INSERT INTO reading_mark_events VALUES ('m2',1800000000000);
+    `)
+    const page = { ...options, types: ['annotation'], limit: 1 }
+    expect((await loadReadingArtifactCenterItemsPage(page)).marks[0].id).toBe('m1')
+    const older = await loadReadingArtifactCenterItemsPage({ ...page, offset: 1 })
+    expect(older.marks[0]).toMatchObject({ id: 'm2', noteUpdatedAt: 1800000000000 })
+    const summaries = await loadReadingArtifactDocumentSummariesPage(page)
+    expect(summaries.documents[0].latestCreatedAt).toBe(1700000000000)
+  })
   it('批量重关联按完整旧路径查询全部成果，覆盖选区并排除仅文件名和失效投影', async () => {
     const selection = { title: '选区', text: '匿名', filePath: 'C:/anonymous/note.md', startLine: 1, endLine: 1, truncated: false, previewOnly: false }
     sqlite.prepare("UPDATE reading_artifacts SET source_file_path=NULL, structured_content=? WHERE id='a0'").run(JSON.stringify({ originalSelections: [selection] }))

@@ -62,10 +62,22 @@ describe('annual local reports on real SQLite with synthetic records', () => {
     expect(report.usage).toEqual({ seconds: 140, days: 3, months: [90,null,null,null,null,null,null,null,null,null,null,50] })
     expect(report.chat).toEqual({ messages: 3, conversations: 2, months: [1,null,null,null,2,null,null,null,null,null,null,null] })
     expect(report.marks).toBe(3)
+    expect(report.annotatedMarks).toBe(2)
+    expect(report.priorMarkNotes).toBe(1)
     expect(report.annotations).toBe(2)
     expect(report.artifacts).toEqual({ summary: 1 })
     expect(report.throughDate).toBe('2026-12-31')
     expect(JSON.stringify(report)).not.toMatch(/SECRET|LOCAL_PATH/)
+  })
+
+  it('splits retained marks by note content even without legacy timestamps', async () => {
+    addMark('legacy', ms(2026), null, 'note')
+    sqlite.prepare('INSERT INTO reading_mark_events VALUES (?, ?), (?, ?)').run('legacy',ms(2026,3),'legacy',ms(2026,5))
+    addMark('blank', ms(2026), null, '　\n\t')
+    addMark('new', ms(2026), ms(2026), 'note')
+    expect(await loadAnnualReport(2026, current)).toMatchObject({
+      marks: 3, annotatedMarks: 2, annotations: 1, priorMarkNotes: 0,
+    })
   })
 
   it('never invents zero for missing sections, and ignores future records in current annual report', async () => {

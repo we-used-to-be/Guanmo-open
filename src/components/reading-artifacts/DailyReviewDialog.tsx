@@ -684,9 +684,9 @@ export function DailyReviewDialog({ onClose }: { onClose: () => void }) {
                     <h3 className="font-semibold">阅读成果 · 已选 {selectedCount}/{items.length} 项</h3>
                     <button className={buttonClass} type="button" onClick={() => selectSources(items.map(item => item.id), !all)}>{all ? '取消全选' : '全选'}</button>
                   </div>
-                    {items.map(item => <ReviewMaterialItem key={item.id} title={`${KIND[item.kind]} ${Array.from(item.text.trim()).slice(0, 36).join('')}`} checked={sourceSelected.has(item.id)}
+                    {items.map(item => <ReviewMaterialItem key={item.id} title={`${item.kind === 'annotation' ? item.title : KIND[item.kind]} ${Array.from(item.text.trim()).slice(0, 36).join('')}`} checked={sourceSelected.has(item.id)}
                       onChange={checked => selectSources([item.id], checked)}
-                      label={<>{KIND[item.kind]} · {item.text.trim().slice(0, 28)}{item.text.trim().length > 28 ? '…' : ''}{item.sourceLabel ? ` · ${item.sourceLabel}` : ''}{item.createdAt ? ` · ${when(item.createdAt)}` : ''}</>}>
+                      label={<>{item.kind === 'annotation' ? item.title : KIND[item.kind]} · {item.text.trim().slice(0, 28)}{item.text.trim().length > 28 ? '…' : ''}{item.sourceLabel ? ` · ${item.sourceLabel}` : ''}{item.createdAt ? ` · ${when(item.createdAt)}` : ''}</>}>
                         <MaterialPreview text={item.text} limit={800} />
                     </ReviewMaterialItem>)}
                 </section>

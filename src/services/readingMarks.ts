@@ -26,6 +26,7 @@ export interface ReadingMark {
   color: ReadingMarkColor
   note?: string
   noteCreatedAt?: number
+  noteUpdatedAt?: number
   createdAt: number
   updatedAt: number
 }
@@ -167,6 +168,8 @@ export function decodeReadingMarkRow(row: ReadingMarkRow | Record<string, any>):
     note,
     ...(typeof (raw.note_created_at ?? raw.noteCreatedAt) === 'number'
       ? { noteCreatedAt: timestamp(raw.note_created_at ?? raw.noteCreatedAt) } : {}),
+    ...(Number.isSafeInteger(raw.note_updated_at ?? raw.noteUpdatedAt)
+      ? { noteUpdatedAt: raw.note_updated_at ?? raw.noteUpdatedAt } : {}),
     createdAt: timestamp(raw.created_at ?? raw.createdAt),
     updatedAt: timestamp(raw.updated_at ?? raw.updatedAt),
   }

@@ -42,11 +42,17 @@ function reportCards(data: AnnualReport): Card[] {
   }
   if (data.marks !== null) {
     cards.push({ tone: 'marks', title: '在这里停一停', value: data.marks, unit: '处',
-      caption: '这一年留下的原文标记', deck: '在字里行间，给重读的自己留一盏灯。',
-      detail: data.annotations === null ? undefined : <Numbers items={[{ label: '本年新增批注', value: data.annotations, unit: '条' }]} /> })
+      caption: '本年创建的原文标记 · 按当前内容分类', deck: '在字里行间，给重读的自己留一盏灯。',
+      detail: <>
+        <Numbers items={[
+          { label: '高亮', value: data.marks - data.annotatedMarks, unit: '处' },
+          { label: '批注', value: data.annotatedMarks, unit: '处' },
+        ]} />
+        {data.priorMarkNotes > 0 && <p className="caption">另有 {number.format(data.priorMarkNotes)} 处往年标记在本年添加了批注</p>}
+      </> })
     highlights.push({ label: '原文标记', value: data.marks, unit: '处' })
   } else if (data.annotations !== null) {
-    cards.push({ tone: 'marks', title: '写在页边的话', value: data.annotations, unit: '条', caption: '这一年留下的批注', deck: '多年后重读，或许最想念的，是页边那个和作者搭话的自己。' })
+    cards.push({ tone: 'marks', title: '写在页边的话', value: data.annotations, unit: '条', caption: '本年为往年标记添加的批注', deck: '多年后重读，或许最想念的，是页边那个和作者搭话的自己。' })
     highlights.push({ label: '批注', value: data.annotations, unit: '条' })
   }
   if (data.artifacts) {

@@ -13,7 +13,7 @@ import {
   buildMemoryQuery,
   type MemoryQueryFilters,
 } from './memoryQuery'
-import type { ReadingMark } from '@/services/readingMarks'
+import type { BackupReadingMark } from './readingMarks'
 import { loadArtifactOrganization, type ArtifactCategory, type ArtifactOrganization } from './artifactOrganization'
 
 interface DocumentRow {
@@ -87,7 +87,7 @@ export interface BackupPayload {
   memories: Memory[]
   artifacts: ReadingArtifactBackupEntry[]
   readingReminders: ReadingReminderBackupEntry[]
-  readingMarks?: ReadingMark[]
+  readingMarks?: BackupReadingMark[]
   artifactCategories?: ArtifactCategory[]
   artifactOrganization?: ArtifactOrganization[]
   note: string

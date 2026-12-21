@@ -897,7 +897,7 @@ export function AppLayout({ databaseReady }: AppLayoutProps) {
         open={settingsOpen}
         width={860}
         className={`gm-settings-modal ${customCursorEnabled ? '' : 'gm-system-cursor'}`}
-        maskClassName={`gm-settings-mask gm-main-settings-mask ${customCursorEnabled ? '' : 'gm-system-cursor'}`}
+        maskClassName={`gm-settings-mask ${customCursorEnabled ? '' : 'gm-system-cursor'}`}
         onClose={() => setSettingsOpen(false)}
         footer={null}
         typewriter={false}

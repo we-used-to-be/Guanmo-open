@@ -3,9 +3,8 @@
   max-width:none; max-height:none; font-size:14px;
 }
 .ar-dialog[open] { display:grid; grid-template-columns:minmax(0,1fr); place-items:center }
-.ar-dialog::backdrop { background:transparent; backdrop-filter:blur(12px) }
-/* Keep the settings DOM mounted so the tab, scroll position and focus survive. */
-body:has(.ar-dialog[open]) .gm-main-settings-mask { opacity:0!important }
+.ar-dialog.gm-settings-mask { backdrop-filter:blur(12px) }
+.ar-dialog::backdrop { background:transparent }
 .ar-dialog .gm-settings-modal { position:relative; width:min(860px,100%); min-width:0 }
 .ar-dialog .gm-settings-modal > .shell {
   padding:0!important; overflow:hidden; border:0; max-height:calc(100dvh - 96px);
@@ -16,7 +15,7 @@ body:has(.ar-dialog[open]) .gm-main-settings-mask { opacity:0!important }
   position:relative; overflow:auto; max-height:calc(100dvh - 96px);
   background:#0c0b12; color:#fff6e2; touch-action:pan-y pinch-zoom;
 }
-.ar-dialog .annual-status { display:grid; place-content:center; text-align:center; gap:12px; min-height:300px; padding:20px }
+.ar-dialog .annual-status { display:grid; place-content:center; text-align:center; gap:12px; min-height:min(clamp(540px,72vh,600px),calc(100dvh - 96px)); padding:20px }
 .ar-dialog .stage { position:relative; display:grid; overflow:clip }
 .ar-dialog .scene {
   --tint:#f1cd93; --ice:#d4c7ff; --tint-rgb:121,92,183;
@@ -211,7 +210,7 @@ body:has(.ar-dialog[open]) .gm-main-settings-mask { opacity:0!important }
 .ar-dialog [data-phase=returning] .story { animation:ar-unfold .85s reverse both }
 .ar-dialog [data-phase=returning] .flap { animation:ar-fold .85s both }
 .ar-dialog [data-phase=returning] .unseal { display:none }
-.ar-dialog .gm-settings-modal:has([data-phase=returning]) { animation:ar-away .38s .76s both }
+.ar-dialog .gm-settings-modal:has([data-phase=returning]) { animation:ar-away .26s .74s both }
 .ar-dialog .letter:not([data-phase=reading]) .story { pointer-events:none }
 @keyframes ar-release {
   from { translate:0 0 }

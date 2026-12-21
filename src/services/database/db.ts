@@ -12,6 +12,8 @@ import {
   DB_MIGRATIONS,
   DB_NAME,
   REVIEW_DATE_INDEXES,
+  MARK_EDIT_SCHEMA,
+  MARK_EDIT_TRIGGERS,
   DB_POST_MIGRATION_STATEMENTS,
   DB_SCHEMA,
   splitDatabaseSchemaStatements,
@@ -65,12 +67,21 @@ export async function initializeDatabaseSchema(database: SchemaDatabase): Promis
   }
   if (version === CURRENT_DB_SCHEMA_VERSION) return
 
-  // v4 → v5 is strictly additive; do not rebuild FTS or touch historical marks.
-  if (version === 4) {
+  // v6 installed space-only trim triggers. Retry safely if replacement was interrupted.
+  if (version === 6) {
+    await database.execute('DROP TRIGGER IF EXISTS reading_mark_note_edit')
+    await database.execute('DROP TRIGGER IF EXISTS reading_mark_note_clear')
+    for (const sql of MARK_EDIT_TRIGGERS) await database.execute(sql)
+    await database.execute(`PRAGMA user_version = ${CURRENT_DB_SCHEMA_VERSION}`)
+    return
+  }
+
+  // v4/v5 → v7 is strictly additive; do not rebuild FTS or touch historical marks.
+  if (version === 4 || version === 5) {
     if (!await hasColumn(database, 'reading_marks', 'note_created_at')) {
       await database.execute('ALTER TABLE reading_marks ADD COLUMN note_created_at INTEGER')
     }
-    for (const sql of REVIEW_DATE_INDEXES) await database.execute(sql)
+    for (const sql of [...REVIEW_DATE_INDEXES, ...MARK_EDIT_SCHEMA, ...MARK_EDIT_TRIGGERS]) await database.execute(sql)
     await database.execute(`PRAGMA user_version = ${CURRENT_DB_SCHEMA_VERSION}`)
     return
   }

@@ -1,10 +1,16 @@
 import { getDatabase, isDatabaseReady } from './db'
 import type { ReadingMark } from '@/services/readingMarks'
 
-export async function loadAllReadingMarksForBackup(): Promise<ReadingMark[]> {
+export type BackupReadingMark = ReadingMark & { noteEditTimes?: number[] }
+
+export async function loadAllReadingMarksForBackup(): Promise<BackupReadingMark[]> {
   if (!isDatabaseReady()) return []
-  const rows = await getDatabase().select<any>('SELECT * FROM reading_marks ORDER BY created_at ASC')
+  const rows = await getDatabase().select<any>(`
+    SELECT *, (SELECT json_group_array(edited_at) FROM reading_mark_events
+      WHERE mark_id = reading_marks.id) AS edits
+    FROM reading_marks ORDER BY created_at ASC`)
   return rows.map((row) => ({
+    ...(row.edits && row.edits !== '[]' ? { noteEditTimes: JSON.parse(row.edits) } : {}),
     id: row.id,
     documentId: row.document_id,
     documentPath: row.document_path,

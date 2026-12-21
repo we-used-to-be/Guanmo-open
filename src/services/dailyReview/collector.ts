@@ -1,3 +1,4 @@
+import { hasNote } from '@/services/database/markTime'
 import {bindReviewDocument} from './documentLinks'
 import { FileReadingHistory } from '@/services/fileReadingHistory'
 import { getDatabase, isDatabaseReady } from '@/services/database/db'
@@ -62,11 +63,30 @@ const noteProof = `CASE WHEN length(document_path) <= 4096 AND length(document_i
  json_array(document_id,document_path,start_offset,end_offset,start_block_id,start_block_offset,end_block_id,end_block_offset,
  context_before,context_after, CASE WHEN updated_at > 0 AND updated_at < 1000000000000 THEN updated_at*1000 ELSE updated_at END)
  END AS proof`
+// Keep the indexed creation and edit ranges separate. Group before pagination
+// so a busy mark contributes one current body per selected learning day.
+const noteActivity = `reading_marks JOIN (
+  SELECT mark_id, MAX(activity_ms) AS activity_ms FROM (
+    SELECT id AS mark_id, ${millis('note_created_at')} AS activity_ms FROM reading_marks
+      WHERE ${within('note_created_at')}
+    UNION ALL
+    SELECT id, ${millis('created_at')} FROM reading_marks
+      WHERE note_created_at IS NULL AND ${within('created_at')}
+    UNION ALL
+    SELECT mark_id, edited_at FROM reading_mark_events WHERE edited_at >= $1 AND edited_at < $2
+  ) GROUP BY mark_id
+) AS activity ON activity.mark_id = reading_marks.id`
+const noteTitle = `CASE
+  WHEN ${within('note_created_at')} THEN '新增批注'
+  WHEN note_created_at IS NULL AND ${within('created_at')} THEN '批注（按标记日期）'
+  ELSE '更新批注' END ||
+  CASE WHEN EXISTS (SELECT 1 FROM reading_mark_events WHERE mark_id=reading_marks.id AND edited_at >= $2)
+    THEN '（后来有修改，显示当前内容）' ELSE '' END`
 const specs = [
   ['chat','chat_messages','created_at',chat,"'' AS title, session_id AS session,NULL AS message,role,NULL AS label,NULL AS proof,parent_id AS parent", "role IN ('user','assistant')"],
   ['artifact','reading_artifacts','created_at','content',`title,NULL AS session,source_message_id AS message,NULL AS role,${basename('COALESCE(source_file_name,source_file_path)')} AS label,NULL AS proof`,"status='active'"],
-  ['highlight','reading_marks','created_at','quote',`'高亮' AS title,NULL AS session,NULL AS message,NULL AS role,${basename('document_path')} AS label,${noteProof}`,`NULLIF(trim(note),'') IS NULL OR ${millis('note_created_at')} > ${millis('created_at')}`],
-  ['annotation','reading_marks','note_created_at',"quote || char(10) || '批注：' || note",`'批注' AS title,NULL AS session,NULL AS message,NULL AS role,${basename('document_path')} AS label,${noteProof}`,"NULLIF(trim(note),'') IS NOT NULL"],
+  ['highlight','reading_marks','created_at','quote',`'高亮' AS title,NULL AS session,NULL AS message,NULL AS role,${basename('document_path')} AS label,${noteProof}`,`NOT (${hasNote}) OR ${millis('note_created_at')} >= $2`],
+  ['annotation',noteActivity,'activity_ms',"quote || char(10) || '批注：' || note",`${noteTitle} AS title,NULL AS session,NULL AS message,NULL AS role,${basename('document_path')} AS label,${noteProof}`,hasNote],
 ] as const
 function check(signal?: AbortSignal) {
   if (signal?.aborted) throw new DOMException('已取消', 'AbortError')
