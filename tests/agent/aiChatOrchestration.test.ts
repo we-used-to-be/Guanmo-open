@@ -171,8 +171,10 @@ describe('AI chat orchestration helpers', () => {
       temperature: 0.2,
       onStep,
       streamEnabled: true,
+      proactiveSvg: false,
     })
 
+    expect(built.request.proactiveSvg).toBe(false)
     expect(built.originalRequest).toBe('翻译并替换原文')
     expect(built.request.routingDecision).toBe(routingDecision)
     expect(built.request.candidateToolNames).toEqual(routingDecision.candidateTools)

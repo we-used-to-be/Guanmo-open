@@ -12,7 +12,8 @@ import type { RagSource, TimelineItem, PendingEdit } from '@/stores/chatStore'
 import { canRetrySelectionAnswer, useAiChat } from '@/hooks/useAiChat'
 import { useDebugBridgeCommands } from '@/hooks/useDebugBridgeCommands'
 import { Button } from 'animal-island-ui'
-import ReactMarkdown, { type Components } from 'react-markdown'
+import { AiReplyMarkdown } from '@/components/ai/AiReplyMarkdown'
+import type { Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import remarkMath from 'remark-math'
 import rehypeKatex from 'rehype-katex'
@@ -20,6 +21,7 @@ import { normalizeLatexBlockDelimiters, remarkStandaloneDisplayMath } from '@/se
 import { AssistantVisual } from '@/components/ai/AssistantVisual'
 import type { AssistantReaction } from '@/components/ai/AiSprite'
 import { SmoothStreamingText, StreamingBubbleContent } from '@/components/ai/SmoothStreamingText'
+import { hasMarkdownSyntax, StreamingReplyMarkdown } from '@/components/ai/StreamingReplyMarkdown'
 import { PromptComposer } from '@/components/ai/PromptComposer'
 import { FullscreenPanelNavigation } from './FullscreenPanelNavigation'
 import { ContextMenu, ContextMenuItem } from '@/components/common/ContextMenu'
@@ -641,29 +643,21 @@ export function AiPanel({ fullscreenDragHandleProps, productTourActive = false }
     const container = chatContainerRef.current
     if (!container || typeof ResizeObserver === 'undefined') return
     const composer = container.parentElement?.querySelector<HTMLElement>('[data-ai-prompt-composer]')
-    const preserveReplyHeight = (size?: number) => {
-      if (!streaming || !reply) return
-      const height = size ?? reply.getBoundingClientRect().height
-      if (height > (parseFloat(reply.style.minHeight) || 0)) reply.style.minHeight = `${height}px`
-    }
+    // Observe the natural row height; pinning a streaming peak leaves empty space
+    // when long source, or another pending preview, resolves to a smaller figure.
     const observer = new ResizeObserver((entries) => {
-      const replyEntry = entries.find(entry => entry.target === reply)
-      if (replyEntry) preserveReplyHeight(replyEntry.borderBoxSize?.[0]?.blockSize)
       if (entries.some((entry) => entry.target === container || entry.target === composer)) {
         if (composer) setCompactComposerHeight(composer.getBoundingClientRect().height)
         setChatViewportVersion((version) => version + 1)
       }
-      if (reply && replyEntry) scheduleChatScrollRef.current?.()
+      if (reply && entries.some((entry) => entry.target === reply)) scheduleChatScrollRef.current?.()
     })
     observer.observe(container)
     if (composer) observer.observe(composer)
     const row = lastRowRef.current
     const reply = row && (row.dataset.chatStreaming === 'true' || row.dataset.chatMessageId === streamingMessageIdRef.current)
       ? row : null
-    if (reply) {
-      preserveReplyHeight()
-      observer.observe(reply)
-    }
+    if (reply) observer.observe(reply)
     return () => observer.disconnect()
   }, [fullscreenDragHandleProps, panelView, streaming, visibleMessages.length, latestMessageId, currentSessionId])
 
@@ -875,8 +869,6 @@ export function AiPanel({ fullscreenDragHandleProps, productTourActive = false }
         }
       }, 1000)
     }
-    const previousReply = chatContainerRef.current?.querySelector<HTMLElement>('[data-chat-message-id][style*="min-height"]')
-    if (previousReply) previousReply.style.minHeight = ''
     fullscreenChatScrollAnchor = null
     autoFollowRef.current = true
     streamScrollInterruptedRef.current = false
@@ -2542,6 +2534,8 @@ export const ChatBubble = memo(function ChatBubble({
               <span style={{ animationDelay: '140ms' }} />
               <span style={{ animationDelay: '280ms' }} />
             </div>
+          ) : isLatestAssistant && !retrying && (streaming || finishStream) && hasMarkdownSyntax(content) ? (
+            streaming ? <StreamingReplyMarkdown content={content} Markdown={AssistantMarkdown} animateText={streamingAnimationEnabled} /> : <AssistantMarkdown content={content} />
           ) : isLatestAssistant && !retrying && streamingAnimationEnabled && (streaming || finishStream) ? (
             <SmoothStreamingText content={content} pace={paceStream} finalContent={!streaming ? <AssistantMarkdown content={content} /> : undefined} />
           ) : isUser || (isLast && streaming && !retrying) ? (
@@ -2885,19 +2879,25 @@ const ARTIFACT_MARKDOWN_COMPONENTS: Components = {
 const AssistantMarkdown = memo(function AssistantMarkdown({
   content,
   compact = false,
+  animateText = false,
+  fadeInitial = false,
 }: {
   content: string
   compact?: boolean
+  animateText?: boolean
+  fadeInitial?: boolean
 }) {
   return (
     <div className={`ai-message-content max-w-none min-w-0 overflow-wrap-anywhere [&>*:first-child]:mt-0 [&>*:last-child]:mb-0 ${compact ? 'text-caption text-gm-text-secondary' : ''}`}>
-      <ReactMarkdown
+      <AiReplyMarkdown
         remarkPlugins={ASSISTANT_MARKDOWN_REMARK_PLUGINS}
         rehypePlugins={ASSISTANT_MARKDOWN_REHYPE_PLUGINS}
         components={compact ? ARTIFACT_MARKDOWN_COMPONENTS : ASSISTANT_MARKDOWN_COMPONENTS}
+        animateText={animateText}
+        fadeInitial={fadeInitial}
       >
         {normalizeLatexBlockDelimiters(content)}
-      </ReactMarkdown>
+      </AiReplyMarkdown>
     </div>
   )
 })

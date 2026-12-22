@@ -201,6 +201,14 @@ describe('Agent execution budget', () => {
     expect(result.answer).toBe('基于证据的匿名答案')
   })
 
+  it('关闭主动配图后，模型只在明确要求时绘图', async () => {
+    responseQueue.push([{ content: '匿名回答', done: true }])
+    await runAgent({ query: '解释 TCP 三次握手', proactiveSvg: false })
+    const prompt = streamChat.mock.calls[0][0].messages[0].content
+    expect(prompt).toContain('仅在用户明确要求画图')
+    expect(prompt).not.toContain('默认必须画一张 SVG')
+  })
+
   it('日期查找时将直接证据规则和中间表格一起交给模型', async () => {
     // 验证请求组装，不将模拟答案当作真实模型遵循规则的证据。
     const table = [
@@ -237,6 +245,7 @@ describe('Agent execution budget', () => {
     const systemPrompt = request.messages.find((message) => message.role === 'system')?.content
     expect(systemPrompt).toContain('不得用周目标、概述或验收替代具体条目')
     expect(systemPrompt).toContain('10.11、10/11、10月11日')
+    expect(systemPrompt).toContain('默认必须画一张 SVG 示意图')
     expect(systemPrompt).toContain('保留必做、选做等列的区别')
     const toolMessage = request.messages.find((message) => message.content.startsWith('工具返回结果'))
     expect(toolMessage).toBeDefined()

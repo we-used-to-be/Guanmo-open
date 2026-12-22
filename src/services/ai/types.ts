@@ -33,6 +33,7 @@ export interface AiConfig {
   chatModel: string
   streamEnabled: boolean
   webSearchEnabled: boolean
+  proactiveSvg?: boolean
   customPreferencePrompt: string
   timeout: number
   maxContextLength: number
@@ -318,6 +319,7 @@ export const DEFAULT_AI_CONFIG: AiConfig = {
   apiKey: '',
   chatModel: '',
   streamEnabled: true,
+  proactiveSvg: true,
   webSearchEnabled: false,
   customPreferencePrompt: '',
   timeout: DEFAULT_REQUEST_TIMEOUT_MS,

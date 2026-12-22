@@ -88,6 +88,7 @@ export function buildAgentRunRequest(options: {
   temperature: number
   onStep: (step: AgentStep) => void
   onStreamContent?: (content: string) => void
+  proactiveSvg?: boolean
   customPreferencePrompt?: string
   streamEnabled: boolean
 }): {
@@ -128,6 +129,7 @@ export function buildAgentRunRequest(options: {
       onStreamContent: options.onStreamContent,
       requiredCapabilities: options.routingDecision.required,
       untrustedContext,
+      proactiveSvg: options.proactiveSvg,
       customPreferencePrompt: options.customPreferencePrompt,
       streamEnabled: options.streamEnabled,
       routingDecision: options.routingDecision,

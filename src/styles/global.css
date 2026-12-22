@@ -1147,7 +1147,7 @@ html[data-fullscreen-transition-phase='focusing'] #root {
 }
 
 @keyframes gmStreamingWord {
-  from { opacity: 0.32; }
+  from { opacity: 0.12; }
   to { opacity: 1; }
 }
 
@@ -1316,7 +1316,17 @@ html[data-fullscreen-transition-phase='focusing'] #root {
 
 .gm-streaming-word {
   /* Keep the same wrapping as settled text; avoid per-word blur and relayout. */
-  animation: gmStreamingWord 160ms ease-out backwards;
+  animation: gmStreamingWord 180ms ease-out backwards;
+}
+
+.gm-streaming-prose {
+  animation: gmStreamingProse 180ms ease-out both;
+}
+
+@keyframes gmStreamingProse {
+  0% { opacity: 0; }
+  8% { opacity: 0.12; }
+  100% { opacity: 1; }
 }
 
 .gm-streaming-caret {
@@ -1328,6 +1338,38 @@ html[data-fullscreen-transition-phase='focusing'] #root {
   background: var(--gm-primary);
   vertical-align: -0.12em;
   animation: gmStreamingCaret 1s steps(1, end) infinite;
+}
+
+.gm-streaming-svg-placeholder {
+  position: relative;
+  inline-size: min(100%, 340px);
+  /* Match the 336 × 216 canvas so the dot lattice stays square at any size. */
+  aspect-ratio: 14 / 9;
+  margin: 0.75em auto;
+  overflow: hidden;
+  border-radius: 14px;
+  background: #fdfcff;
+  box-shadow: inset 0 0 0 1px #ede8f6;
+  contain: paint;
+}
+
+.gm-streaming-svg-placeholder > canvas {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  color: #764ded;
+  pointer-events: none;
+}
+
+[data-theme='dark'] .gm-streaming-svg-placeholder {
+  background: #201b29;
+  box-shadow: inset 0 0 0 1px #332a43;
+}
+
+[data-theme='dark'] .gm-streaming-svg-placeholder > canvas {
+  color: #bc9dff;
 }
 
 .gm-typing-loader {
@@ -1349,6 +1391,7 @@ html[data-fullscreen-transition-phase='focusing'] #root {
 @media (prefers-reduced-motion: reduce) {
   .gm-streaming-caret,
   .gm-streaming-word,
+  .gm-streaming-prose,
   .gm-typing-loader span {
     animation: none;
   }

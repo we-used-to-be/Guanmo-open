@@ -229,6 +229,39 @@ describe('AI 面板视图返回', () => {
     expect(scrollTo).not.toHaveBeenCalled()
   })
 
+  it.each([false, true])('图形回复高度收缩后不保留 SVG 源码的空白，结束流也不抢回视口（已上翻：%s）', (readHistory) => {
+    const observe = vi.spyOn(ResizeObserver.prototype, 'observe').mockImplementation(() => {})
+    try {
+      const view = render(<AiPanel />)
+      const reply = view.container.querySelector<HTMLElement>('[data-chat-message-id="assistant-1"]')!
+      const container = reply.closest<HTMLElement>('.gm-ai-chat-viewport')!
+      Object.defineProperty(container, 'clientHeight', { configurable: true, value: 500 })
+      // jsdom has no layout. Supply the content's natural height while honoring an
+      // inline minimum just as a browser would when long source becomes a figure.
+      let naturalHeight = 2400
+      vi.spyOn(reply, 'getBoundingClientRect').mockImplementation(() => {
+        const height = Math.max(naturalHeight, parseFloat(reply.style.minHeight) || 0)
+        return { top: 0, bottom: height, height } as DOMRect
+      })
+      aiChat.streaming = true
+      view.rerender(<AiPanel />)
+      const index = observe.mock.calls.findLastIndex(([target]) => target === reply)
+      const observer = observe.mock.contexts[index] as ResizeObserver & { _cb: ResizeObserverCallback }
+      const notifySize = () => act(() => observer._cb([{ target: reply } as ResizeObserverEntry], observer))
+      notifySize()
+      if (readHistory) fireEvent.wheel(container, { deltaY: -100 })
+      scrollTo.mockClear()
+      naturalHeight = 164
+      notifySize()
+      aiChat.streaming = false
+      view.rerender(<AiPanel />)
+      expect(reply.getBoundingClientRect().height).toBe(naturalHeight)
+      expect(scrollTo).not.toHaveBeenCalled()
+    } finally {
+      observe.mockRestore()
+    }
+  })
+
   it('回复结束后高度继续变化时，仍校正短回复底部', () => {
     vi.stubGlobal('matchMedia', () => ({ matches: true, addListener: vi.fn(), removeListener: vi.fn(), addEventListener: vi.fn(), removeEventListener: vi.fn() }))
     const observe = vi.spyOn(ResizeObserver.prototype, 'observe').mockImplementation(() => {})

@@ -408,6 +408,7 @@ export function useAiChat() {
       }
       const modelMessages = buildMessagesForModel({ history: modelHistory, userMessage: parent,
         supplementalContext: contextParts.join('\n\n'),
+        proactiveSvg: ai.proactiveSvg,
         customPreferencePrompt: ai.customPreferencePrompt })
       modelMessages.splice(modelMessages.length - 1, 0, { role: 'user',
         content: levelTwoResult === undefined
@@ -760,6 +761,7 @@ export function useAiChat() {
             hasRecentEditContext,
             hasPrefetchedMemoryLookup: false,
             signal,
+            proactiveSvg: ai.proactiveSvg,
             customPreferencePrompt: ai.customPreferencePrompt,
             temperature: ai.temperature,
             streamEnabled: ai.streamEnabled,

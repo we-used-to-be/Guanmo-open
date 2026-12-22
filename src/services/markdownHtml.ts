@@ -1,8 +1,10 @@
 import type { Options } from 'react-markdown'
 import type { Element, Root } from 'hast'
 import type { Raw } from 'mdast-util-to-hast'
+import { unified } from 'unified'
 import rehypeRaw from 'rehype-raw'
 import rehypeSanitize, { defaultSchema, type Options as SanitizeSchema } from 'rehype-sanitize'
+import { collectSvgSourceRanges, type SourceRange } from './svgSourceRanges'
 import { processSvgStyleElements } from './svgStyle'
 
 const SAFE_SVG_TAGS = [
@@ -140,53 +142,6 @@ function normalizeSvgFragmentProperties(node: Element): void {
 
 const SVG_REFERENCE_PROPERTIES = ['fill', 'stroke', 'filter', 'clipPath', 'mask', 'markerStart', 'markerMid', 'markerEnd']
 const SVG_EXTERNAL_RESOURCE_PROPERTIES = ['href', 'xLinkHref', 'src', 'srcSet']
-
-interface SourceRange {
-  start: number
-  end: number
-}
-
-function collectSvgSourceRanges(source: string): SourceRange[] {
-  const ranges: SourceRange[] = []
-  const openTags: number[] = []
-  let index = 0
-
-  while (index < source.length) {
-    const start = source.indexOf('<', index)
-    if (start < 0) break
-    if (source.startsWith('<!--', start)) {
-      const commentEnd = source.indexOf('-->', start + 4)
-      index = commentEnd < 0 ? source.length : commentEnd + 3
-      continue
-    }
-
-    let cursor = start + 1
-    let quote: string | null = null
-    while (cursor < source.length) {
-      const char = source[cursor]
-      if (quote) {
-        if (char === quote) quote = null
-      } else if (char === '"' || char === "'") {
-        quote = char
-      } else if (char === '>') {
-        break
-      }
-      cursor += 1
-    }
-    if (cursor >= source.length) break
-
-    const tag = source.slice(start, cursor + 1)
-    if (/^<svg(?:\s|>)/i.test(tag) && !/\/\s*>$/.test(tag)) {
-      openTags.push(start)
-    } else if (/^<\/svg(?:\s|>)/i.test(tag)) {
-      const svgStart = openTags.pop()
-      if (svgStart !== undefined) ranges.push({ start: svgStart, end: cursor + 1 })
-    }
-    index = cursor + 1
-  }
-
-  return ranges
-}
 
 const MARKDOWN_HTML_SANITIZE_SCHEMA: SanitizeSchema = {
   ...defaultSchema,
@@ -433,3 +388,39 @@ export const MARKDOWN_HTML_REHYPE_PLUGINS: NonNullable<Options['rehypePlugins']>
   processSvgStyleElements,
   restoreSanitizedSvgReferences,
 ]
+
+const svgProcessor = unified().use(MARKDOWN_HTML_REHYPE_PLUGINS)
+
+// Parse only complete diagrams in isolation. Other raw HTML stays text in chat.
+export function assistantSvg() {
+  const merge = mergeSplitSvgRawNodes()
+  return (tree: Root, file: { toString(): string }) => {
+    merge(tree, file)
+    function visit(parent: Root | Element) {
+      parent.children.forEach((child, index) => {
+        let source: string
+        if (child.type === 'raw') {
+          source = child.value.trim()
+        } else if (isElement(child) && child.tagName === 'pre') {
+          const code = child.children[0]
+          if (!code || !isElement(code) || code.tagName !== 'code'
+            || String(code.properties.className).toLowerCase() !== 'language-svg') return
+          const text = code.children[0]
+          if (text?.type !== 'text') return
+          source = text.value.trim()
+        } else {
+          if (isElement(child)) visit(child)
+          return
+        }
+        if (!/^<svg[\s>]/i.test(source) || !/<\/svg\s*>$/i.test(source)) return
+        const raw: Raw = { type: 'raw', value: source }
+        const result = svgProcessor.runSync({ type: 'root', children: [raw] } as Root, source) as Root
+        const svg = result.children[0]
+        if (result.children.length !== 1 || !svg || !isElement(svg) || svg.tagName !== 'svg') return
+        svg.properties.style = 'display:block;max-width:100%;height:auto;margin:0.75em auto'
+        parent.children[index] = svg
+      })
+    }
+    visit(tree)
+  }
+}

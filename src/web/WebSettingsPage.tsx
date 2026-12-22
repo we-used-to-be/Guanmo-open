@@ -352,6 +352,9 @@ function WebAiSettings() {
         <SettingSlider label="Temperature" value={ai.temperature} min={0} max={1} step={0.1} onChange={(value) => updateAiConfig({ temperature: value })} />
       </SettingField>
       <SettingField label="流式输出" description="实时显示 AI 回复"><Switch checked={ai.streamEnabled} onChange={(value) => updateAiConfig({ streamEnabled: value })} /></SettingField>
+      <SettingField label="主动使用 SVG 配图" description="解释流程、时序或结构时默认配图。关闭后仅在你要求时绘图。">
+        <Switch checked={ai.proactiveSvg !== false} onChange={(value) => updateAiConfig({ proactiveSvg: value })} />
+      </SettingField>
       <SettingField label="用户偏好提示词">
         <textarea aria-label="用户偏好提示词" value={ai.customPreferencePrompt} onChange={(event) => updateAiConfig({ customPreferencePrompt: event.target.value })} placeholder="例如：回答更简洁；优先用中文。" rows={3} className="w-full resize-y rounded-[var(--gm-radius-control)] border border-gm-border-subtle bg-gm-surface px-3 py-2 text-body text-gm-text placeholder:text-gm-text-tertiary focus:border-gm-primary focus:outline-none" />
       </SettingField>

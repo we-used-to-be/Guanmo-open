@@ -1030,6 +1030,9 @@ function AiSettings({ onOpenKnowledgeManager }: { onOpenKnowledgeManager: () => 
       <SettingField label="联网搜索">
         <Switch checked={ai.webSearchEnabled} onChange={(v) => updateAiConfig({ webSearchEnabled: v })} />
       </SettingField>
+      <SettingField label="主动使用 SVG 配图" description="解释流程、时序或结构时默认配图。关闭后仅在你要求时绘图。">
+        <Switch checked={ai.proactiveSvg !== false} onChange={(value) => updateAiConfig({ proactiveSvg: value })} />
+      </SettingField>
       <SettingField label="用户偏好提示词">
         <textarea
           value={ai.customPreferencePrompt}
@@ -1496,6 +1499,7 @@ function GeneralSettings() {
       baseUrl: '',
       chatModel: '',
       streamEnabled: true,
+      proactiveSvg: true,
       webSearchEnabled: false,
       customPreferencePrompt: '',
       routing: resolveRouterConfig(),

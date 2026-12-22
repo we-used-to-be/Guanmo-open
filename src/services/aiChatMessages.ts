@@ -91,6 +91,7 @@ export function buildMessagesForModel(options: {
   history: ChatMessage[]
   userMessage: ChatMessage
   supplementalContext?: string
+  proactiveSvg?: boolean
   customPreferencePrompt?: string
   answerMode?: AiAnswerMode
 }): ChatMessage[] {
@@ -112,7 +113,7 @@ export function buildMessagesForModel(options: {
   markCurrentTurnStart(turnInstruction || contextMessage || latestUserMessage)
 
   return [
-    ...buildSystemMessages(),
+    ...buildSystemMessages(options.proactiveSvg),
     ...options.history,
     ...(turnInstruction ? [turnInstruction] : []),
     ...(contextMessage ? [contextMessage] : []),

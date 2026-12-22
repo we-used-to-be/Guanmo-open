@@ -116,6 +116,7 @@ export interface AgentRunRequest {
   onStreamContent?: (content: string) => void
   requiredCapabilities?: readonly Capability[]
   untrustedContext?: string
+  proactiveSvg?: boolean
   customPreferencePrompt?: string
   reasoningMode?: 'off' | 'on'
   streamEnabled?: boolean
