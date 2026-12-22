@@ -674,8 +674,12 @@ export function domPointToSourceOffset(node: Node, offset: number): number | nul
  */
 export function buildDomRangesForSourceRange(root: Element, from: number, to: number): globalThis.Range[] {
   if (to <= from) return []
+  return buildRangesFromLeaves(collectAnnotatedTextNodes(root), root.querySelectorAll<HTMLElement>('[data-gm-math-from]'), from, to)
+}
+
+function buildRangesFromLeaves(text: Iterable<AnnotatedTextNode>, formulas: Iterable<HTMLElement>, from: number, to: number): globalThis.Range[] {
   const ranges: globalThis.Range[] = []
-  for (const entry of collectAnnotatedTextNodes(root)) {
+  for (const entry of text) {
     if (entry.to <= from || entry.from >= to) continue
     const textLength = entry.node.textContent?.length ?? 0
     let localStart = Math.max(0, Math.min(from - entry.from, textLength))
@@ -694,7 +698,7 @@ export function buildDomRangesForSourceRange(root: Element, from: number, to: nu
     range.setEnd(entry.node, localEnd)
     ranges.push(range)
   }
-  for (const formula of root.querySelectorAll<HTMLElement>('[data-gm-math-from]')) {
+  for (const formula of formulas) {
     if (Number(formula.dataset.gmMathTo) <= from || Number(formula.dataset.gmMathFrom) >= to) continue
     const range = document.createRange()
     range.selectNode(formula)
@@ -702,6 +706,34 @@ export function buildDomRangesForSourceRange(root: Element, from: number, to: nu
     ranges.push(range)
   }
   return ranges
+}
+
+/** Whole-document HTML (e.g. details) can enclose several source blocks without
+ * having a block wrapper. Bucket the actual post-sanitization DOM leaves by
+ * source offsets, not by a string search or assumptions about HTML nesting. */
+export function indexWholePreviewHighlightLeaves(root: HTMLElement, model: MarkdownPreviewModel) {
+  type Leaves = { text: AnnotatedTextNode[]; math: HTMLElement[] }
+  const buckets = new Map<number, Leaves>()
+  function distribute(from: number, to: number, add: (leaves: Leaves) => void) {
+    if (!Number.isFinite(from) || !Number.isFinite(to) || to <= from) return
+    let index = findBlockIndexByOffsetClamped(model, from)
+    while (index >= 0 && index < model.blocks.length && model.blocks[index].startOffset < to) {
+      if (model.blocks[index].endOffset > from) {
+        let leaves = buckets.get(index)
+        if (!leaves) { leaves = { text: [], math: [] }; buckets.set(index, leaves) }
+        add(leaves)
+      }
+      index++
+    }
+  }
+  for (const leaf of collectAnnotatedTextNodes(root)) distribute(leaf.from, leaf.to, bin => bin.text.push(leaf))
+  for (const el of root.querySelectorAll<HTMLElement>('[data-gm-math-from]')) {
+    distribute(Number(el.dataset.gmMathFrom), Number(el.dataset.gmMathTo), bin => bin.math.push(el))
+  }
+  return (index: number, from: number, to: number) => {
+    const leaves = buckets.get(index)
+    return leaves && to > from ? buildRangesFromLeaves(leaves.text, leaves.math, from, to) : []
+  }
 }
 
 const formulaRanges = new WeakMap<Range, HTMLElement>()

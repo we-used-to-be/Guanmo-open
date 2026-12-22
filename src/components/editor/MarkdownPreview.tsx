@@ -23,6 +23,7 @@ import { createMarkdownPreviewModel, computePreviewBlockLayout, computeVisibleRa
 import {
   buildDocumentRangeInfo,
   buildDomRangesForSourceRange,
+  indexWholePreviewHighlightLeaves,
   createReadingMarkHitRegionAnnotator,
   createSourceOffsetAnnotator,
   preserveMathPositions,
@@ -912,6 +913,7 @@ export const MarkdownPreview = memo(forwardRef(function MarkdownPreview({
     index: number,
     element: HTMLElement,
     kinds: { search?: boolean; selection?: boolean; sourceReveal?: boolean; readingMarks?: boolean } = {},
+    resolve = (from: number, to: number) => buildDomRangesForSourceRange(element, from, to),
   ) => {
     const block = modelRef.current.blocks[index]
     if (!block) return
@@ -926,7 +928,7 @@ export const MarkdownPreview = memo(forwardRef(function MarkdownPreview({
       if (matches && matches.length > 0) {
         const activeOffset = searchState?.activeOffset
         for (const match of matches) {
-          const ranges = buildDomRangesForSourceRange(element, match.from, match.to)
+          const ranges = resolve(match.from, match.to)
           if (activeOffset !== undefined && match.from <= activeOffset && activeOffset < match.to) {
             activeRanges = ranges
           } else {
@@ -942,7 +944,7 @@ export const MarkdownPreview = memo(forwardRef(function MarkdownPreview({
       const from = Math.max(selection?.from ?? 0, block.startOffset)
       const to = Math.min(selection?.to ?? 0, block.endOffset)
       next.selection = selection && to > from
-        ? buildDomRangesForSourceRange(element, from, to)
+        ? resolve(from, to)
         : []
     }
     if (kinds.sourceReveal !== false) {
@@ -950,7 +952,7 @@ export const MarkdownPreview = memo(forwardRef(function MarkdownPreview({
       const from = Math.max(reveal?.from ?? 0, block.startOffset)
       const to = Math.min(reveal?.to ?? 0, block.endOffset)
       next.sourceReveal = reveal && to > from
-        ? buildDomRangesForSourceRange(element, from, to)
+        ? resolve(from, to)
         : []
     }
     if (kinds.readingMarks !== false) {
@@ -961,7 +963,7 @@ export const MarkdownPreview = memo(forwardRef(function MarkdownPreview({
       next.markFocus = []
       for (const entry of readingMarkIndex.byBlockId.get(block.blockId) ?? []) {
         const { mark, from, to } = entry
-        const domRanges = buildDomRangesForSourceRange(element, Math.max(from, block.startOffset), Math.min(to, block.endOffset))
+        const domRanges = resolve(Math.max(from, block.startOffset), Math.min(to, block.endOffset))
         const kind = mark.color === 'green' ? 'markGreen' : mark.color === 'blue' ? 'markBlue' : mark.color === 'pink' ? 'markPink' : 'markYellow'
         next[kind]!.push(...domRanges)
         if (focusedMarkIdRef.current === mark.id) next.markFocus.push(...domRanges)
@@ -972,19 +974,43 @@ export const MarkdownPreview = memo(forwardRef(function MarkdownPreview({
 
   const syncAllMountedBlocks = useCallback((kinds: { search?: boolean; selection?: boolean; sourceReveal?: boolean; readingMarks?: boolean }) => {
     if (requiresWholeDocumentRender) {
-      // 整篇渲染模式无虚拟块 ref 追踪，直接按 DOM 标记同步
       const root = rootRef.current
       if (!root) return
+      const model = modelRef.current
+      const covered = new Set<number>()
       for (const element of root.querySelectorAll<HTMLElement>('[data-md-block-index]')) {
         const index = Number(element.dataset.mdBlockIndex)
-        if (Number.isInteger(index)) syncBlockHighlights(index, element, kinds)
+        if (!Number.isInteger(index)) continue
+        covered.add(index)
+        syncBlockHighlights(index, element, kinds)
       }
+      // Keep ordinary wrapped blocks on the existing fast path. For the
+      // unwrapped source blocks inside cross-block HTML, use source offsets.
+      // Build only when there is a nonempty range. Reuse for all source blocks in
+      // this pass, but never retain detached nodes across a subsequent DOM commit.
+      let lookup: ReturnType<typeof indexWholePreviewHighlightLeaves> | undefined
+      model.blocks.forEach((_, index) => {
+        if (covered.has(index)) return
+        syncBlockHighlights(index, root, kinds, (from, to) => {
+          lookup ??= indexWholePreviewHighlightLeaves(root, model)
+          return lookup(index, from, to)
+        })
+      })
       return
     }
     for (const [index, element] of blockRefs.current) {
       if (element) syncBlockHighlights(index, element, kinds)
     }
   }, [syncBlockHighlights, requiresWholeDocumentRender])
+
+  // The safe HTML plugins are lazy. Their first commit replaces provisional DOM
+  // nodes even when the same document, marks and selection are still in force.
+  const lastHtmlPlugins = useRef(htmlRehypePlugins)
+  useLayoutEffect(() => {
+    if (lastHtmlPlugins.current === htmlRehypePlugins) return
+    lastHtmlPlugins.current = htmlRehypePlugins
+    syncAllMountedBlocks({})
+  }, [htmlRehypePlugins, syncAllMountedBlocks])
 
   const applySelection = useCallback((range: { from: number; to: number } | null, cause: SelectionDiagnosticCause = 'apply') => {
     const prev = selectionRangeRef.current
