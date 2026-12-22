@@ -111,6 +111,7 @@ vi.mock('@/services/markdownBlocks', async (importOriginal) => {
   }
 })
 
+import * as bootSnapshot from '@/services/bootSnapshot'
 import { EditorArea } from '@/components/editor/EditorArea'
 import { useEditorStore, type Tab, type ViewMode } from '@/stores/editorStore'
 import { useSettingsStore } from '@/stores/settingsStore'
@@ -1311,4 +1312,38 @@ describe('First-visible events', () => {
     const editorVisibleEvents = lifecycle.events.filter((e) => e.type === 'editor-first-visible')
     expect(editorVisibleEvents.length).toBe(0)
   })
+})
+
+
+describe('restored document first-screen handoff', () => {
+  it.each(['edit', 'preview'] as const)('reveals the real %s surface, not cached Markdown', async mode => {
+    vi.spyOn(bootSnapshot, 'hasBootSnapshotContent').mockReturnValue(true)
+    setup([savedTab('boot', '/boot.md', '## Boot heading\n\n**bold**')], 'boot', mode)
+    const { container } = render(<EditorArea />)
+    expect(container.querySelector('[aria-label="启动文档快照"] pre')).toBeNull()
+    await settleLazyEditorModules()
+    expect(container.querySelector('[data-document-boot-cover]')).toBeNull()
+    expect(container.querySelector(mode === 'edit' ? '.cm-content' : 'h2')?.textContent).toContain('Boot heading')
+  })
+
+  it('changing the active tab during restore cannot leave the previous cover on the new document', async () => {
+    vi.spyOn(bootSnapshot, 'hasBootSnapshotContent').mockReturnValue(true)
+    setup([savedTab('boot', '/boot.md', 'first'), anonymousTab('new', 'second')], 'boot', 'preview')
+    const { container } = render(<EditorArea />)
+    act(() => useEditorStore.setState({ activeTabId: 'new' }))
+    await settleLazyEditorModules()
+    expect(container.querySelector('[data-document-boot-cover]')).toBeNull()
+    expect(container.textContent).toContain('second')
+  })
+
+  it.each([savedTab('empty', '/empty.md', ''), anonymousTab('draft', 'draft')])(
+    'never holds an empty document or a new draft behind the boot cover: $id', async tab => {
+      vi.spyOn(bootSnapshot, 'hasBootSnapshotContent').mockReturnValue(true)
+      setup([tab], tab.id, 'edit')
+      const { container } = render(<EditorArea />)
+      expect(container.querySelector('[data-document-boot-cover]')).toBeNull()
+      await settleLazyEditorModules()
+      expect(container.querySelector('.cm-content')).toBeTruthy()
+    },
+  )
 })

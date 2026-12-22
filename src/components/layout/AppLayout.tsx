@@ -40,7 +40,7 @@ import {
   type ProductTourTopic,
 } from '@/features/productTour/productTourContent'
 import { markStartupPoint } from '@/services/startupPerformance'
-import { getBootSnapshotDisplayContent, hasBootSnapshotContent, readBootSnapshot } from '@/services/bootSnapshot'
+import { DocumentLoadingSurface, DocumentSurfaceBoundary } from '../editor/DocumentLoadingSurface'
 
 type AiPanelModule = typeof import('@/components/ai/AiPanel')
 let aiPanelModulePromise: Promise<AiPanelModule> | null = null
@@ -65,29 +65,14 @@ const SettingsPage = lazy(() => import('@settings-entry').then((module) => ({ de
 const FeatureIntroModal = lazy(() => import('@/features/featureIntro/FeatureIntroModal').then((module) => ({ default: module.FeatureIntroModal })))
 const ProductTourOverlay = lazy(() => import('@/features/productTour/ProductTourOverlay').then((module) => ({ default: module.ProductTourOverlay })))
 
-function BootDocumentFallback() {
-  const activeTab = useEditorStore((state) => state.tabs.find((tab) => tab.id === state.activeTabId))
-  const snapshotContent = activeTab && hasBootSnapshotContent(activeTab) ? activeTab.content : null
-  const snapshot = snapshotContent === null ? null : readBootSnapshot()
-  const snapshotTopLine = snapshot?.readingPosition?.topLine
-  const hasPositionedSnapshot = !snapshot?.readingPosition
-    || (Number.isInteger(snapshotTopLine) && (snapshotTopLine as number) >= 1)
-  const display = snapshotContent === null
-    ? null
-    : getBootSnapshotDisplayContent(snapshotContent, snapshot?.readingPosition?.topLine)
-
-  useLayoutEffect(() => {
-    if (display !== null && hasPositionedSnapshot) {
-      markStartupPoint('active-document-first-visible')
-    }
-  }, [display, hasPositionedSnapshot])
-
-  if (snapshotContent === null) return null
-
+function EditorSurface({ enabled, databaseReady }: { enabled: boolean; databaseReady: boolean }) {
+  const documentId = useEditorStore(state => state.activeTabId)
   return (
-    <div className="h-full w-full overflow-auto bg-gm-surface px-8 py-6 text-gm-text-primary" aria-label="启动文档快照">
-      <pre className="m-0 whitespace-pre-wrap break-words font-[inherit] text-body leading-relaxed" data-boot-start-line={display?.startLine ?? 1}>{display?.content}</pre>
-    </div>
+    <DocumentSurfaceBoundary documentId={documentId}>
+      {enabled
+        ? <Suspense fallback={<DocumentLoadingSurface />}><EditorArea databaseReady={databaseReady} /></Suspense>
+        : <DocumentLoadingSurface />}
+    </DocumentSurfaceBoundary>
   )
 }
 
@@ -786,9 +771,7 @@ export function AppLayout({ databaseReady }: AppLayoutProps) {
 
         {/* Editor Area */}
         <div className="flex-1 flex overflow-hidden">
-          {editorSurfaceEnabled
-            ? <Suspense fallback={<BootDocumentFallback />}><EditorArea databaseReady={databaseReady} /></Suspense>
-            : <BootDocumentFallback />}
+          <EditorSurface enabled={editorSurfaceEnabled} databaseReady={databaseReady} />
         </div>
 
         {/* AI Panel */}

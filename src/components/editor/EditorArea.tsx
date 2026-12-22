@@ -19,6 +19,7 @@ import { describeFileOperationError } from '@/services/fileOperationErrors'
 import { openFileDialog } from '@/hooks/useTauri'
 import { eventMarker } from '@/services/eventMarker'
 import { markStartupPoint } from '@/services/startupPerformance'
+import { DocumentLoadingSurface } from './DocumentLoadingSurface'
 import { hasBootSnapshotContent } from '@/services/bootSnapshot'
 import { EDITOR_SEARCH_OPENED_EVENT, OPEN_EDITOR_SEARCH_EVENT, SIDEBAR_SEARCH_OPENED_EVENT } from '@/services/editorEvents'
 import { startHeadingScroll } from '@/services/headingScroll'
@@ -52,10 +53,6 @@ import {
 
 const LazyMarkdownPreview = lazy(() => import('./MarkdownPreview').then(({ MarkdownPreview }) => ({ default: MarkdownPreview })))
 const LazyMarkdownDiffView = lazy(() => import('./MarkdownDiffView').then(({ MarkdownDiffView }) => ({ default: MarkdownDiffView })))
-
-function PreviewSuspenseFallback() {
-  return <div className="h-full min-h-0 w-full bg-gm-surface" aria-hidden="true" />
-}
 
 function isPreviewScrollPointer(event: PointerEvent<HTMLDivElement>) {
   const rect = event.currentTarget.getBoundingClientRect()
@@ -257,6 +254,20 @@ export function EditorArea({ databaseReady = true }: EditorAreaProps) {
   }, [isFullscreen])
 
   const activeTab = tabs.find((t) => t.id === activeTabId)
+  // Limit the cover to the original restored document. Never mask a welcome page,
+  // a genuine empty file, later tab switches, or a user-selected change of mode.
+  const [bootCover, setBootCover] = useState(() =>
+    activeTab?.filePath && activeTab.content.length > 0 && hasBootSnapshotContent(activeTab)
+    && (viewMode === 'edit' || viewMode === 'preview')
+      ? { id: activeTab.id, mode: viewMode } : null)
+  const showBootCover = Boolean(bootCover && bootCover.id === activeTabId
+    && bootCover.mode === viewMode && activeTab?.content && !activeDocumentFirstScreenReady)
+  const dismissBootCover = useCallback(() => setBootCover(null), [])
+  useEffect(() => {
+    if (bootCover && (bootCover.id !== activeTabId || bootCover.mode !== viewMode
+      || activeDocumentFirstScreenReady || !activeTab?.content.length)) dismissBootCover()
+  }, [activeDocumentFirstScreenReady, activeTab?.content.length, activeTabId, bootCover, dismissBootCover, viewMode])
+
 
   useDebugBridgeCommands(((typeof __GUANMO_DEBUG_BRIDGE_RELEASE_TEST__ === 'boolean' && __GUANMO_DEBUG_BRIDGE_RELEASE_TEST__)
     || (import.meta.env.DEV && import.meta.env.VITE_GUANMO_DEBUG_BRIDGE === '1')) ? {
@@ -585,10 +596,13 @@ export function EditorArea({ databaseReady = true }: EditorAreaProps) {
       !activeTab.filePath || activeTab.modified || activeTab.content.length > 0 || hasBootSnapshotContent(activeTab)
     )
     if (editorVisible && editorMounted && !editorBecameVisibleRef.current && activeTab?.id && contentReady) {
-      editorBecameVisibleRef.current = true
       const documentId = activeTab.id
       const raf = requestAnimationFrame(() => {
+        // A cancelled frame must not consume the signal (StrictMode or a restore update).
+        const target = searchEditorRef.current
+        if (!target?.view || target.documentKey !== documentId) return
         if (!markActiveDocumentFirstScreenReady(documentId)) return
+        editorBecameVisibleRef.current = true
         markStartupPoint('active-document-first-visible', {
           surface: 'editor',
           charCount: activeTab.content.length,
@@ -1857,13 +1871,18 @@ export function EditorArea({ databaseReady = true }: EditorAreaProps) {
       <AnnotationHoverOverlay ref={annotationOverlayRef} onUpdate={handleOverlayUpdate} onDelete={handleOverlayDelete} />
 
       <div className="flex-1 flex overflow-hidden relative">
+        {showBootCover && (
+            <div className="absolute inset-0 z-20" data-document-boot-cover="">
+              <DocumentLoadingSurface onDismiss={dismissBootCover} />
+            </div>
+          )}
         {tabs.length === 0 ? (
           <WelcomeScreen />
         ) : (
           <>
             {(viewMode === 'diff-preview' || diffMounted) && (
               <div className={viewMode === 'diff-preview' ? 'flex min-w-0 flex-1' : 'hidden'}>
-                <Suspense fallback={<PreviewSuspenseFallback />}>
+                <Suspense fallback={<DocumentLoadingSurface />}>
                   <LazyMarkdownDiffView
                     ref={diffViewRef}
                     original={activeTab?.originalContent || ''}
@@ -1942,7 +1961,7 @@ export function EditorArea({ databaseReady = true }: EditorAreaProps) {
                 onContextMenu={(e) => handlePreviewContextMenu(e, 'left')}
               >
                 {viewMode === 'dual-preview' && <PaneHeader title={activeTab?.title || ''} />}
-                <Suspense fallback={<PreviewSuspenseFallback />}>
+                <Suspense fallback={showBootCover ? null : <DocumentLoadingSurface />}>
                   <LazyMarkdownPreview
                     ref={leftMarkdownPreviewRef}
                     content={leftPreviewRenderRef.current.content}
@@ -2019,7 +2038,7 @@ export function EditorArea({ databaseReady = true }: EditorAreaProps) {
                 }}
               />
               {rightTab ? (
-                <Suspense fallback={<PreviewSuspenseFallback />}>
+                <Suspense fallback={<DocumentLoadingSurface />}>
                   <LazyMarkdownPreview
                     ref={rightMarkdownPreviewRef}
                     content={rightPreview.content}
