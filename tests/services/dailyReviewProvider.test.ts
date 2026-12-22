@@ -53,6 +53,50 @@ describe('daily review provider capabilities',()=>{
   for await(const part of provider.streamChat(req))chunks.push(part)
   expect(chunks.at(-1)).toMatchObject({done:true,incomplete:true})
  })
+ it('collects bounded usage after finish from the same request; only official strict DeepSeek sends the usage option',async()=>{
+  for(const [baseUrl,strict,include] of [
+   ['https://api.deepseek.com/v1',true,true],
+   ['http://localhost:9265/v1',true,false],
+   ['https://api.deepseek.com/v1',false,false],
+  ] as const){
+   const provider=new OpenAICompatibleProvider({...DEFAULT_AI_CONFIG,provider:'deepseek',chatModel:'deepseek-flash',baseUrl})
+   const optsSpy=vi.spyOn(provider as unknown as {fetch:()=>Promise<Response>},'fetch')
+   const encode=(value:unknown)=>new TextEncoder().encode('data: '+JSON.stringify(value)+String.fromCharCode(13,10,13,10))
+   optsSpy.mockResolvedValueOnce(new Response(new ReadableStream({
+    start(c){
+     c.enqueue(encode({choices:[{delta:{content:'最后一段'},finish_reason:'length'}]}))
+     setTimeout(()=>{
+      c.enqueue(encode({choices:[],usage:{prompt_tokens:1729,completion_tokens:767,total_tokens:2496,notes:'SYNTHETIC_PRIVATE'}}))
+      c.close()
+     },5)
+    },
+   })))
+   const chunks=[]
+   for await(const part of provider.streamChat({...request(),strictReviewTransport:strict})) chunks.push(part)
+   expect(chunks).toHaveLength(1)
+   expect(chunks[0]).toMatchObject({content:'最后一段',done:true,incomplete:true,finishReason:'length'})
+   if(strict)expect(chunks[0].usage).toEqual({promptTokens:1729,completionTokens:767,totalTokens:2496})
+   else expect(chunks[0].usage).toBeUndefined()
+   expect(optsSpy).toHaveBeenCalledTimes(1)
+   const calls=optsSpy.mock.calls as unknown as [string,{body:string}][]
+   const wire=JSON.parse(calls[0][1].body)
+   if(include)expect(wire.stream_options).toEqual({include_usage:true})
+   else expect(wire).not.toHaveProperty('stream_options')
+   expect(JSON.stringify(chunks)).not.toContain('SYNTHETIC_PRIVATE')
+  }
+ })
+ it('bounds the optional tail when the remote connection stays open',async()=>{
+  const {provider,transport}=setup(),cancel=vi.fn()
+  const finish=new TextEncoder().encode('data: {"choices":[{"delta":{"content":"完整正文"},"finish_reason":"stop"}]}'+String.fromCharCode(10,10))
+  transport.mockResolvedValueOnce(new Response(new ReadableStream({start(c){c.enqueue(finish)},cancel})))
+  const before=performance.now()
+  const chunks=[]
+  for await(const part of provider.streamChat({...request(),strictReviewTransport:true})) chunks.push(part)
+  expect(performance.now()-before).toBeLessThan(1500)
+  expect(chunks).toMatchObject([{content:'完整正文',done:true,finishReason:'stop'}])
+  expect(cancel).toHaveBeenCalledOnce()
+  expect(transport).toHaveBeenCalledOnce()
+ })
  it('does not claim ordinary-mode success on failed fallback',async()=>{
   const {provider,transport}=setup(),req=request()
   transport.mockResolvedValueOnce(new Response('bad parameter',{status:400})).mockResolvedValueOnce(new Response('down',{status:503}))

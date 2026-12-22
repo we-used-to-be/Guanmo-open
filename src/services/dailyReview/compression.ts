@@ -1,5 +1,5 @@
 import {origins,topic,size,splitEvidence,type Evidence,type LedgerEntry} from './context'
-import {ReviewRunError} from './errors'
+import {ReviewRunError,reduceMaterials} from './errors'
 import type {Category} from './prompt'
 
 export function categoryOf(row:Evidence):Category {
@@ -36,7 +36,7 @@ export function planGroups(rows:Evidence[],max:number,limit:number,forced:boolea
     }
     batches.push(...splitEvidence(group,max))
   }
-  if(batches.length>48)throw new ReviewRunError('材料分组过多，请缩小范围。')
+  if(batches.length>48)throw new ReviewRunError('材料分组过多，请缩小范围。',reduceMaterials)
   return {batches,preserved}
 }
 

@@ -1,4 +1,4 @@
-import {ReviewRunError} from './errors'
+import {ReviewRunError,reduceMaterials} from './errors'
 import {estimateModelTokens} from '../ai/contextBudget'
 export interface ReviewMaterial {
   id: string; title: string; kind: string; text: string; sourceMessageId?: string; parentMessageId?:string; documentGroup?:string; sourceLabel?:string; createdAt?:number; sessionId?:string; speaker?:"user"|"assistant"
@@ -41,14 +41,14 @@ export function freezeMaterials(inputs: readonly ReviewMaterial[]) {
   }
   let chars = 0
   for (const m of inputs) {
-    if (!m.id || keys.has(m.id)) throw new ReviewRunError('材料编号缺失或重复，请重新选择。')
+    if (!m.id || keys.has(m.id)) throw new ReviewRunError('材料编号缺失或重复，请重新选择。','请重新选择有正文的学习材料，或粘贴学习记录。')
     keys.add(m.id)
     const body = m.text.trim()
     if (!body) continue
     // Only send controlled activity labels, never arbitrary titles or file paths.
     const activity = m.kind === 'annotation' && /^(新增批注|更新批注|批注（按标记日期）)(（后来有修改，显示当前内容）)?$/.test(m.title)
     const text = activity ? `【${m.title}】\n${body}` : body
-    if ((chars += text.length) > MAX_INPUT_CHARS) throw new ReviewRunError('所选材料超过单次本地处理上限（400万字符），请分次生成；尚未发送。')
+    if ((chars += text.length) > MAX_INPUT_CHARS) throw new ReviewRunError('所选材料超过单次本地处理上限（400万字符），请分次生成；尚未发送。',reduceMaterials)
     // Never collapse unrelated follow-up questions or similar-but-not-identical notes.
     const group = m.sourceMessageId || (m.kind === 'chat' || m.kind === 'message' ? m.id : '')
     let key = group ? JSON.stringify([group,text]) : ''
@@ -75,12 +75,12 @@ export function freezeMaterials(inputs: readonly ReviewMaterial[]) {
     if (key) seen.set(key,source)
     rows.push({[topic]:m.kind==="document" && m.documentGroup?topicFor("document",m.documentGroup):undefined,...evidenceMeta,key:source,source,kind:/^(chat|message|document|chapter|artifact|mark|annotation|highlight|external|paste|file|assistant|user)$/.test(m.kind)?m.kind:'material',text})
   }
-  if (!rows.length) throw new ReviewRunError('还没有可用的学习材料。')
+  if (!rows.length) throw new ReviewRunError('还没有可用的学习材料。','请重新选择有正文的学习材料，或粘贴学习记录。')
   return {rows, ledger}
 }
 // Partition on Unicode code points. Tests verify that concatenation reproduces each input.
 export function splitEvidence(rows:Evidence[], max:number):Evidence[][] {
-  if (max < 200) throw new ReviewRunError('可用上下文太小，请换用更大窗口或减少补充要求。')
+  if (max < 200) throw new ReviewRunError('可用上下文太小，请换用更大窗口或减少补充要求。',reduceMaterials)
   const batches:Evidence[][] = []
   let batch:Evidence[] = [], cost = 8
   for (const [index,row] of rows.entries()) {
@@ -102,7 +102,7 @@ export function splitEvidence(rows:Evidence[], max:number):Evidence[][] {
         const n=Math.floor((lo+hi)/2)
         if (size({...row,key,text:raw.slice(offset,offset+n).join('')})+8<=max) {best=n; lo=n+1} else hi=n-1
       }
-      if (!best) throw new ReviewRunError('单个证据片段无法纳入当前上下文。')
+      if (!best) throw new ReviewRunError('单个证据片段无法纳入当前上下文。',reduceMaterials)
       // Prefer nearby paragraph or sentence boundaries without dropping delimiters.
       if(offset+best<raw.length){
         const floor=Math.ceil(best*.75)
@@ -114,11 +114,11 @@ export function splitEvidence(rows:Evidence[], max:number):Evidence[][] {
       const added=size(piece)+3
       if (batch.length && cost+added>max) {batches.push(batch);batch=[];cost=8}
       batch.push(piece);cost+=added
-      if (batches.length>48) throw new ReviewRunError('所选材料需要超过48次提炼，请缩小范围；未静默截断。')
+      if (batches.length>48) throw new ReviewRunError('所选材料需要超过48次提炼，请缩小范围；未静默截断。',reduceMaterials)
     }
   }
   if (batch.length) batches.push(batch)
-  if (batches.length>48) throw new ReviewRunError('材料分组过多，请缩小范围。')
+  if (batches.length>48) throw new ReviewRunError('材料分组过多，请缩小范围。',reduceMaterials)
   return batches
 }
 // Each level combines neighboring children, never unrelated files or speakers.

@@ -230,6 +230,11 @@ export class OpenAICompatibleProvider implements AiProvider {
       model: this.config.chatModel,
       messages: request.messages,
       stream: true,
+      // Request optional usage only on the documented first-party route.
+      // A custom relay (even with provider=deepseek) gets its unchanged body.
+      ...(request.strictReviewTransport && this.config.provider==='deepseek' &&
+        /^https:\/\/api\.deepseek\.com(?::443)?(?:\/(?:v1|beta))?$/i.test(this.baseUrl)
+        ? { stream_options: { include_usage: true } } : {}),
       temperature: request.temperature ?? this.config.temperature,
       top_p: this.config.topP,
       max_tokens: request.maxTokens,

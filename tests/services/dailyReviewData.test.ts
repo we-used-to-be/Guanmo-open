@@ -8,7 +8,7 @@ import { collectReviewMaterials, recentReviewSuggestions, readReviewMarkProof } 
 import { readFileSync } from 'node:fs'
 const context=vi.hoisted(()=>({ db:null as unknown as DatabaseSync, ready:true }))
 vi.mock('@/services/database/db',()=>({isDatabaseReady:()=>context.ready,getDatabase:()=>({select:async(sql:string,args:number[]=[])=>context.db.prepare(sql).all(Object.fromEntries(args.map((v,i)=>['$'+(i+1),v])))})}))
-const day=reviewDayRange('2026-12-18')
+const day=reviewDayRange('2026-12-18','04:00')
 const previousKey='2026-12-17'
 beforeEach(()=>{
  context.db=new DatabaseSync(':memory:');context.ready=true
@@ -119,7 +119,7 @@ describe('daily review local collection',()=>{
  })
  it('constructs DST gap and fold as local clock boundaries when run with America/New_York',()=>{
   if(Intl.DateTimeFormat().resolvedOptions().timeZone!=='America/New_York') return
-  const spring=reviewDayRange('2026-03-07'), fall=reviewDayRange('2026-10-31')
+  const spring=reviewDayRange('2026-03-07','04:00'), fall=reviewDayRange('2026-10-31','04:00')
   expect(spring.endMs-spring.startMs).toBe(23*3600000)
   expect(fall.endMs-fall.startMs).toBe(25*3600000)
   expect(new Date(reviewDayRange('2026-03-08','02:30').startMs).toISOString()).toBe('2026-03-08T07:30:00.000Z')
@@ -158,4 +158,12 @@ describe('daily review local collection',()=>{
   ]
   expect(recentReviewSuggestions(day,items).map(item=>item.path)).toEqual(['\\\\?\\UNC\\server\\share\\02.md','D:\\other\\02.md','d:/notes/02.md'])
  })
+})
+
+
+it('uses local midnight by default without altering an explicit custom cutoff', () => {
+  const midnight = new Date(2026,11,18,0,0).getTime()
+  expect(reviewDayRange('2026-12-18').startMs).toBe(midnight)
+  expect(currentReviewDay(undefined,new Date(midnight))).toBe('2026-12-18')
+  expect(currentReviewDay('04:00',new Date(midnight))).toBe('2026-12-17')
 })

@@ -5,12 +5,24 @@ import {clearAgentDiagnostics,useAgentDiagnosticsStore} from '../../src/services
 import {describe,it,expect,vi} from 'vitest'
 import {summaryUnits,origins,topic,freezeMaterials,parseCards,splitEvidence} from '../../src/services/dailyReview/context'
 import {inertMarkdown,prepareReviewDraft,verifyReview} from '../../src/services/dailyReview/output'
-import {canDisableReviewReasoning,estimateReviewInput,runDailyReview,type ReviewRun,type ReviewRuntime} from '../../src/services/dailyReview/runner'
-import type {ChatRequest} from '../../src/services/ai/types'
+import {getDailyReviewError,canDisableReviewReasoning,estimateReviewInput,runDailyReview,type ReviewRun,type ReviewRuntime} from '../../src/services/dailyReview/runner'
+import {DEFAULT_AI_CONFIG,type ChatRequest} from '../../src/services/ai/types'
+import {OpenAICompatibleProvider} from '../../src/services/ai/providers/openaiCompatible'
 const valid='## 先试着回忆\nQ1 为什么？\n\n由资料 [S1] 可知。\n\n## 参考答案\nQ1 依据上述材料。'
 const options=(): ReviewRun=>({materials:[{id:'private/session-id',title:'C:\\private\\CNN.md',kind:'document',text:'选中区：卷积'}],date:'2026-12-19',mode:'exam',length:'short',deep:true,signal:new AbortController().signal,onUpdate:vi.fn()})
 const rt=(answer=valid):ReviewRuntime=>({window:8192,stream:false,client:{chat:vi.fn(async()=>({id:'',role:'assistant',content:answer})), streamChat:vi.fn(async function*(){yield {content:answer,done:true}})}})
 describe('daily review: permission-closed model boundary',()=>{
+ it('keeps prose and applies layout even without matching exercises',async()=>{
+  const body='## 核心知识\n\n'+'卷积的条件与步骤。'.repeat(24)
+  const result=await runDailyReview(options(),rt(body))
+  expect(result).toContain('步骤。\n\n卷积')
+  expect(result).not.toContain('<details>')
+ })
+ it('does not create a title-only tab and offers an actionable retry',async()=>{
+  const o=options()
+  await expect(runDailyReview(o,rt('  ')).catch(getDailyReviewError)).resolves.toMatch(/没有收到回顾正文.*重新生成/)
+  expect(o.onUpdate).not.toHaveBeenCalled()
+ })
  it.each([true,false])('preflights 3765 available tokens with reasoning control %s',async canDisable=>{
   const o=options(),r=rt()
   o.length='standard'
@@ -20,8 +32,52 @@ describe('daily review: permission-closed model boundary',()=>{
   await runDailyReview(o,r)
   expect(r.client.chat).toHaveBeenCalledTimes(1)
   expect(vi.mocked(r.client.chat).mock.calls[0][0]).toMatchObject({reasoningMode:canDisable?'off':'on',maxTokens:3765})
-  if(canDisable)expect(o.onStatus).toHaveBeenCalledWith(expect.stringContaining('直接用普通模式'))
+  expect(JSON.stringify(vi.mocked(o.onStatus!).mock.calls)).not.toMatch(/深度思考|普通模式|重试/)
   expect(o.deep).toBe(true)
+ })
+ it('uses actual adapter flags without adding requests: compaction off, room for final thinking',async()=>{
+  const cfg={...DEFAULT_AI_CONFIG,provider:'deepseek' as const,chatModel:'deepseek-v4-pro'}
+  const o=options(),seen:Record<string,unknown>[]=[]
+  o.materials=[{...o.materials[0],text:'匿名学习资料。'.repeat(2400)}]
+  o.onStatus=vi.fn()
+  const client=new OpenAICompatibleProvider(cfg)
+  vi.spyOn(client as unknown as {fetch:(route:string,init:{body:string})=>Promise<Response>},'fetch')
+    .mockImplementation(async(_route,init)=>{
+      const request=JSON.parse(init.body)
+      seen.push(request)
+      const batch=Array.isArray(JSON.parse(request.messages[1].content))
+      return new Response(JSON.stringify({choices:[{message:{content:batch?'合成摘要':valid},finish_reason:'stop'}]}))
+    })
+  const preflight=estimateReviewInput(o.materials,o,8192)
+  await runDailyReview(o,{client,window:8192,stream:false,canDisableReasoning:canDisableReviewReasoning(cfg)})
+  expect(seen).toHaveLength(preflight.batchCount+1)
+  expect(seen.slice(0,-1).map(req=>req.thinking)).toEqual(Array(preflight.batchCount).fill({type:'disabled'}))
+  expect(seen.at(-1)?.thinking).toEqual({type:'enabled'})
+  expect(JSON.stringify(vi.mocked(o.onStatus).mock.calls)).not.toMatch(/深度思考|普通模式/)
+ })
+ it.each(['explicit-off','unknown-default','compatible-fallback'] as const)('does not announce model mode findings in %s',async kind=>{
+  const cfg={...DEFAULT_AI_CONFIG,provider:kind==='unknown-default'?'custom' as const:'deepseek' as const,chatModel:'deepseek-v4-pro'}
+  const client=new OpenAICompatibleProvider(cfg),o=options(),seen:Record<string,unknown>[]=[]
+  const status=vi.fn(), store=useAgentDiagnosticsStore.getState
+  o.onStatus=status
+  o.deep=kind!=='explicit-off'
+  vi.spyOn(client as unknown as {fetch:(route:string,init:{body:string})=>Promise<Response>},'fetch')
+    .mockImplementation(async(_route,init)=>{
+      seen.push(JSON.parse(init.body))
+      if(kind==='compatible-fallback'&&seen.length===1)return new Response(JSON.stringify({
+        error:{code:'unsupported_parameter',param:'thinking',message:'匿名模型拒绝'}
+      }),{status:422})
+      return new Response(JSON.stringify({choices:[{message:{content:valid},finish_reason:'stop'}]}))
+    })
+  clearAgentDiagnostics();store().setEnabled(true)
+  try {
+    await runDailyReview(o,{client,window:8192,stream:false,canDisableReasoning:canDisableReviewReasoning(cfg)})
+    expect(seen.map(req=>req.thinking)).toEqual(kind==='explicit-off'?[{type:'disabled'}]
+      :kind==='unknown-default'?[undefined]:[{type:'enabled'},undefined])
+    expect(JSON.stringify(status.mock.calls)).not.toMatch(/深度思考|普通模式|重试|模型默认/)
+    const diagnostic=store().runs[0].spans.at(-1)?.metadata?.reasoningCapability
+    expect(diagnostic).toBe(kind==='explicit-off'?undefined:kind==='unknown-default'?'unsupported':'fallback')
+  } finally {store().setEnabled(false);clearAgentDiagnostics()}
  })
  it('uses one request, sends only visible text without IDs/paths/tools and no historical state',async()=>{
   const r=rt(),o=options(), extra={...o.materials[0],contextMeta:'NOT_CHOSEN',data:'HIDDEN'}
@@ -132,6 +188,81 @@ describe('daily review: permission-closed model boundary',()=>{
   expect(rows(requests.length-1).materials.length).toBeLessThan(o.materials.length)
   expect(result).not.toMatch(/原资料 |资料来源|\[S\d+\]/)
  })
+ it('starts the historical 767-token tail at 1024 and reuses reserved recovery slots without resending its first request',async()=>{
+  const r=rt(),o=options()
+  o.length='standard'
+  const tags=Array.from('甲乙丙丁戊己尾')
+  o.materials=tags.map((tag,i)=>({id:String(i),title:'匿名材料'+i,kind:'document',text:tag.repeat(i===6?1917:4200)}))
+  expect(estimateReviewInput(o.materials,o,8192).batchCount).toBe(7)
+  const calls:Array<{tag:string;cap:number}>=[]
+  let finalOrder:string[]=[]
+  r.client.chat=vi.fn(async(req:ChatRequest)=>{
+    const payload=JSON.parse(req.messages[1].content)
+    if(!Array.isArray(payload)){
+      finalOrder=payload.materials.map((m:{text:string})=>m.text[0])
+      return {id:'',role:'assistant',content:valid}
+    }
+    const tag=payload[0].text[0],cap=req.maxTokens!
+    calls.push({tag,cap})
+    // Same legacy failure mechanism: six batches need more output, and the
+    // old 767 cap would also have cut off the last one.
+    if(cap<(tag==='尾'?900:2000))return {id:'',role:'assistant',content:'',finishReason:'length',
+      usage:{promptTokens:1729,completionTokens:cap,totalTokens:1729+cap}}
+    return {id:'',role:'assistant',content:tag+'组匿名摘要'}
+  })
+  await expect(runDailyReview(o,r)).resolves.toContain('依据上述材料')
+  const tailIndex=calls.findIndex(c=>c.tag==='尾')
+  expect(calls.filter(c=>c.tag==='尾')).toEqual([{tag:'尾',cap:1024}])
+  expect(calls.filter(c=>c.tag==='戊').map(c=>c.cap)).toEqual([1680,3121])
+  expect(calls.at(-1)).toEqual({tag:'戊',cap:3121})
+  expect(tailIndex).toBeLessThan(calls.length-1)
+  expect(finalOrder).toEqual(tags)
+  expect(calls).toHaveLength(13)
+  expect(r.client.chat).toHaveBeenCalledTimes(14)
+ })
+ it('does not add calls when extraction succeeds normally',async()=>{
+  const r=rt(),o=options()
+  o.materials=Array.from('甲乙丙丁戊己尾',(tag,i)=>({id:String(i),title:'匿名材料',kind:'document',text:tag.repeat(i===6?1917:4200)}))
+  const batches=estimateReviewInput(o.materials,o,8192).batchCount
+  r.client.chat=vi.fn(async(req:ChatRequest)=>({id:'',role:'assistant',content:
+    Array.isArray(JSON.parse(req.messages[1].content))?'匿名摘要':valid}))
+  await runDailyReview(o,r)
+  expect(r.client.chat).toHaveBeenCalledTimes(batches+1)
+ })
+ it('does not repeat a capped extraction request if it cannot raise the allowance',async()=>{
+  const r=rt(),o=options(),sent:ChatRequest[]=[]
+  r.window=32768
+  o.materials=[{id:'anonymous',title:'合成',kind:'document',text:'很长的合成文档。'.repeat(4500)}]
+  r.client.chat=vi.fn(async(req:ChatRequest)=>{
+    sent.push(req)
+    return {id:'',role:'assistant',content:'',finishReason:'length'}
+  })
+  await expect(runDailyReview(o,r)).rejects.toThrow(/整理材料时达到模型长度上限.*第 1\/\d+ 批/)
+  expect(sent[0].maxTokens).toBe(4096)
+  expect(sent[1].messages).not.toEqual(sent[0].messages)
+  expect(Math.max(...sent.map(req=>req.maxTokens!))).toBeLessThanOrEqual(4096)
+  expect(sent).toHaveLength(new Set(sent.map(req=>JSON.stringify([req.messages,req.maxTokens]))).size)
+  expect(sent.length).toBeLessThanOrEqual(7)
+  expect(o.onUpdate).not.toHaveBeenCalled()
+ })
+ it('keeps the 54-attempt extraction ceiling and stops without a draft if seven batches need recovery',async()=>{
+  const r=rt(),o=options(),outputs:ChatRequest[]=[]
+  const tags=Array.from({length:48},(_,i)=>String.fromCharCode(0x4e40+i))
+  o.materials=tags.map((tag,i)=>({id:String(i),title:'匿名材料',kind:'document',text:tag.repeat(4200)}))
+  expect(estimateReviewInput(o.materials,o,8192).batchCount).toBe(48)
+  r.client.chat=vi.fn(async(req:ChatRequest)=>{
+    const payload=JSON.parse(req.messages[1].content)
+    expect(Array.isArray(payload)).toBe(true)
+    outputs.push(req)
+    const index=tags.indexOf(payload[0].text[0])
+    if((index<6||index===47) && req.maxTokens!<2000)
+      return {id:'',role:'assistant',content:'',finishReason:'length'}
+    return {id:'',role:'assistant',content:'合成摘要'}
+  })
+  await expect(runDailyReview(o,r)).rejects.toThrow(/第 6\/48 批，本轮提炼请求已达上限/)
+  expect(outputs).toHaveLength(54)
+  expect(o.onUpdate).not.toHaveBeenCalled()
+ })
  it('reports content filtering without retrying the same request',async()=>{
   const r=rt();r.client.chat=vi.fn(async()=>({id:'',role:'assistant',content:'',incomplete:true,finishReason:'content_filter'}))
   await expect(runDailyReview(options(),r)).rejects.toThrow(/内容过滤/)
@@ -181,7 +312,7 @@ describe('daily review: permission-closed model boundary',()=>{
   expect(JSON.parse(stream[1][0].messages[1].content).materials).toHaveLength(7)
   expect(result).not.toMatch(/原资料 |资料来源|\[S\d+\]/)
   expect(JSON.stringify(stream)).not.toMatch(/private-thread|hidden-id/)
-  expect(status).toHaveBeenCalledWith(expect.stringMatching(/未产出正文.*普通模式重试一次/))
+  expect(JSON.stringify(status.mock.calls)).not.toMatch(/深度思考|普通模式|重试/)
   expect(result).toContain('<summary>展开查看参考答案</summary>')
  })
  it('never retries unknown reasoning capabilities or silently resends confirmed supplements for an ambiguous length',async()=>{
@@ -199,11 +330,11 @@ describe('daily review: permission-closed model boundary',()=>{
   vi.mocked(r.client.chat)
     .mockResolvedValueOnce({id:'',role:'assistant',content:'第一段 [S1]\n',finishReason:'length'})
     .mockResolvedValueOnce({id:'',role:'assistant',content:'第二段',finishReason:'length',usage:{promptTokens:222,completionTokens:2200,totalTokens:2422}})
-  await expect(runDailyReview({...o,onStatus:status},r)).rejects.toThrow(/已保留收到的草稿.*length.*输入 222 \/ 输出 2200/)
+  await expect(runDailyReview({...o,onStatus:status},r)).rejects.toThrow(/已保留收到的草稿.*较短篇幅后重试.*length.*输入 222 \/ 输出 2200/)
   expect(r.client.chat).toHaveBeenCalledTimes(2)
   expect(vi.mocked(r.client.chat).mock.calls[1][0].reasoningMode).toBe('off')
   expect(vi.mocked(o.onUpdate).mock.calls.at(-1)?.[0]).toContain('第一段 \n第二段')
-  expect(status).toHaveBeenCalledWith(expect.stringMatching(/普通模式续写一次/))
+  expect(JSON.stringify(status.mock.calls)).not.toMatch(/深度思考|普通模式|续写/)
  })
  it('reports extraction exhaustion separately from a final draft, with no model analysis presented as the review',async()=>{
   const r=rt(),o=options()
@@ -380,7 +511,7 @@ describe('daily review compression planning',()=>{
       expect(later[0]).toEqual(['证'.repeat(1450),'证'.repeat(1450)])
       expect(result).not.toMatch(/原资料 |资料来源|\[S\d+\]/)
       const run=store().runs[0]
-      expect(run.metadata).toMatchObject({stage:'completed',originalTokens:estimate.tokens,reductions:1,finalCoveredSources:69})
+      expect(run.metadata).toMatchObject({stage:'completed',originalTokens:estimate.tokens,reductions:1,finalLinkedInputs:69})
       expect(run.metadata.finalTokens).toBeLessThanOrEqual(estimate.limit)
       expect(run.spans.at(-1)?.phase).toBe('dailyReview.generate')
       expect(JSON.stringify(run)).not.toMatch(/private|学习记录|匿名|压缩/)
@@ -400,7 +531,7 @@ describe('daily review compression planning',()=>{
       processed++
       return {id:'',role:'assistant',content}
     })
-    await expect(runDailyReview(o,r)).rejects.toThrow(/合并仍超过/)
+    await expect(runDailyReview(o,r)).rejects.toThrow(/合并摘要后仍超过/)
     expect(processed).toBeLessThanOrEqual(estimateReviewInput(o.materials,o,8192).batchCount*2)
     expect(o.onUpdate).not.toHaveBeenCalled()
   })
@@ -450,8 +581,8 @@ describe('topic evidence boundaries',()=>{
       expect(JSON.parse(dialogue.messages[1].content).map((row:{type:string})=>row.type)).toEqual(['user','assistant','assistant','assistant'])
       expect(result).not.toMatch(/原资料 |资料来源|\[S\d+\]/)
       const run=store().runs[0]
-      expect(run.spans.find(s=>s.metadata?.category==='dialogue')?.metadata).toMatchObject({count_user:1,count_assistant:3,mergedCount:3,coveredSourceCount:4})
-      expect(run.metadata.round1CoveredSources).toBe(5)
+      expect(run.spans.find(s=>s.metadata?.category==='dialogue')?.metadata).toMatchObject({count_user:1,count_assistant:3,mergedCount:3,linkedInputCount:4})
+      expect(run.metadata.round1LinkedInputs).toBe(5)
       expect(JSON.stringify(run)).not.toMatch(/匿名|SECRET|问题或答复/)
     } finally {store().setEnabled(false);clearAgentDiagnostics()}
   })
@@ -672,7 +803,7 @@ describe('category summaries with offline providers',()=>{
       }
       return {id:'',role:'assistant',content:'章'.repeat(500)}
     })
-    await expect(runDailyReview(o,r)).rejects.toThrow(/合并仍超过/)
+    await expect(runDailyReview(o,r)).rejects.toThrow(/合并摘要后仍超过/)
     expect(reductions).toBe(6)
     expect(o.onUpdate).not.toHaveBeenCalled()
   })
@@ -707,7 +838,7 @@ describe('category summaries with offline providers',()=>{
       count++
       return {id:'',role:'assistant',content:count<=12 && count%2?'':'文'.repeat(180)}
     })
-    await expect(runDailyReview(o,r)).rejects.toThrow(/合并仍超过/)
+    await expect(runDailyReview(o,r)).rejects.toThrow(/合并摘要后仍超过/)
     expect(count).toBe(54)
     expect(o.onUpdate).not.toHaveBeenCalled()
   })
@@ -748,7 +879,7 @@ describe('category summaries with offline providers',()=>{
       const result=await runDailyReview(o,r)
       const run=store().runs[0]
       expect(run.metadata).toMatchObject({stage:'completed',round1After:4443,borrowedTokens:101,
-        reductions:0,finalCoveredSources:69,recoveryRequests:0})
+        reductions:0,finalLinkedInputs:69,recoveryRequests:0})
       expect(extracted).toBe(4)
       expect(final.map(req=>req.reasoningMode)).toEqual(['off','off'])
       expect(final[1].messages.slice(0,2)).toEqual(final[0].messages)
@@ -783,7 +914,7 @@ describe('category summaries with offline providers',()=>{
     o.materials=fixture(20,'document',400)
     let attempts=0
     r.client.chat=vi.fn(async()=>({id:'',role:'assistant',content:'文'.repeat(++attempts<=2?2200:4380)}))
-    await expect(runDailyReview(o,r)).rejects.toThrow(/合并仍超过/)
+    await expect(runDailyReview(o,r)).rejects.toThrow(/合并摘要后仍超过/)
     expect(attempts).toBe(3)
     expect(o.onUpdate).not.toHaveBeenCalled()
   })

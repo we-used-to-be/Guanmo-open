@@ -1,6 +1,6 @@
 export {getDailyReviewError} from './errors'
 import {startAgentTrace,startAgentTraceSpan,finishAgentTrace,finishAgentTraceSpan,type AgentTraceMetadata} from '../devAgentDiagnostics'
-import {ReviewRunError} from './errors'
+import {ReviewRunError,reduceMaterials} from './errors'
 import {getAiClient,getAiConfig} from '../ai/aiClient'
 import {estimateModelTokens, isModelContextOverflowError} from '../ai/contextBudget'
 import type {AiConfig,AiProvider,ChatRequest,ChatResponse,ModelMessage} from '../ai/types'
@@ -9,7 +9,7 @@ import {freezeMaterials,splitEvidence,size,type ReviewMaterial,type Evidence} fr
 import {compactedLimit,lowCompressionGain,promptCredit,summaryCredit,aggregate,categoryOf,groupLedger,nextReduction,planGroups,sourceIds,summaryInput,type SummaryNode} from './compression'
 import {summaryPrompt,generationPrompt,type ReviewOptions} from './prompt'
 import {copyReviewDocument,documentLinks} from './documentLinks'
-import {prepareReviewDraft,formatReview} from './output'
+import {prepareReviewDraft,formatReviewDocument} from './output'
 
 export type {ReviewMaterial} from './context'
 export type ReviewBudgetOptions = ReviewOptions & {deep:boolean}
@@ -44,16 +44,21 @@ class ReviewOutputLimitError extends ReviewRunError {
     return `（length；窗口 ${window}，请求输出上限 ${this.maxTokens} Token${actual}）`
   }
 }
+const MAX_EXTRACTION_REQUESTS=54
+const MAX_EXTRACTION_RECOVERIES=6
+class DeferredExtraction {
+  constructor(readonly resume:()=>Promise<Evidence[]>) {}
+}
 class EmptySummaryError extends ReviewRunError {
-  constructor(){super('提炼未返回有效摘要，未生成缺漏的回顾。')}
+  constructor(){super('提炼未返回有效摘要，未生成缺漏的回顾。','未能整理出回顾内容。请选取重点章节后重试。')}
 }
 class ReviewContextOverflowError extends ReviewRunError {
-  constructor() { super('模型报告上下文超限，请减少材料或检查模型窗口设置。') }
+  constructor() { super('模型报告上下文超限，请减少材料或检查模型窗口设置。',reduceMaterials) }
 }
 function incompleteError(reason?:string, partial='', maxTokens=0, usage?:ChatResponse['usage']):ReviewRunError {
   if (reason==='length') return new ReviewOutputLimitError(partial,maxTokens,usage)
-  if (reason === 'content_filter') return new ReviewRunError('模型因内容过滤停止，已保留收到的草稿。')
-  return new ReviewRunError('模型输出中断或未完整结束，已保留收到的草稿。')
+  if (reason === 'content_filter') return new ReviewRunError('模型因内容过滤停止，已保留收到的草稿。','AI 服务未能处理这次选材。请调整学习材料后重试。')
+  return new ReviewRunError('模型输出中断或未完整结束，已保留收到的草稿。','生成过程中连接中断。请检查网络后重试。')
 }
 function generationBudget(options:ReviewBudgetOptions, configuredWindow:number) {
   const window=Number.isSafeInteger(configuredWindow)&&configuredWindow>0 ? configuredWindow : 8192
@@ -157,11 +162,11 @@ export function fitReviewSupplements<T extends ReviewMaterial>(
 
 export async function runDailyReview(o:ReviewRun, runtime?:ReviewRuntime):Promise<string> {
   check(o.signal)
-  if (!validDate(o.date)) throw new ReviewRunError('日期格式错误。')
+  if (!validDate(o.date)) throw new ReviewRunError('日期格式错误。','请重新选择回顾日期。')
   const {rows,ledger:originalLedger}=freezeMaterials(o.materials)
   let ledger=originalLedger
   const cfg=getAiConfig()
-  if (!runtime && (!cfg || cfg.protocol!=='openai-chat')) throw new ReviewRunError('请先在 AI 设置中配置能对话的模型。')
+  if (!runtime && (!cfg || cfg.protocol!=='openai-chat')) throw new ReviewRunError('请先在 AI 设置中配置能对话的模型。','无法连接当前模型。请在 AI 设置中检查服务地址和密钥后重试。')
   const rt=runtime ?? {client:getAiClient(),window:cfg!.maxContextLength,stream:cfg!.streamEnabled,
     canDisableReasoning:canDisableReviewReasoning(cfg!),authorizationHost:undefined}
   const plan=generationBudget(o,rt.window)
@@ -177,7 +182,7 @@ export async function runDailyReview(o:ReviewRun, runtime?:ReviewRuntime):Promis
   let stage='preflight'
   let success=false
   let successfulRequestMs=0,failedRequestMs=0
-  const write=(s:string)=>{check(o.signal);o.onUpdate(headline(o.date)+prepareReviewDraft(s,ledger))}
+  const write=(s:string)=>{check(o.signal);const text=prepareReviewDraft(s,ledger);if(text.trim())o.onUpdate(headline(o.date)+text)}
   const status=(s:string)=>{check(o.signal);o.onStatus?.(s)}
   const credits=new WeakMap<Evidence,number>()
   const requestCredits=new WeakMap<ModelMessage[],number>()
@@ -202,9 +207,11 @@ export async function runDailyReview(o:ReviewRun, runtime?:ReviewRuntime):Promis
   }
   const sendLocal=async (m:ModelMessage[],extract:boolean,maxTokens:number,prefix:string,deep:boolean,recovery:boolean) => {
     check(o.signal)
-    if(maxTokens<1 || outputBudget(m,maxTokens)<maxTokens) throw new ReviewRunError('实际请求超出当前预算，请缩小材料范围；未静默截断。')
+    if(maxTokens<1 || outputBudget(m,maxTokens)<maxTokens) throw new ReviewRunError('实际请求超出当前预算，请缩小材料范围；未静默截断。',reduceMaterials)
     const req:ChatRequest={strictReviewTransport:true,messages:m,maxTokens,temperature:extract ? 0.15 : 0.35,reasoningMode:!extract&&deep?'on':'off',reviewReasoningRetry:!o.hasApprovedSupplements&&!recovery,signal:o.signal,authorizationHost:rt.authorizationHost,
-      onReasoningUnavailable:why=>status(why==='fallback'?'深度思考参数被拒，已用模型默认设置重试成功':'该模型无法明确启用深度思考，使用模型默认设置')}
+      onReasoningUnavailable:why=>{
+        if(generationTrace && !o.signal.aborted)generationTrace.reasoningCapability=why
+      }}
     let content=''
     const bound=()=>{if(content.length>maxTokens*16+4096)throw new ReviewRunError('模型输出超出安全上限，已停止接收。')}
     if (!extract && rt.stream) {
@@ -225,7 +232,7 @@ export async function runDailyReview(o:ReviewRun, runtime?:ReviewRuntime):Promis
           write(prefix+content)
           // The provider already delivered part of the final draft. Restarting
           // as extraction could overwrite it and misrepresent completion.
-          if(!(error instanceof ReviewRunError))throw new ReviewRunError('模型输出中断，已保留收到的草稿。')
+          if(!(error instanceof ReviewRunError))throw new ReviewRunError('模型输出中断，已保留收到的草稿。','生成过程中连接中断。请检查网络后重试。')
         }
         throw error
       }
@@ -264,10 +271,10 @@ export async function runDailyReview(o:ReviewRun, runtime?:ReviewRuntime):Promis
       check(o.signal)
       const e=error as {message?:string; status?:number; statusCode?:number;name?:string}
       if(error instanceof ReviewRunError)throw error
-      if(e?.name==='AbortError'||e?.name==='TimeoutError')throw new ReviewRunError('模型请求已超时或停止，草稿已保留。')
+      if(e?.name==='AbortError'||e?.name==='TimeoutError')throw new ReviewRunError('模型请求已超时或停止，草稿已保留。','生成过程中连接中断。请检查网络后重试。')
       const code=e?.status??e?.statusCode
-      if(code===401||code===403||e?.name==='AiAuthError')throw new ReviewRunError('当前模型鉴权失败，请检查现有模型配置。')
-      if(code===429)throw new ReviewRunError('模型当前限流，请稍后重试；已保留草稿。')
+      if(code===401||code===403||e?.name==='AiAuthError')throw new ReviewRunError('当前模型鉴权失败，请检查现有模型配置。','无法连接当前模型。请在 AI 设置中检查服务地址和密钥后重试。')
+      if(code===429)throw new ReviewRunError('模型当前限流，请稍后重试；已保留草稿。','AI 服务暂时繁忙，请稍后再生成回顾。')
       // Reject on unrelated HTTP statuses or structured moderation signals even
       // if an echoed user string happens to mention a context limit.
       let overflowDetail:unknown=error
@@ -282,7 +289,7 @@ export async function runDailyReview(o:ReviewRun, runtime?:ReviewRuntime):Promis
         } catch(parseError){if(parseError instanceof ReviewRunError)throw parseError}
       }
       if((code===undefined||[400,413,422].includes(code)) && isModelContextOverflowError(overflowDetail))throw new ReviewContextOverflowError()
-      throw new ReviewRunError('模型未能完成请求，请检查连接和模型窗口后重试；已保留草稿。')
+      throw new ReviewRunError('模型未能完成请求，请检查连接和模型窗口后重试；已保留草稿。','生成过程中连接中断。请检查网络后重试。')
     } finally {
       generationTrace=undefined
     }
@@ -292,22 +299,28 @@ export async function runDailyReview(o:ReviewRun, runtime?:ReviewRuntime):Promis
     Object.assign(summary,{source:'dailyReview.extract',forced})
     const {batches,preserved}=partition(initial,forced)
     let recoveryRequests=0,extractionRequests=0
-    const extractBatch=async(batch:Evidence[],depth:number,round:number,batchNumber:number,target:number,formatRetry=false,priorBudget=0):Promise<Evidence[]>=>{
+    const extractBatch=async(batch:Evidence[],depth:number,round:number,batchNumber:number,target:number,formatRetry=false,priorBudget=0,laterInitialBatches=0):Promise<Evidence[]>=>{
       const category=categoryOf(batch[0])
       const request=plan.extraction(batch,target,round>1)
       if(formatRetry)request[0].content+='仅返回非空纯文本摘要。'
-      const initialBudget=Math.min(4096,Math.max(512,Math.ceil(target*1.6),Math.ceil(textCost(batch)*.4)))
+      // The target is a writing goal, not a reliable upper bound on what a
+      // provider consumes. Give small batches some slack without borrowing
+      // more than the actual input envelope or depressing small windows.
+      const initialFloor=Math.min(1024,Math.floor(capacity*.2))
+      const initialBudget=Math.min(4096,Math.max(512,initialFloor,Math.ceil(target*1.6),Math.ceil(textCost(batch)*.4)))
       const remainingWindow=capacity-reqSize(request)
       const expected=Math.min(Math.max(initialBudget,priorBudget),remainingWindow)
       let spanId:string|undefined
-      let started=0
-      const finish=(action:'success'|'retry_format'|'split'|'increase_budget'|'stop')=>{
-        if(runId){
+      let started:number|undefined
+      const finish=(action:'success'|'retry_format'|'split'|'increase_budget'|'defer'|'stop')=>{
+        if(started!==undefined){
           const elapsed=performance.now()-started
           if(action==='success')successfulRequestMs+=elapsed
           else failedRequestMs+=elapsed
         }
-        if(spanId)finishAgentTraceSpan(runId,spanId,action==='success'?'success':'error',{action,retriesRemaining:6-recoveryRequests})
+        if(spanId)finishAgentTraceSpan(runId,spanId,action==='success'?'success':'error',{action,retriesRemaining:MAX_EXTRACTION_RECOVERIES-recoveryRequests})
+        started=undefined
+        spanId=undefined
         extractionTrace=undefined
       }
       const requestSummary=async(tokens:number)=>{
@@ -325,7 +338,7 @@ export async function runDailyReview(o:ReviewRun, runtime?:ReviewRuntime):Promis
           }
           spanId=startAgentTraceSpan(runId,'dailyReview.extract',extractionTrace)
         }
-        if (++extractionRequests > 54) throw new ReviewRunError('整理请求达到上限，请缩小材料范围；未静默丢弃材料。')
+        if (++extractionRequests > MAX_EXTRACTION_REQUESTS) throw new ReviewRunError('整理请求达到上限，请缩小材料范围；未静默丢弃材料。',reduceMaterials)
         if(runId)Object.assign(summary,{extractionRequests,recoveryRequests})
         const raw=(await send(request,true,tokens)).trim()
         if(!raw){
@@ -337,28 +350,29 @@ export async function runDailyReview(o:ReviewRun, runtime?:ReviewRuntime):Promis
         if(extractionTrace){
           const length=textCost(cards)
           Object.assign(extractionTrace,{parsedTokens:size(cards),parsedTextTokens:length,
-            cardCount:1,mergedCount:batch.length-1,coveredSourceCount:sourceIds(cards).length,
+            cardCount:1,mergedCount:batch.length-1,linkedInputCount:sourceIds(cards).length,
             maxTextTokens:length,medianTextTokens:length,p90TextTokens:length,overTargetCount:length>target?1:0})
         }
         finish('success')
         return cards
       }
-      try { return await requestSummary(expected) }
-      catch (initialError) {
+      const largerBudget=()=>outputBudget(request,Math.min(4096,Math.max(reserve,expected*2)))
+      const recover=async(initialError:unknown):Promise<Evidence[]>=>{
+        check(o.signal)
         let error=initialError
         let increasedBudget=priorBudget
-        if(error instanceof ReviewOutputLimitError && !priorBudget && recoveryRequests<6 && extractionRequests<54){
-          const more=outputBudget(request,Math.min(4096,Math.max(reserve,expected*2)))
+        if(error instanceof ReviewOutputLimitError && !priorBudget && recoveryRequests<MAX_EXTRACTION_RECOVERIES && extractionRequests<MAX_EXTRACTION_REQUESTS){
+          const more=largerBudget()
           if(more>expected){
             increasedBudget=more
             ++recoveryRequests
             finish('increase_budget')
-            status('正在为本批证据提炼增加输出预算')
+            status('正在继续整理学习材料')
             try {return await requestSummary(more)}
             catch(retryError){error=retryError}
           }
         }
-        if(error instanceof EmptySummaryError && !formatRetry && recoveryRequests<6 && extractionRequests<54){
+        if(error instanceof EmptySummaryError && !formatRetry && recoveryRequests<MAX_EXTRACTION_RECOVERIES && extractionRequests<MAX_EXTRACTION_REQUESTS){
           ++recoveryRequests
           finish('retry_format')
           // Resend only the original evidence. Never replay or repair untrusted model output.
@@ -368,13 +382,13 @@ export async function runDailyReview(o:ReviewRun, runtime?:ReviewRuntime):Promis
           finish('stop')
           throw error
         }
-        const parts=depth>=2||recoveryRequests>=6?[]:batch.length>1
+        const parts=depth>=2||recoveryRequests>=MAX_EXTRACTION_RECOVERIES?[]:batch.length>1
           ? [batch.slice(0,Math.ceil(batch.length/2)),batch.slice(Math.ceil(batch.length/2))]
           : splitEvidence(batch,Math.max(200,Math.floor(size(batch)/2)))
-        if(parts.length>=2 && recoveryRequests+parts.length<=6 && extractionRequests+parts.length<=54){
+        if(parts.length>=2 && recoveryRequests+parts.length<=MAX_EXTRACTION_RECOVERIES && extractionRequests+parts.length<=MAX_EXTRACTION_REQUESTS){
           recoveryRequests+=parts.length
           finish('split')
-          status(error instanceof ReviewContextOverflowError ? '模型报告上下文超限，正在缩小批次重试' : '提炼输出达到上限，正在缩小批次重试')
+          status('正在分组整理学习材料')
           const result:typeof rows=[]
           const total=textCost(batch)
           for(const part of parts){
@@ -385,9 +399,30 @@ export async function runDailyReview(o:ReviewRun, runtime?:ReviewRuntime):Promis
         }
         finish('stop')
         if(error instanceof ReviewOutputLimitError){
-          throw new ReviewRunError('整理材料时达到模型长度上限，尚未生成回顾正文。请减少本次选材后重试。'+error.diagnostic(window))
+          const reason=extractionRequests>=MAX_EXTRACTION_REQUESTS?'本轮提炼请求已达上限':
+            recoveryRequests>=MAX_EXTRACTION_RECOVERIES?'本轮恢复机会已用尽':
+            largerBudget()<=expected?'当前批次的上下文或单次提炼上限不允许再加额':
+            '加额后仍截断，无法在限制内继续拆分'
+          const phase=round===1?`第 ${batchNumber}/${batches.length} 批`:`第 ${batchNumber} 次合并`
+          throw new ReviewRunError('整理材料时达到模型长度上限，尚未生成回顾正文。'+phase+'，'+reason+'。请减少本次选材后重试。'+error.diagnostic(window),reduceMaterials)
         }
         throw error
+      }
+      try { return await requestSummary(expected) }
+      catch (error) {
+        const reserved=Math.min(2,laterInitialBatches)
+        // Park only an already-truncated initial batch, and only if retrying
+        // it would spend a slot reserved for a pending first attempt. If later
+        // batches don't need it, the parked retry still uses that same slot.
+        // This is best effort for initial length failures; advanced split and
+        // format recovery still share the same global ceiling as before.
+        if(reserved && error instanceof ReviewOutputLimitError && !priorBudget && largerBudget()>expected &&
+          recoveryRequests>=MAX_EXTRACTION_RECOVERIES-reserved && recoveryRequests<MAX_EXTRACTION_RECOVERIES &&
+          extractionRequests<MAX_EXTRACTION_REQUESTS){
+          finish('defer')
+          throw new DeferredExtraction(()=>recover(error))
+        }
+        return recover(error)
       }
     }
     const parents=batches.map(batch=>aggregate(batch,''))
@@ -395,7 +430,7 @@ export async function runDailyReview(o:ReviewRun, runtime?:ReviewRuntime):Promis
     const available=limit-fixed
     if(available<batches.length){
       stage='structure-limit'
-      throw new ReviewRunError('容纳摘要的空间不足，请减少材料或提高当前模型窗口。')
+      throw new ReviewRunError('容纳摘要的空间不足，请减少材料或提高当前模型窗口。',reduceMaterials)
     }
     const weights=batches.map(batch=>Math.sqrt(textCost(batch)))
     const total=weights.reduce((sum,w)=>sum+w,0)
@@ -404,15 +439,27 @@ export async function runDailyReview(o:ReviewRun, runtime?:ReviewRuntime):Promis
     const cost=()=>inputCost(assembled(),'compacted')
     Object.assign(summary,{round1Before:originalTokens,round1Fixed:fixed,round1Target:available,
       round1Batches:batches.length,round1Fragments:batches.flat().length,round1Reused:preserved.length})
+    const primary:(Evidence[]|DeferredExtraction)[]=[]
     for(const [index,batch] of batches.entries()){
       status('正在提炼所选材料 '+(index+1)+'/'+batches.length)
       const target=Math.max(1,Math.floor(available*weights[index]/total))
-      const parts=await extractBatch(batch,0,1,index+1,target)
+      try {
+        primary.push(await extractBatch(batch,0,1,index+1,target,false,0,batches.length-index-1))
+      } catch(error) {
+        if(!(error instanceof DeferredExtraction))throw error
+        primary.push(error)
+      }
+    }
+    // Keep final summary order unchanged even when a retry ran later.
+    for(const item of primary){
+      check(o.signal)
+      if(item instanceof DeferredExtraction)status('正在汇总学习材料')
+      const parts=item instanceof DeferredExtraction?await item.resume():item
       nodes.push(...parts.map(row=>({row,level:1})))
     }
     nodes.push(...preserved.map(row=>({row,level:0})))
     let current=cost()
-    Object.assign(summary,{round1After:current,round1Cards:nodes.length,round1CoveredSources:sourceIds(assembled()).length,
+    Object.assign(summary,{round1After:current,round1Cards:nodes.length,round1LinkedInputs:sourceIds(assembled()).length,
       round1Gap:Math.max(0,current-limit),round1Reduction:1-current/originalTokens})
     // Recheck the complete envelope after each change. Never replace a useful
     // summary with a larger one or re-send unaffected groups.
@@ -426,11 +473,11 @@ export async function runDailyReview(o:ReviewRun, runtime?:ReviewRuntime):Promis
       const accepted=serverOverflow?goal:elasticLimit
       const maximum=serverOverflow?Math.min(6,reductions+1):6
       if(serverOverflow){
-        if(recoveryRequests>=6 || reductions>=6 || extractionRequests>=54)throw new ReviewContextOverflowError()
+        if(recoveryRequests>=MAX_EXTRACTION_RECOVERIES || reductions>=6 || extractionRequests>=MAX_EXTRACTION_REQUESTS)throw new ReviewContextOverflowError()
         recoveryRequests++
         summary.serverRecompression=true
       }
-      while(current>accepted && reductions<maximum && extractionRequests<54){
+      while(current>accepted && reductions<maximum && extractionRequests<MAX_EXTRACTION_REQUESTS){
         const selected=nextReduction(nodes,items=>reqSize(plan.extraction(items,999999,true))+512<=capacity)
         if(!selected.length)break
         const batch=selected.map(n=>n.row)
@@ -456,10 +503,10 @@ export async function runDailyReview(o:ReviewRun, runtime?:ReviewRuntime):Promis
         nodes.splice(0,nodes.length,...next)
         current=after
       }
-      Object.assign(summary,{reductions,borrowedTokens:Math.max(0,current-limit),finalTokens:current,finalGroups:nodes.length,finalCoveredSources:sourceIds(assembled()).length})
+      Object.assign(summary,{reductions,borrowedTokens:Math.max(0,current-limit),finalTokens:current,finalGroups:nodes.length,finalLinkedInputs:sourceIds(assembled()).length})
       if(current>elasticLimit || (serverOverflow && current>=start)){
         stage='insufficient-compression'
-        throw new ReviewRunError('所有证据均已提炼，但合并仍超过上下文；请减少材料或提高当前模型窗口。')
+        throw new ReviewRunError('合并摘要后仍超过上下文；请减少材料或提高当前模型窗口。',reduceMaterials)
       }
       const result=assembled()
       ledger=groupLedger(result,originalLedger)
@@ -469,7 +516,7 @@ export async function runDailyReview(o:ReviewRun, runtime?:ReviewRuntime):Promis
   const execute=async()=>{
     let evidence=rows
     let reduce:Awaited<ReturnType<typeof compact>>|undefined
-    const supplementOverflow=()=>new ReviewRunError('原材料与本次确认的补读超出模型容量，未改为分批或静默删除。请减少补读或选择只用原材料后重新生成。')
+    const supplementOverflow=()=>new ReviewRunError('原材料与本次确认的补读超出模型容量，未改为分批或静默删除。请减少补读或选择只用原材料后重新生成。','补读内容太多，请减少补读段落或只用原材料生成回顾。')
     if (originalTokens>limit) {
       if(o.hasApprovedSupplements)throw supplementOverflow()
       reduce=await compact(rows,false)
@@ -488,10 +535,7 @@ export async function runDailyReview(o:ReviewRun, runtime?:ReviewRuntime):Promis
       const minimumDeep=Math.max(4096,preferredOutput(false)+1024)
       const preemptive=o.deep && rt.canDisableReasoning===true && available<minimumDeep
       const useDeep=o.deep&&!preemptive
-      if(preemptive){
-        summary.reasoningPreflight=true
-        status('深度思考与正文共用的输出额度不足，本次直接用普通模式生成。')
-      }
+      if(preemptive)summary.reasoningPreflight=true
       const maxTokens=preemptive?Math.min(available,Math.max(4096,preferredOutput(false))):available
       try {return await send(request,false,maxTokens,'',useDeep)}
       catch(error){
@@ -501,7 +545,7 @@ export async function runDailyReview(o:ReviewRun, runtime?:ReviewRuntime):Promis
         const recoveryDeep=useDeep&&!ordinaryRecovery
         const lengthMessage=(partial:boolean,issue:ReviewOutputLimitError)=>new ReviewRunError(
           (partial?'撰写回顾时达到模型长度上限，已保留收到的草稿。':'模型达到长度上限，未返回回顾正文。')+
-          '可缩小选材、改用较短篇幅或关闭深度思考后重试。'+issue.diagnostic(window))
+          '可缩小选材或改用较短篇幅后重试。'+issue.diagnostic(window),'回顾篇幅超过了当前模型的限制。请选择「精简」或减少学习材料后重试。')
         // A length reason may also mean provider context overflow. With
         // specifically approved supplemental material, stop without resending.
         if(o.hasApprovedSupplements || (!hasDraft&&!ordinaryRecovery))throw lengthMessage(hasDraft,error)
@@ -518,8 +562,8 @@ export async function runDailyReview(o:ReviewRun, runtime?:ReviewRuntime):Promis
           ? Math.max(preferred,Math.min(4096,outputCeiling??preferredOutput(o.deep))) : preferred
         const remaining=outputBudget(continuation,ceiling)
         if(remaining<Math.min(768,reserve))throw lengthMessage(hasDraft,error)
-        status(ordinaryRecovery?(hasDraft?'深度思考达到长度上限，本次以普通模式续写一次。':
-          '深度思考达到长度上限，未产出正文，本次以普通模式重试一次。'):'输出达到上限，正在尝试续写一次')
+        if(ordinaryRecovery)summary.reasoningRecovery=true
+        status(rt.stream?'正在生成回顾':'正在生成回顾（当前配置整篇返回）')
         try {
           const next=await send(continuation,false,remaining,hasDraft?error.partial:'',recoveryDeep,true)
           if(!next.trim())throw new ReviewRunError(hasDraft?'续写未返回内容，已保留收到的草稿。':'重试未返回回顾正文。')
@@ -538,7 +582,7 @@ export async function runDailyReview(o:ReviewRun, runtime?:ReviewRuntime):Promis
     catch(error) {
       if (!(error instanceof ReviewContextOverflowError)) throw error
       if(o.hasApprovedSupplements)throw supplementOverflow()
-      status('模型报告上下文超限，正在分批整理')
+      status('正在分批整理学习材料')
       // Do not spend the newly freed input space on a larger output allowance.
       const previousOutput=outputBudget(generation(evidence,reduce?'compacted':'selected'),preferredOutput(o.deep))
       if(reduce)evidence=await reduce(true)
@@ -552,7 +596,7 @@ export async function runDailyReview(o:ReviewRun, runtime?:ReviewRuntime):Promis
     stage='verify'
     check(o.signal)
     const links=documentLinks(o.materials)
-    const result=headline(o.date)+formatReview(body,ledger)+(links?'\n\n## 相关文档'+links:'')
+    const result=headline(o.date)+formatReviewDocument(body,ledger)+(links?'\n\n## 相关文档'+links:'')
     o.onUpdate(result)
     return result
   }

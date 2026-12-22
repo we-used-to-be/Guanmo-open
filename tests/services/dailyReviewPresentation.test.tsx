@@ -112,7 +112,13 @@ describe('review rendering and local source boundary',()=>{
   })
   it('allows constrained chart JSON and never trusts HTML, active SVG or remote assets',()=>{
     const chart='```echarts\n{"series":[{"type":"bar","data":[1,3]}]}\n```'
-    expect(inertMarkdown(chart)).toBe(chart)
+    const cartesian = inertMarkdown(chart)
+    expect(cartesian.startsWith('```echarts\n')).toBe(true)
+    expect(JSON.parse(cartesian.split('\n')[1])).toEqual({
+      xAxis:{type:'category',data:['1','2']}, yAxis:{type:'value'},
+      series:[{type:'bar',data:[1,3]}],
+    })
+    expect(inertMarkdown(cartesian)).toBe(cartesian)
     for(const value of [
       '<details open><summary>伪造</summary></details>',
       '```svg\n<svg onload="bad()"><script>bad()</script></svg>\n```',
@@ -120,6 +126,48 @@ describe('review rendering and local source boundary',()=>{
       '```echarts\n{"series":[{"type":"bar","symbol":"image://https://bad"}]}\n```',
     ])expect(inertMarkdown(value)).not.toMatch(/bad|伪造|<details/)
   })
+  it('uses fresh pure-data options for line and pie charts and drops unrecognized settings',()=>{
+    const wrap=(config:unknown)=>'```echarts\n'+JSON.stringify(config)+'\n```'
+    const line=inertMarkdown(wrap({
+      title:{text:'延迟对比',left:'center'}, xAxis:{name:'阶段',data:['读入','显示'],axisLabel:{margin:12}},
+      yAxis:{name:'毫秒',splitNumber:3}, legend:{top:32}, grid:{left:40},
+      series:[{type:'line',name:'中位数',data:[2.3,1.6],smooth:true,lineStyle:{width:4}}],
+    }))
+    expect(JSON.parse(line.split('\n')[1])).toEqual({
+      title:{text:'延迟对比'}, xAxis:{type:'category',data:['读入','显示'],name:'阶段'}, yAxis:{type:'value',name:'毫秒'},
+      series:[{type:'line',name:'中位数',data:[2.3,1.6]}],
+    })
+    const horizontal=inertMarkdown(wrap({
+      yAxis:{type:'category',data:['阅读','复习']},
+      series:{type:'bar',data:[{value:2,itemStyle:{color:'bad'}},{value:4}]},
+    }))
+    expect(JSON.parse(horizontal.split('\n')[1])).toEqual({
+      xAxis:{type:'value'},yAxis:{type:'category',data:['阅读','复习']},
+      series:[{type:'bar',data:[2,4]}],
+    })
+    const pie=inertMarkdown(wrap({
+      series:{type:'pie',name:'主题',data:[{name:'基本概念',value:2,selected:true},{name:'练习',value:3}],radius:['30%','60%']},
+    }))
+    expect(JSON.parse(pie.split('\n')[1])).toEqual({
+      series:[{type:'pie',name:'主题',data:[{name:'基本概念',value:2},{name:'练习',value:3}]}],
+    })
+    expect(inertMarkdown(pie)).toBe(pie)
+    expect(inertMarkdown(wrap({series:[{type:'scatter',data:[[1,2]]}]}))).toBe('（不受支持的图表已省略）')
+    expect(inertMarkdown(wrap({series:[{type:'bar',data:[1,NaN]}]}))).toBe('（不受支持的图表已省略）')
+  })
+
+  it('never folds pure follow-up questions as answers but keeps valid structured solutions',()=>{
+    const numbered='## 主动回忆\n\nQ1. 周期怎样计算？\n\n## 参考答案\n\n'
+    expect(()=>formatReview(numbered+'Q1. 怎样求周期？',[])).toThrow(/编号/)
+    expect(formatReview(numbered+'Q1. 先相乘。后续还要检查什么？',[])).toContain('先相乘')
+    const unnumbered='## 主动回忆\n\n### 周期怎样计算？\n\n'
+    expect(()=>formatReview(unnumbered+'- 有哪些条件？\n- 存在停顿吗？',[])).toThrow(/编号/)
+    const explanation=formatReview(unnumbered+'为什么要考虑停顿？因为它会延长总耗时。',[])
+    expect(explanation).toContain('展开查看参考答案')
+    expect(explanation).toContain('因为它会延长总耗时')
+    expect(formatReview('## 主动回忆\n\n### 时间公式\n\n$$\nt=nT\n$$',[])).toContain('t=nT')
+  })
+
   it('uses only explicitly bound local Markdown targets and retains internal coverage checks',()=>{
     const rows=Array.from({length:72},(_,i)=>({id:String(i),kind:'document',title:'title'+i,text:'内容'}))
     const {rows:source,ledger}=freezeMaterials(rows)

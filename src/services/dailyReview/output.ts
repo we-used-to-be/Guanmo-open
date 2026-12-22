@@ -1,4 +1,3 @@
-import {parseEChartsOption} from '../echartsOption'
 import {ReviewRunError} from './errors'
 import {remark} from 'remark'
 import remarkGfm from 'remark-gfm'
@@ -44,30 +43,132 @@ function staticSvg(source:string):string|undefined {
   try{return draw(root,0)}catch{return}
 }
 
+function asChartRecord(value:unknown):Record<string,unknown>|undefined {
+  if(value && typeof value==='object' && !Array.isArray(value))return value as Record<string,unknown>
+}
+function chartCaption(value:unknown):string|undefined {
+  const text=typeof value==='string'?value.trim():chartNumber(value)?String(value):''
+  return text && text.length<=80 && /^[\p{L}\p{M}\p{N} .,+%()（）·、，—–_°-]+$/u.test(text)?text:undefined
+}
+function chartNumber(value:unknown):value is number {
+  return typeof value==='number' && Number.isFinite(value) && Math.abs(value)<=1e15
+}
+
+// Scalar line/bar data can describe one category dimension and one numeric
+// dimension only. Omit shapes we cannot represent rather than changing units,
+// scale or axis direction. As with the rest of the chart, reconstruct from data.
+function chartAxes(rawX:unknown,rawY:unknown,count:number,positive:boolean) {
+  const x=rawX===undefined?{}:asChartRecord(rawX), y=rawY===undefined?{}:asChartRecord(rawY)
+  if(!x || !y)return
+  const axisType=(axis:Record<string,unknown>)=>axis.type===undefined && axis.data!==undefined?'category':axis.type
+  const xt=axisType(x),yt=axisType(y)
+  const horizontal=yt==='category'
+  const cat=horizontal?y:x, num=horizontal?x:y
+  const catType=horizontal?yt:xt, numType=horizontal?xt:yt
+  if((catType!==undefined && catType!=='category') ||
+     (numType!==undefined && numType!=='value' && numType!=='log') || num.data!==undefined)return
+  const log=numType==='log'
+  if(log && !positive)return
+  const labels=cat.data===undefined?Array.from({length:count},(_,i)=>String(i+1)):cat.data
+  if(!Array.isArray(labels) || labels.length<count || labels.length>80)return
+  const categories=labels.map(chartCaption)
+  if(categories.some(label=>label===undefined))return
+  for(const axis of [cat,num]){
+    if(axis.inverse!==undefined && typeof axis.inverse!=='boolean')return
+    // Breaks remove ranges; their geometry is not supported by our subset.
+    if(axis.breaks!==undefined)return
+  }
+  if(cat.min!==undefined || cat.max!==undefined || cat.logBase!==undefined)return
+  const {min,max,logBase,scale}=num
+  if(min!==undefined && (!chartNumber(min) || (log && min<=0)))return
+  if(max!==undefined && (!chartNumber(max) || (log && max<=0)))return
+  if(typeof min==='number' && typeof max==='number' && min>=max)return
+  // Bases very close to 1 may require excessive ticks. Keep the common bounded
+  // range; never silently replace an unsupported base with the ECharts default.
+  if(logBase!==undefined && (!log || !chartNumber(logBase) || logBase<2 || logBase>1000))return
+  if(scale!==undefined && (log || typeof scale!=='boolean'))return
+  const labelProps=(axis:Record<string,unknown>)=>{
+    const name=chartCaption(axis.name)
+    return {...(name?{name}:{}),...(typeof axis.inverse==='boolean'?{inverse:axis.inverse}:{})}
+  }
+  const category={type:'category',data:categories,...labelProps(cat)}
+  const numeric={type:log?'log':'value',...labelProps(num),
+    ...(logBase!==undefined?{logBase}:{}),...(min!==undefined?{min}:{}),...(max!==undefined?{max}:{}),
+    ...(scale!==undefined?{scale}:{})}
+  return {xAxis:horizontal?numeric:category,yAxis:horizontal?category:numeric}
+}
+
+// AI charts are data, not renderer options. No untrusted object or style
+// subtree is forwarded. Hand-authored Markdown still uses the regular parser.
+function staticChart(source:string):string|undefined {
+  if(source.length>16000)return
+  let input:Record<string,unknown>|undefined
+  try{input=asChartRecord(JSON.parse(source))}catch{return}
+  if(!input)return
+  const inputSeries=Array.isArray(input.series)?input.series:[input.series]
+  if(!inputSeries.length || inputSeries.length>6)return
+  type Series={type:'line'|'bar';data:number[];name?:string}
+    | {type:'pie';data:{name:string;value:number}[];name?:string}
+  const series:Series[]=[]
+  let cartesianCount=0
+  for(const raw of inputSeries){
+    const item=asChartRecord(raw)
+    if(!item || !Array.isArray(item.data) || !item.data.length || item.data.length>80)return
+    const name=chartCaption(item.name)
+    const optionalName=name?{name}:{}
+    if(item.type==='line'||item.type==='bar'){
+      const data=item.data.map(point=>asChartRecord(point)?.value??point)
+      if(!data.every(chartNumber))return
+      cartesianCount=Math.max(cartesianCount,item.data.length)
+      series.push({type:item.type,data,...optionalName})
+    }else if(item.type==='pie'){
+      const points:{name:string;value:number}[]=[]
+      for(const [index,rawPoint] of item.data.entries()){
+        const point=asChartRecord(rawPoint)
+        const label=point?chartCaption(point.name):String(index+1)
+        const value=point?point.value:rawPoint
+        if(!label || !chartNumber(value) || value<0)return
+        points.push({name:label,value})
+      }
+      series.push({type:'pie',data:points,...optionalName})
+    }else{return}
+  }
+  const title=chartCaption(asChartRecord(input.title)?.text)
+  let axes:Record<string,unknown>={}
+  if(cartesianCount){
+    const result=chartAxes(input.xAxis,input.yAxis,cartesianCount,series.every(s=>s.type==='pie'||s.data.every(v=>v>0)))
+    if(!result)return
+    axes=result
+  }
+  const chart=JSON.stringify({...(title?{title:{text:title}}:{}),...axes,series})
+  if(chart.length<=16000)return chart
+}
 function safePass(raw:string) {
   const edits:{from:number;to:number;text:string}[]=[]
   const passive=new Set(['','text','txt','plaintext','python','py','js','javascript','ts','typescript','rust','c','cpp','css','json','sql','bash','sh','yaml','toml','java','kotlin','swift','go','diff'])
-  function visit(n:Node) {
+  function visit(n:Node,topLevel=false) {
     let replacement:string|undefined
     if(['link','linkReference','definition','image','imageReference','html'].includes(n.type)) replacement='（外部内容已禁用）'
     const language=(n.lang||'').toLowerCase()
     // Exact allowlist (including casing-normalized checks): an alias such as
     // "echarts.extra" must not reach a renderer which extracts only the prefix.
     if(n.type==='code' && language==='mermaid' && !safeDiagram(n.value||'')) replacement='（不受支持的流程图已省略）'
-    if(n.type==='code' && language!=='mermaid' && language!=='math' && !passive.has(language)){
+    if(n.type==='code' && language==='echarts'){
       const source=n.value||''
-      const allowed=language==='echarts' && source.length<=16000 && parseEChartsOption(source).ok
-        || language==='svg' && staticSvg(source)
-      if(!allowed)replacement='（不受支持的嵌入块已省略）'
+      const chart=topLevel?staticChart(source):undefined
+      if(!chart)replacement='（不受支持的图表已省略）'
+      else if(chart!==source || n.lang!=='echarts')replacement='```echarts\n'+chart+'\n```'
+    }else if(n.type==='code' && language!=='mermaid' && language!=='math' && !passive.has(language)){
+      if(language!=='svg' || !staticSvg(n.value||''))replacement='（不受支持的嵌入块已省略）'
     }
     if((n.type==='math'||n.type==='inlineMath'||n.type==='code'&&language==='math')&& /\\(?:href|url|includegraphics|html(?:Class|Style|Id|Data)|require|def|gdef|newcommand|renewcommand|csname|catcode)\b/i.test(n.value||''))replacement='（不受支持的公式已省略）'
     if(replacement!==undefined && typeof n.position?.start.offset==='number' && typeof n.position.end.offset==='number') {
       edits.push({from:n.position.start.offset,to:n.position.end.offset,text:replacement})
       return
     }
-    n.children?.forEach(visit)
+    n.children?.forEach(child=>visit(child))
   }
-  visit(parser.parse(raw))
+  parser.parse(raw).children.forEach(node=>visit(node,true))
   if (!edits.length)return raw
   let out='',i=0
   for (const e of edits){out+=raw.slice(i,e.from)+e.text;i=e.to}
@@ -165,7 +266,8 @@ export function prepareReviewDraft(raw:string,ledger:LedgerEntry[]):string {
   return withoutSources(applyEdits(clean,rejected.map(range=>({...range,text:'（含未确认的资料引用）'}))))
 }
 
-const mismatch=()=>new ReviewRunError('回顾题目与答案编号没有对应，草稿尚未通过校验，请重试。')
+class ExerciseFormatError extends ReviewRunError {}
+const mismatch=()=>new ExerciseFormatError('回顾题目与答案编号没有对应，草稿尚未通过校验，请重试。')
 function presentBlocks(value:string){
   // Only split plain prose. Do not touch equations, lists, code, tables or
   // constructs that could acquire Markdown semantics at a new line boundary.
@@ -197,6 +299,26 @@ function foldedAnswer(answer:string){
 
 const questionPattern=/^(?:#{1,6}[ \t]+)?(?:\*\*)?Q(\d+)(?=[ \t、：:.)）、.，？！?？。*]|$)[ \t、：:.)）、.，*]*/gim
 
+// Only reject an unmistakable question-only body. Equations, tables, code
+// and question-followed-by-an-explanation remain valid answer structures.
+function questionOnlyBody(markdown:string):boolean {
+  const question=(text:string)=>/^[^。！？?!\n]+[？?]$/.test(text.trim())
+  function questionBlock(node:Node):boolean {
+    if(node.type==='paragraph')return visibleProse(node).split('\n').filter(line=>line.trim()).every(question)
+      && Boolean(visibleProse(node).trim())
+    return (node.type==='list'||node.type==='listItem') && Boolean(node.children?.length)
+      && node.children!.every(questionBlock)
+  }
+  const {children}=parser.parse(markdown)
+  return children.length>0 && children.every(questionBlock)
+}
+function beginsWithQuestion(markdown:string):boolean {
+  const first=parser.parse(markdown).children[0]
+  if(first?.type!=='paragraph')return false
+  const text=visibleProse(first).trim()
+  return /^[^。！？?!\n]+[？?](?:\s|$)/.test(text)
+}
+
 // Recover unnumbered heading/answer pairs locally. Never invent an
 // application scenario from a topic name or interpret a bare exercise as its solution.
 function exerciseEdits(value:string,nodes:ReturnType<typeof parser.parse>['children']){
@@ -225,7 +347,7 @@ function exerciseEdits(value:string,nodes:ReturnType<typeof parser.parse>['child
       const to=nodes[topics[n+1]??end]?.position?.start.offset??value.length
       const title=value.slice(pos.start.offset,pos.end.offset).replace(/^###\s+/,'').trim()
       const answer=value.slice(pos.end.offset,to).trim()
-      if(!answer || (application && !/[？?]$|^【(?:计算|分析|应用|辨析|综合)】/.test(title)))throw mismatch()
+      if(!answer || questionOnlyBody(answer) || (application && !/[？?]$|^【(?:计算|分析|应用|辨析|综合)】/.test(title)))throw mismatch()
       const question=application?title:index===i?'今天学到的关键知识有哪些？':
         /[？?]$/.test(title)?title:/公式$/.test(title)?'如何写出「'+title+'」并解释各变量？':'如何解释「'+title+'」？'
       edits.push({from,to,text:'\n\n**'+(application?'应用 ':'回忆 ')+(n+1)+'** '+question+foldedAnswer(answer)})
@@ -240,7 +362,7 @@ export function formatReview(raw:string,ledger:LedgerEntry[]):string {
   const clean=inertMarkdown(raw)
   if(scanCitations(clean,ledger).invalid)throw new ReviewRunError('回顾包含未选择的来源编号，草稿尚未通过校验，请重试。')
   const value=withoutSources(clean)
-  const questions=new Map<string,number>(),answers=new Map<string,string>()
+  const questions=new Map<string,{end:number;explicit:boolean}>(),answers=new Map<string,string>()
   let answerSection=false,sectionStart=-1,sectionEnd=value.length
   let pending:{id:string;body:number}|undefined
   function finish(end:number){
@@ -249,11 +371,11 @@ export function formatReview(raw:string,ledger:LedgerEntry[]):string {
     const content=value.slice(body,end).trim()
     if(!content || !content.replace(/[*_~\s]/g,''))throw mismatch()
     if(answerSection){
-      if(answers.has(id))throw mismatch()
+      if(answers.has(id) || (questions.get(id)?.explicit && questionOnlyBody(content)))throw mismatch()
       answers.set(id,content)
     }else{
       if(questions.has(id))throw mismatch()
-      questions.set(id,end)
+      questions.set(id,{end,explicit:beginsWithQuestion(content)})
     }
     pending=undefined
   }
@@ -286,12 +408,24 @@ export function formatReview(raw:string,ledger:LedgerEntry[]):string {
   finish(value.length)
   if((!edits.length&&!questions.size)||questions.size!==answers.size)throw mismatch()
   if(sectionStart>=0)edits.push({from:sectionStart,to:sectionEnd,text:''})
-  for(const [id,end] of questions){
+  for(const [id,{end}] of questions){
     const answer=answers.get(id)
     if(!answer)throw mismatch()
     edits.push({from:end,to:end,text:foldedAnswer(answer)})
   }
   return presentBlocks(applyEdits(value,edits).trim())
+}
+
+// Formatting is optional for a document. Keep verification strict for callers
+// that need paired exercises, and never recover a failed citation check here.
+export function formatReviewDocument(raw:string,ledger:LedgerEntry[]):string {
+  try{return formatReview(raw,ledger)}
+  catch(error){
+    if(!(error instanceof ExerciseFormatError))throw error
+    const text=prepareReviewDraft(raw,ledger).trim()
+    if(!text)throw new ReviewRunError('空回顾','没有收到回顾正文。请重新生成，或在 AI 设置中切换对话模型。')
+    return presentBlocks(text)
+  }
 }
 
 export function verifyReview(raw:string,ledger:LedgerEntry[]){

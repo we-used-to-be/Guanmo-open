@@ -1404,12 +1404,12 @@ html[data-fullscreen-transition-phase='focusing'] #root {
   border-radius: var(--gm-radius-surface);
 }
 
-.gm-settings-tabs .gm-segmented-tabs {
+:is(.gm-settings-tabs, .gm-dr-options) .gm-segmented-tabs {
   border-radius: var(--gm-radius-surface);
 }
 
-.gm-settings-tabs .gm-segmented-tabs__indicator,
-.gm-settings-tabs .gm-segmented-tabs__item {
+:is(.gm-settings-tabs, .gm-dr-options) .gm-segmented-tabs__indicator,
+:is(.gm-settings-tabs, .gm-dr-options) .gm-segmented-tabs__item {
   border-radius: var(--gm-radius-compact);
 }
 

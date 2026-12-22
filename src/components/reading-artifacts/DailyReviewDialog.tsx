@@ -5,6 +5,10 @@ import { History, X } from 'lucide-react'
 import { useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 import { ReviewMaterialItem } from './ReviewMaterialItem'
+import { SegmentedTabs } from '@/components/common/SegmentedTabs'
+import {
+  getRememberedReviewDialogDraft, rememberReviewDialogDraft, rememberReviewSourceChoices, revalidateReviewSourceChoices,
+} from '@/services/dailyReview/dialogDraft'
 import { createChatProvider, getAiClient, getAiConfig, isAiReady, isLocalApi } from '@/services/ai/aiClient'
 import { normalizeRequestTimeoutMs } from '@/services/requestTimeout'
 import { hasApiCredential } from '@/services/apiConnection'
@@ -14,7 +18,7 @@ import { openFile } from '@/services/fileSystem'
 import { formatFileSize, parseFileTooLargeError, readMarkdownFileForOpen } from '@/services/markdownFileOpenPolicy'
 import { useEditorStore } from '@/stores/editorStore'
 import { isTauri, reviewDocumentAccessible } from '@/hooks/useTauri'
-import { currentReviewDay, reviewDayRange } from '@/services/dailyReview/date'
+import { currentReviewDay, DEFAULT_REVIEW_CUTOFF, isReviewCutoff, reviewDayRange } from '@/services/dailyReview/date'
 import { collectReviewMaterials, recentReviewSuggestions, reviewDocumentPathKey, type ReviewMaterial } from '@/services/dailyReview/collector'
 import { groupReviewChats } from '@/services/dailyReview/chatGroups'
 import { canDisableReviewReasoning, estimateReviewInput, fitReviewSupplements, getDailyReviewError, runDailyReview } from '@/services/dailyReview/runner'
@@ -31,20 +35,24 @@ const sourceClass = 'rounded-lg border border-gm-border-subtle'
 const modalInset = { paddingInline: 6 }
 const primaryClass = 'gm-daily-review-submit shrink-0 rounded-md bg-gm-primary px-4 py-2 font-bold text-white disabled:opacity-50'
 const rowClass = 'gm-daily-review-row flex flex-wrap items-center gap-2'
+const settingRowClass = 'gm-setting-field flex min-h-[42px] flex-wrap items-center justify-between gap-2'
+const settingChoiceClass = 'ml-auto w-[168px]'
 const snippetClass = 'max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-md bg-gm-canvas p-2 text-caption'
 const PREFS = 'guanmo:daily-review:prefs:v1'
+const MODE_CHOICES = [{value:'daily',label:'日常'}, {value:'exam',label:'备考'}] as const
+const LENGTH_CHOICES = [{value:'short',label:'精简'}, {value:'standard',label:'标准'}, {value:'detailed',label:'详细'}] as const
 type Mode = 'exam' | 'daily'
 type Length = 'short' | 'standard' | 'detailed'
-function getPreferences(): { mode: Mode; length: Length; cutoff: string; suggestSupplements: boolean } {
+function getPreferences(): { mode: Mode; length: Length; cutoff?: string; suggestSupplements: boolean } {
   try {
     const saved = JSON.parse(localStorage.getItem(PREFS) || '{}')
     return {
       mode: saved.mode === 'daily' ? 'daily' : 'exam',
       length: saved.length === 'short' || saved.length === 'detailed' ? saved.length : 'standard',
-      cutoff: typeof saved.cutoff === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(saved.cutoff) ? saved.cutoff : '04:00',
+      cutoff: isReviewCutoff(saved.cutoff) ? saved.cutoff : undefined,
       suggestSupplements: saved.suggestSupplements === true,
     }
-  } catch { return { mode: 'exam', length: 'standard', cutoff: '04:00', suggestSupplements: false } }
+  } catch { return { mode: 'exam', length: 'standard', suggestSupplements: false } }
 }
 
 function priorCivilDay(day: string) {
@@ -71,6 +79,11 @@ type SupplementPreparation = {
 type SupplementApproval = {
   preparation: SupplementPreparation
   materials: readonly ReviewMaterial[]
+}
+
+function canPassivelyCheckPath(path: string) {
+  // UNC/device paths must still be explicitly opened by the user.
+  return !path.replace(/\\/g, '/').startsWith('//') || /^[A-Za-z]:\//.test(reviewDocumentPathKey(path))
 }
 
 function isReviewMark(item: ReviewMaterial) {
@@ -121,11 +134,17 @@ export function DailyReviewDialog({ onClose }: { onClose: () => void }) {
   const supplementControl = useRef<AbortController | null>(null)
   const mounted = useRef(false)
   const [initial] = useState(getPreferences)
+  const [initialDraft] = useState(getRememberedReviewDialogDraft)
+  const sourceChoicesToRestore = useRef(initialDraft?.sources)
+  const [restoringDocuments, setRestoringDocuments] = useState(() => Boolean(initialDraft?.documents.length))
+  const [restorationNotice, setRestorationNotice] = useState('')
+  const [restoredSourcesChanged, setRestoredSourcesChanged] = useState(false)
+  const [uncertainExclusionRange, setUncertainExclusionRange] = useState(initialDraft?.uncertainExclusionRange)
   const [mode, setMode] = useState<Mode>(initial.mode)
   const [length, setLength] = useState<Length>(initial.length)
-  const [deep, setDeep] = useState(true)
-  const [cutoff, setCutoff] = useState(initial.cutoff)
-  const [day, setDay] = useState(() => currentReviewDay(initial.cutoff))
+  const [savedCutoff, setSavedCutoff] = useState(initial.cutoff)
+  const cutoff = savedCutoff ?? DEFAULT_REVIEW_CUTOFF
+  const [day, setDay] = useState(() => initialDraft?.day || currentReviewDay(cutoff))
   const [loading, setLoading] = useState(true)
   const [loadedRange, setLoadedRange] = useState('')
   const [warning, setWarning] = useState<string[]>([])
@@ -133,7 +152,7 @@ export function DailyReviewDialog({ onClose }: { onClose: () => void }) {
   const [sources, setSources] = useState<ReviewMaterial[]>([])
   const [sourceSelected, setSourceSelected] = useState<Set<string>>(() => new Set())
   const [sourceExcluded, setSourceExcluded] = useState<Set<string>>(() => new Set())
-  const [removedDocumentPaths, setRemovedDocumentPaths] = useState<Set<string>>(() => new Set())
+  const [removedDocumentPaths, setRemovedDocumentPaths] = useState(() => initialDraft?.removedDocumentPaths ?? new Set<string>())
   const [suggestSupplements, setSuggestSupplements] = useState(initial.suggestSupplements)
   const [supplementPreparation, setSupplementPreparation] = useState<SupplementPreparation | null>(null)
   const [supplementApproval, setSupplementApproval] = useState<SupplementApproval | null>(null)
@@ -141,14 +160,13 @@ export function DailyReviewDialog({ onClose }: { onClose: () => void }) {
   const [supplementFeedback, setSupplementFeedback] = useState('')
   const [docs, setDocs] = useState<ReviewDocument[]>([])
   const [docSelected, setDocSelected] = useState<Set<string>>(() => new Set())
-  const [external, setExternal] = useState('')
-  const [chatSearch, setChatSearch] = useState('')
-  const [extra, setExtra] = useState('')
+  const [external, setExternal] = useState(initialDraft?.external ?? '')
+  const [chatSearch, setChatSearch] = useState(initialDraft?.chatSearch ?? '')
+  const [extra, setExtra] = useState(initialDraft?.extra ?? '')
   const [pendingFile, setPendingFile] = useState(false)
   const pendingFileRef = useRef(false)
   const [running, setRunning] = useState(false)
   const [status, setStatus] = useState('')
-  const [reasoningNote, setReasoningNote] = useState('')
   const [draftId, setDraftId] = useState('')
   const [finishing, setFinishing] = useState(false)
   const [displayConfig, setDisplayConfig] = useState(() => {
@@ -165,11 +183,9 @@ export function DailyReviewDialog({ onClose }: { onClose: () => void }) {
   }, [day, cutoff])
   const rangeKey = range ? `${range.startMs}:${range.endMs}` : ''
   const activeSources = loadedRange === rangeKey ? sources : EMPTY_MATERIALS
+  const uncertainExclusion = Boolean(rangeKey && uncertainExclusionRange === rangeKey)
   const recentCandidates = useMemo(() => range ? recentReviewSuggestions(range, recent) : [], [range, recent])
-  // UNC/device paths require the explicit file picker; a passive list check
-  // should not initiate a remote share request or ask for a new grant.
-  const candidates = useMemo(() => recentCandidates.filter(item =>
-    !item.path.replace(/\\/g, '/').startsWith('//') || /^[A-Za-z]:\//.test(reviewDocumentPathKey(item.path))), [recentCandidates])
+  const candidates = useMemo(() => recentCandidates.filter(item => canPassivelyCheckPath(item.path)), [recentCandidates])
   const [accessible, setAccessible] = useState<Set<string>>(() => new Set())
   const [checkingFiles, setCheckingFiles] = useState(false)
   const [fileCheckFailed, setFileCheckFailed] = useState(false)
@@ -222,7 +238,8 @@ export function DailyReviewDialog({ onClose }: { onClose: () => void }) {
   }, [activeSources, chatGroups, sourceSelected, docs, docSelected, external])
   const selectedMarks = useMemo(() => materials.filter(isReviewMark), [materials])
   const excludedMarks = useMemo(() => activeSources.filter(item => isReviewMark(item) && sourceExcluded.has(item.id)), [activeSources, sourceExcluded])
-  const supplementOptions = useMemo(() => ({ date: day, mode, length, deep, extra }), [day, mode, length, deep, extra])
+  // The runner decides whether the configured adapter and output room can use reasoning.
+  const supplementOptions = useMemo(() => ({ date: day, mode, length, deep: true, extra }), [day, mode, length, extra])
   // Identity is local and ephemeral: a date, source, document selection, or budget option
   // change makes an async result or an earlier confirmation unusable immediately.
   const supplementScope = useMemo(() => ({
@@ -273,20 +290,32 @@ export function DailyReviewDialog({ onClose }: { onClose: () => void }) {
     }
   }, [])
   useEffect(() => {
-    try { localStorage.setItem(PREFS, JSON.stringify({ mode, length, cutoff, suggestSupplements })) } catch { /* preferences are optional */ }
-  }, [mode, length, cutoff, suggestSupplements])
+    try { localStorage.setItem(PREFS, JSON.stringify({ mode, length, cutoff: savedCutoff, suggestSupplements })) } catch { /* preferences are optional */ }
+  }, [mode, length, savedCutoff, suggestSupplements])
   useEffect(() => {
     setSources([])
+    setLoadedRange('')
     setWarning([])
     setSourceSelected(new Set())
     setSourceExcluded(new Set())
-    setChatSearch('')
+    setRestoredSourcesChanged(false)
+    if (sourceChoicesToRestore.current?.rangeKey !== rangeKey) sourceChoicesToRestore.current = undefined
     if (!range || !isTauri()) { setLoading(false); return }
     const controller = new AbortController()
     setLoading(true)
     void collectReviewMaterials(range, controller.signal).then(
       result => {
         if (controller.signal.aborted) return
+        const remembered = sourceChoicesToRestore.current
+        if (remembered?.rangeKey === rangeKey) {
+          const restored = revalidateReviewSourceChoices(remembered, result.materials)
+          sourceChoicesToRestore.current = undefined
+          setSourceSelected(restored.selected)
+          setSourceExcluded(restored.excluded)
+          setRestoredSourcesChanged(restored.omitted)
+          if (restored.excludedPaths.size) setRemovedDocumentPaths(previous => new Set([...previous,...restored.excludedPaths]))
+          if (restored.uncertainExclusion) setUncertainExclusionRange(rangeKey)
+        }
         setSources(result.materials)
         setLoadedRange(rangeKey)
         setWarning(result.warnings)
@@ -300,6 +329,72 @@ export function DailyReviewDialog({ onClose }: { onClose: () => void }) {
     )
     return () => controller.abort()
   }, [range, rangeKey])
+  useEffect(() => {
+    if (!initialDraft?.documents.length) return
+    const controller = new AbortController()
+    void (async () => {
+      const restored: ReviewDocument[] = []
+      const choices = new Set<string>()
+      let omitted = 0
+      const omittedPaths = new Set<string>()
+      const omit = (document: ReviewDocument) => {
+        omitted++
+        if (document.sourcePath) omittedPaths.add(document.sourcePath)
+      }
+      for (const doc of initialDraft.documents) {
+        if (controller.signal.aborted) return
+        try {
+          if (doc.sourcePath) {
+            // Only paths explicitly chosen in this draft, only via the normal
+            // read path. No regrant, network-share probe, or background reader.
+            if (isTauri() && !canPassivelyCheckPath(doc.sourcePath)) { omit(doc); continue }
+            if (await readMarkdownFileForOpen(doc.sourcePath) !== doc.text) { omit(doc); continue }
+          }
+          if (controller.signal.aborted) return
+          if (!doc.text.trim() || isDailyReviewDocument(doc.text)) { omit(doc); continue }
+          restored.push(doc)
+          for (const id of doc.sections.length ? doc.sections.map(section => section.id) : [doc.id]) {
+            if (initialDraft.documentChoices.has(id)) choices.add(id)
+          }
+        } catch {
+          if (controller.signal.aborted) return
+          omit(doc)
+        }
+      }
+      if (controller.signal.aborted) return
+      setDocs(restored)
+      setDocSelected(choices)
+      if (omittedPaths.size) setRemovedDocumentPaths(previous => new Set([...previous, ...omittedPaths]))
+      if (omitted) setRestorationNotice(`${omitted} 篇文档已变更或无法重新读取，未恢复其选材。可重新添加并选取章节。`)
+      setRestoringDocuments(false)
+    })()
+    return () => controller.abort()
+  }, [initialDraft])
+
+  function chooseDay(value: string) {
+    if (value === day) return
+    sourceChoicesToRestore.current = undefined
+    setChatSearch('')
+    setUncertainExclusionRange(undefined)
+    setDay(value)
+  }
+
+  function closeReview() {
+    const validDay = range ? day : (initialDraft?.day ?? currentReviewDay(cutoff))
+    rememberReviewDialogDraft({
+      day: validDay, external, chatSearch, extra,
+      documents: restoringDocuments ? initialDraft?.documents ?? [] : docs,
+      documentChoices: new Set(restoringDocuments ? initialDraft?.documentChoices : docSelected),
+      removedDocumentPaths: new Set(removedDocumentPaths),
+      uncertainExclusionRange,
+      sources: rangeKey && loadedRange === rangeKey
+        ? rememberReviewSourceChoices(rangeKey, activeSources, sourceSelected, sourceExcluded)
+        : sourceChoicesToRestore.current,
+    })
+    control.current?.abort()
+    supplementControl.current?.abort()
+    onClose()
+  }
 
   function selectSources(ids: readonly string[], checked: boolean) {
     setSupplementFeedback('')
@@ -408,7 +503,7 @@ export function DailyReviewDialog({ onClose }: { onClose: () => void }) {
   }
 
   async function prepareSupplements() {
-    if (!suggestSupplements || !selectedMarks.length || preparingSupplements || pendingFile || running || !isTauri()) return
+    if (!suggestSupplements || !selectedMarks.length || preparingSupplements || restoringDocuments || uncertainExclusion || loading || pendingFile || running || !isTauri()) return
     setSupplementFeedback('')
     const config = reviewConfig()
     const target = recipientOf(config)
@@ -479,7 +574,7 @@ export function DailyReviewDialog({ onClose }: { onClose: () => void }) {
   }
 
   async function generate() {
-    if (control.current || running || finishing || preparingSupplements || !range || !materials.length) return
+    if (control.current || running || finishing || loading || restoringDocuments || pendingFile || preparingSupplements || !range || !materials.length) return
     setError('')
     const config = reviewConfig()
     const currentRecipient = recipientOf(config)
@@ -525,7 +620,6 @@ export function DailyReviewDialog({ onClose }: { onClose: () => void }) {
     control.current = controller
     setRunning(true)
     setStatus('正在整理已选材料…')
-    setReasoningNote('')
     setDraftId('')
     let draft: ReturnType<typeof createDailyReviewDraft> | undefined
     try {
@@ -538,13 +632,10 @@ export function DailyReviewDialog({ onClose }: { onClose: () => void }) {
         if (!draft.update(markdown)) { controller.abort(); return }
       }
       const result = await runDailyReview({
-        materials: materialsForRun, hasApprovedSupplements: approvedForRun.length > 0, date: day, mode, length, deep, extra, signal: controller.signal,
+        materials: materialsForRun, hasApprovedSupplements: approvedForRun.length > 0, ...supplementOptions, signal: controller.signal,
         onUpdate: markdown => write(markdown),
         onStatus: message => {
-          if (control.current === controller && !controller.signal.aborted) {
-            if (message.includes('深度思考')) setReasoningNote(message)
-            else setStatus(message)
-          }
+          if (control.current === controller && !controller.signal.aborted) setStatus(message)
         },
       }, runtime)
       if (controller.signal.aborted) { setStatus('已停止，保留已生成的草稿。'); return }
@@ -555,9 +646,10 @@ export function DailyReviewDialog({ onClose }: { onClose: () => void }) {
     } catch (cause) {
       if (!mounted.current) return
       if (controller.signal.aborted) setStatus(draft ? '已停止，保留已生成的草稿。' : '已停止，尚未生成草稿。')
+      else if (draft) setStatus('已生成草稿，可在新标签页查看和补充。')
       else {
         setError(getDailyReviewError(cause))
-        setStatus(draft ? '已保留未完成的草稿。重试会创建新标签页。' : '')
+        setStatus('')
       }
     } finally {
       draft?.finish()
@@ -571,18 +663,15 @@ export function DailyReviewDialog({ onClose }: { onClose: () => void }) {
   const today = currentReviewDay(cutoff)
   const yesterday = priorCivilDay(today)
   const reducedMotion = useReducedMotion()
-  const segments = 'flex rounded-lg bg-gm-canvas p-1'
-  const choice = (active: boolean) => 'flex-1 rounded-md py-2 font-medium ' + (active
-    ? 'bg-gm-surface text-gm-primary shadow-sm' : 'text-gm-text-secondary hover:text-gm-text')
   const webOnly = !isTauri()
   return createPortal(
     <dialog ref={dlg} data-daily-review-authorization-host className="gm-daily-review gm-settings-mask gm-ai-shortcut-dialog-mask fixed inset-0 m-auto border-0 p-0" style={{ width: '100vw', height: '100dvh', maxWidth: 'none', maxHeight: 'none' }} aria-labelledby="gm-daily-review-title"
-      onClose={onClose} onCancel={event => { event.preventDefault(); control.current?.abort(); onClose() }}>
+      onClose={closeReview} onCancel={event => { event.preventDefault(); closeReview() }}>
       <div className="gm-settings-modal gm-ai-shortcut-dialog-panel absolute inset-0 m-auto" style={{ width: 'min(880px, calc(100vw - 24px))', height: 'fit-content' }}>
       <div className="gm-daily-review-shell flex flex-col overflow-hidden" style={{ height: 'min(640px, calc(100dvh - 28px))' }}>
         <header className="flex shrink-0 items-center justify-between gap-3 border-b border-gm-border-subtle pb-3" style={modalInset}>
           <h2 className="flex items-center gap-2 font-semibold" style={{ fontSize: 20, lineHeight: 1.3 }} id="gm-daily-review-title"><History size={20} className="text-gm-primary" aria-hidden="true" />今日回顾</h2>
-          <button className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-gm-text-secondary hover:bg-gm-surface-hover" type="button" aria-label="关闭今日回顾" onClick={() => { control.current?.abort(); onClose() }}>
+          <button className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-gm-text-secondary hover:bg-gm-surface-hover" type="button" aria-label="关闭今日回顾" onClick={closeReview}>
             <X size={17} aria-hidden="true" />
           </button>
         </header>
@@ -592,9 +681,9 @@ export function DailyReviewDialog({ onClose }: { onClose: () => void }) {
           <fieldset className={sectionClass} disabled={disabled}>
             <legend className="font-semibold text-body">学习日期</legend>
             <div className={rowClass}>
-              <button className={`${buttonClass} ${day === today ? 'bg-gm-primary-subtle text-gm-primary' : ''}`} type="button" aria-pressed={day === today} onClick={() => setDay(today)}>今天</button>
-              <button className={`${buttonClass} ${day === yesterday ? 'bg-gm-primary-subtle text-gm-primary' : ''}`} type="button" aria-pressed={day === yesterday} onClick={() => setDay(yesterday)}>昨天</button>
-              <input className={controlClass} type="date" aria-label="学习日期" value={day} onChange={event => setDay(event.target.value)} />
+              <button className={`${buttonClass} ${day === today ? 'bg-gm-primary-subtle text-gm-primary' : ''}`} type="button" aria-pressed={day === today} onClick={() => chooseDay(today)}>今天</button>
+              <button className={`${buttonClass} ${day === yesterday ? 'bg-gm-primary-subtle text-gm-primary' : ''}`} type="button" aria-pressed={day === yesterday} onClick={() => chooseDay(yesterday)}>昨天</button>
+              <input className={controlClass} type="date" aria-label="学习日期" value={day} onChange={event => chooseDay(event.target.value)} />
             </div>
             {!range && <p role="alert" className="text-gm-error">请选择有效的日期和分界时间。</p>}
           </fieldset>
@@ -602,16 +691,18 @@ export function DailyReviewDialog({ onClose }: { onClose: () => void }) {
           <fieldset className={sectionClass} disabled={disabled}>
             <legend className="font-semibold text-body">文档</legend>
             <div className={rowClass}>
-              <button className={buttonClass} type="button" onClick={() => void loadDocument()}>{pendingFile ? '正在读取…' : '添加文档'}</button>
+              <button className={buttonClass} type="button" disabled={restoringDocuments} onClick={() => void loadDocument()}>{pendingFile ? '正在读取…' : '添加文档'}</button>
             </div>
             {webOnly && !docs.length && !external.trim() && <p className="text-gm-text-secondary">网页版不能读取本机学习记录。</p>}
+            {restoringDocuments && <p role="status" className="text-gm-text-secondary">正在核对上次选取的文档…</p>}
+            {restorationNotice && <p role="status" className="text-gm-text-secondary">{restorationNotice}</p>}
             {checkingFiles && <p role="status" className="text-gm-text-secondary">正在检查文档可访问性…</p>}
             {fileCheckFailed && <p role="status" className="text-gm-text-secondary">部分文档无法检查访问权限，可通过文件选择器添加。</p>}
             {!webOnly && recentCandidates.length !== candidates.length && <p className="text-gm-text-secondary">网络共享文档请通过文件选择器添加。</p>}
             <div className="flex flex-wrap gap-2" aria-label="文档选择">
               {suggestions.map(item => {
                 const selected = docs.some(doc => doc.sourcePath && reviewDocumentPathKey(doc.sourcePath) === reviewDocumentPathKey(item.path))
-                return <button key={item.path} title={item.path} aria-pressed={selected} disabled={pendingFile} className={`${buttonClass} ${selected ? 'bg-gm-primary-subtle text-gm-primary' : ''}`} type="button" onClick={() => void loadDocument(item.path, item.name)}>{item.name}</button>
+                return <button key={item.path} title={item.path} aria-pressed={selected} disabled={pendingFile || restoringDocuments} className={`${buttonClass} ${selected ? 'bg-gm-primary-subtle text-gm-primary' : ''}`} type="button" onClick={() => void loadDocument(item.path, item.name)}>{item.name}</button>
               })}
               {docs.filter(doc => !suggestions.some(item => doc.sourcePath && reviewDocumentPathKey(item.path) === reviewDocumentPathKey(doc.sourcePath))).map(doc =>
                 <button key={doc.id} title={doc.sourcePath || doc.name} aria-pressed="true" type="button" className={`${buttonClass} bg-gm-primary-subtle text-gm-primary`} onClick={() => removeDocument(doc)}>{doc.name}</button>
@@ -650,6 +741,7 @@ export function DailyReviewDialog({ onClose }: { onClose: () => void }) {
             })}
             {!webOnly && <>
               {loading && <p role="status" className="text-gm-text-secondary">正在读取学习记录…</p>}
+              {restoredSourcesChanged && <p role="status" className="text-gm-text-secondary">部分学习记录已变更或不可用，未恢复其选择。</p>}
               {!loading && !groups.length && !docs.length && !external.trim() && <p className="text-gm-text-secondary">这一天没有本机学习记录，可以添加文档或粘贴记录。</p>}
               {warning.map((message, index) => <p key={index} role="status" className="text-gm-text-secondary">{message}</p>)}
               {groups.map((items) => {
@@ -703,9 +795,10 @@ export function DailyReviewDialog({ onClose }: { onClose: () => void }) {
               </label>
               {suggestSupplements && <>
                 <p className="text-gm-text-secondary">只针对已选标注在本地定位原文。你可以预览并排除片段，确认后才会随本次回顾发送。</p>
-                <button className={buttonClass} type="button" disabled={preparingSupplements} onClick={() => void prepareSupplements()}>
+                <button className={buttonClass} type="button" disabled={preparingSupplements || restoringDocuments || loading || uncertainExclusion} onClick={() => void prepareSupplements()}>
                   {preparingSupplements ? '正在本地核对…' : activePreparation ? '重新预览补读' : '预览补读建议'}
                 </button>
+                {uncertainExclusion && <p role="status" className="text-gm-text-secondary">有先前排除的标注已变更，无法确认原位置。本次仍可使用已选材料，不自动补入原文。</p>}
                 {supplementFeedback && <p role="status" className="text-gm-text-secondary">{supplementFeedback}</p>}
                 {!!supplementPreparation && !activePreparation && !preparingSupplements
                   && <p className="text-gm-text-secondary">选材或回顾选项已变化，请重新预览补读。</p>}
@@ -757,31 +850,28 @@ export function DailyReviewDialog({ onClose }: { onClose: () => void }) {
           </fieldset>
 
           </div>
-          <fieldset className="gm-dr-options min-w-0 space-y-4 border-gm-border-subtle py-5 md:border-l md:pl-6" style={{ flexBasis: '38%', paddingRight: 6 }} disabled={disabled} aria-label="回顾选项">
-            <div className="space-y-4">
-            <h3 className="text-body font-semibold">回顾选项</h3>
-            <div className="space-y-2">
-              <p>回顾模式</p>
-              <div className={segments} role="group" aria-label="回顾模式">
-                {(['daily','exam'] as const).map(value => <button type="button" key={value} aria-pressed={mode === value} className={choice(mode === value)} onClick={() => setMode(value)}>{value === 'daily' ? '日常' : '备考'}</button>)}
+          <fieldset className="gm-dr-options min-w-0 space-y-4 border-gm-border-subtle py-5 md:border-l md:pl-6" style={{ flexBasis: '38%', paddingRight: 6 }} disabled={disabled} aria-label="设置">
+            <div className="space-y-3">
+              <h3 className="text-body font-semibold">设置</h3>
+              <div className={settingRowClass}>
+                <span className="text-body font-medium">回顾模式</span>
+                <SegmentedTabs ariaLabel="回顾模式" className={settingChoiceClass} items={MODE_CHOICES} value={mode} onChange={setMode} disabled={disabled} />
               </div>
-            </div>
-            <div className="space-y-2">
-              <p>内容篇幅</p>
-              <div className={segments} role="group" aria-label="内容篇幅">
-                {(['short','standard','detailed'] as const).map(value => <button type="button" key={value} aria-pressed={length === value} className={choice(length === value)} onClick={() => setLength(value)}>{{short:'精简',standard:'标准',detailed:'详细'}[value]}</button>)}
+              <div className={settingRowClass}>
+                <span className="text-body font-medium">内容篇幅</span>
+                <SegmentedTabs ariaLabel="内容篇幅" className={settingChoiceClass} items={LENGTH_CHOICES} value={length} onChange={setLength} disabled={disabled} />
               </div>
-            </div>
-            <label className="flex items-center justify-between">深度思考<input type="checkbox" role="switch" checked={deep} onChange={event => setDeep(event.target.checked)} style={{
-              appearance: 'none', width: 34, height: 20, borderRadius: 10, cursor: 'pointer',
-              background: `radial-gradient(circle at ${deep ? 24 : 10}px 50%, #fff 7px, transparent 7.5px) var(${deep ? '--gm-primary' : '--gm-border'})`,
-            }} /></label>
-            <label className="block">补充要求<textarea className={`mt-2 block w-full resize-y ${controlClass}`} rows={3} value={extra} onChange={event => setExtra(event.target.value)} placeholder="例如：多出两道自测题" /></label>
-            <details>
-              <summary className="cursor-pointer text-gm-text-secondary">学习日分界 · {cutoff}</summary>
-              <input aria-label="学习日分界" className={controlClass} type="time" value={cutoff} onChange={event => setCutoff(event.target.value)} />
-              {range && <p className="text-micro text-gm-text-secondary">{when(range.startMs)} 至 {when(range.endMs)}，不含结束时刻（{Intl.DateTimeFormat().resolvedOptions().timeZone}）</p>}
-            </details>
+              <label className={`${settingRowClass} text-body font-medium`} htmlFor="gm-daily-review-cutoff">学习日分界
+                <input id="gm-daily-review-cutoff" className={`${controlClass} gm-dr-cutoff ml-auto h-8 font-normal tabular-nums`} type="time" lang="zh-CN" value={cutoff} onChange={event => {
+                  if (isReviewCutoff(event.target.value)) {
+                    sourceChoicesToRestore.current = undefined
+                    setChatSearch('')
+                    setUncertainExclusionRange(undefined)
+                    setSavedCutoff(event.target.value)
+                  }
+                }} />
+              </label>
+              <label className="block">补充要求<textarea className={`mt-2 block w-full resize-y ${controlClass}`} rows={3} value={extra} onChange={event => setExtra(event.target.value)} placeholder="例如：多出两道自测题" /></label>
             </div>
             <section className="space-y-3 border-t border-gm-border-subtle pt-4" aria-label="本次回顾">
               <h3 className="text-body font-semibold">本次回顾</h3>
@@ -794,11 +884,10 @@ export function DailyReviewDialog({ onClose }: { onClose: () => void }) {
               </dl>
               {!running && !finishing && <>
                 {status && <p role="status" className="break-words">{status}</p>}
-                {reasoningNote && <p className="text-gm-text-secondary">{reasoningNote}</p>}
                 {(error || budgetError) && <p role="alert" className="gm-daily-review-error text-gm-error">{error || budgetError}</p>}
                 <div className="flex flex-wrap items-center gap-2">
-                  <button type="button" className={primaryClass} disabled={!range || !materials.length || loading || pendingFile || preparingSupplements || (!staleDestination && budgetPending)} onClick={() => void generate()}>{draftId || error ? '重新生成' : '生成回顾'}</button>
-                  {draftId && <button className={buttonClass} type="button" onClick={() => { useEditorStore.getState().setActiveTab(draftId); onClose() }}>查看草稿</button>}
+                  <button type="button" className={primaryClass} disabled={!range || !materials.length || loading || restoringDocuments || pendingFile || preparingSupplements || (!staleDestination && budgetPending)} onClick={() => void generate()}>{draftId || error ? '重新生成' : '生成回顾'}</button>
+                  {draftId && <button className={buttonClass} type="button" onClick={() => { useEditorStore.getState().setActiveTab(draftId); closeReview() }}>查看草稿</button>}
                 </div>
               </>}
             </section>
@@ -815,7 +904,6 @@ export function DailyReviewDialog({ onClose }: { onClose: () => void }) {
                     animate={{ x: reducedMotion ? '70%' : ['-22%', '160%', '-22%'] }} transition={{ duration: 2.4, repeat: Infinity, ease: 'easeInOut' }} />}
             </div>
             <p role="status" className="text-caption text-gm-text-secondary">{status === '正在生成回顾' ? (draftId ? '正在撰写回顾' : '正在等待模型回复') : status}</p>
-            {reasoningNote && <p role="status" className="max-w-[32rem] px-4 text-caption text-gm-text-secondary">{reasoningNote}</p>}
             <button disabled={finishing} type="button" className="rounded-md px-3 py-2 text-caption text-gm-text-secondary hover:bg-gm-surface-hover disabled:invisible" onClick={() => control.current?.abort()}>停止生成</button>
           </div>}
         </div>

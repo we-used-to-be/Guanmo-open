@@ -30,14 +30,23 @@ export async function* parseSSEStream(
   let buffer = ''
   let reachedEof = false
 
-  const parseEvent = (eventText: string): StreamChunk | null => {
-    const data = eventText
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .filter((line) => line.startsWith('data:'))
-      .map((line) => line.slice(5).trimStart())
-      .join('\n')
+  const payload=(eventText:string)=>eventText
+    .split(/\r?\n/)
+    .map(line=>line.trim())
+    .filter(line=>line.startsWith('data:'))
+    .map(line=>line.slice(5).trimStart())
+    .join('\n')
 
+  const validUsage=(value:unknown):StreamChunk['usage']=>{
+    if(!value||typeof value!=='object')return
+    const {prompt_tokens:prompt,completion_tokens:completion,total_tokens:total}=value as Record<string,unknown>
+    const count=(n:unknown):n is number=>typeof n==='number'&&Number.isSafeInteger(n)&&n>=0
+    if(count(prompt)&&count(completion)&&count(total))
+      return {promptTokens:prompt,completionTokens:completion,totalTokens:total}
+  }
+
+  const parseEvent = (eventText: string): StreamChunk | null => {
+    const data=payload(eventText)
     if (!data) return null
     if (data === '[DONE]') return { content: '', done: true, ...(options.reviewErrors?{incomplete:true}:{}) }
 
@@ -73,15 +82,62 @@ export async function* parseSSEStream(
     }
     if (hasError && options.strictErrors) throw new Error('API 流式响应返回错误')
     const done = Boolean(choice?.finish_reason) || hasError
-    const tokens=options.reviewErrors?parsed.usage:undefined
-    const usage=tokens&&[tokens.prompt_tokens,tokens.completion_tokens,tokens.total_tokens].every(n=>Number.isSafeInteger(n)&&n>=0)
-      ?{promptTokens:tokens.prompt_tokens,completionTokens:tokens.completion_tokens,totalTokens:tokens.total_tokens}:undefined
+    const usage=options.reviewErrors?validUsage(parsed.usage):undefined
     return { content, done, toolCallDeltas, ...(usage?{usage}:{}),
       ...(typeof choice?.finish_reason === 'string' ? { finishReason: choice.finish_reason } : {}),
       ...(hasError || isIncompleteFinishReason(choice?.finish_reason) ? { incomplete: true } : {}) }
   }
 
+  // Optional terminal telemetry for Daily Review only. No request or
+  // completion retry is made here; late content/errors cannot alter finish.
+  const withReviewUsage=async(finish:StreamChunk,events:string[],tail:string):Promise<StreamChunk>=>{
+    const deadline=performance.now()+120
+    let frames=0,received=tail.length
+    do {
+      for(const event of events){
+        received+=event.length
+        if(++frames>8||received>16_384||performance.now()>=deadline)return finish
+        const data=payload(event)
+        if(!data)continue
+        if(data==='[DONE]')return finish
+        try {
+          const value=JSON.parse(data)
+          if(!Array.isArray(value?.choices)||value.choices.length||value.error)return finish
+          const usage=validUsage(value.usage)
+          if(usage)return {...finish,usage}
+        } catch {return finish}
+      }
+      const remaining=deadline-performance.now()
+      if(reachedEof||remaining<=0||received>16_384)return finish
+      let stopWait:(()=>void)|undefined
+      try {
+        const next=await Promise.race([
+          reader.read(),
+          new Promise<undefined>(resolve=>{
+            const timer=setTimeout(resolve,remaining)
+            stopWait=()=>clearTimeout(timer)
+          }),
+        ])
+        if(!next)return finish
+        if(next.done){
+          reachedEof=true
+          events=[tail+decoder.decode()]
+          tail=''
+        }else{
+          if(next.value.byteLength>16_384-received)return finish
+          events=(tail+decoder.decode(next.value,{stream:true})).split(/\r?\n\r?\n|\n\n|\r\r/)
+          tail=events.pop()||''
+          // Bound bytes even for a provider that withholds event delimiters.
+          if(tail.length>16_384-received)return finish
+        }
+      }catch{return finish}
+      finally{stopWait?.()}
+    }while(!reachedEof||events.length>0 && !!events[0])
+    return finish
+  }
+
   try {
+    let earlierUsage:StreamChunk['usage']
     while (true) {
       const { done, value } = await reader.read()
       if (done) { reachedEof = true; break }
@@ -92,12 +148,19 @@ export async function* parseSSEStream(
       const events = buffer.split(/\r?\n\r?\n|\n\n|\r\r/)
       buffer = events.pop() || ''
 
-      for (const event of events) {
+      for (const [i,event] of events.entries()) {
         if (!event.trim()) continue
         const chunk = parseEvent(event)
         if (!chunk) continue
-        if (chunk.content || chunk.toolCallDeltas?.length || chunk.usage || chunk.done) yield chunk
-        if (chunk.done) return
+        earlierUsage=chunk.usage??earlierUsage
+        if(chunk.done){
+          if(options.reviewErrors && !earlierUsage && !chunk.toolCallDeltas?.length &&
+            (chunk.finishReason==='stop'||chunk.finishReason==='length')){
+            yield await withReviewUsage(chunk,events.slice(i+1),buffer)
+          }else yield chunk
+          return
+        }
+        if (chunk.content || chunk.toolCallDeltas?.length || chunk.usage) yield chunk
       }
 
       // A transport chunk may end after just one newline of the blank-line

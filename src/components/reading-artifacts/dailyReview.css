@@ -16,3 +16,5 @@
 @media (min-width: 768px) {
   .gm-dr-options { overflow-y: auto; }
 }
+
+[data-theme="dark"] .gm-dr-cutoff { color-scheme: dark; }
