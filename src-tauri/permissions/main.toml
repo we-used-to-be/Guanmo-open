@@ -2,6 +2,10 @@
 identifier = "allow-main-commands"
 description = "Registered application commands for the local main WebView only."
 commands.allow = [
+  "get_update_channel",
+  "download_app_update",
+  "install_app_update",
+  "reveal_portable_update",
   "list_reading_backgrounds",
   "read_reading_background",
   "import_reading_background",

@@ -12,6 +12,8 @@ import { useUpdateStore } from '@/stores/updateStore'
 const notifiedVersions = new Set<string>()
 
 export async function runAutomaticUpdateCheck(force = false): Promise<UpdateCheckResult> {
+  const { getUpdateChannel } = await import('./updateTransfer')
+  if (await getUpdateChannel() === 'store') return { status: 'skipped' }
   const result = await checkForUpdates({ force })
   if (result.status === 'available') showAvailableUpdate(result.update)
   return result
@@ -61,16 +63,19 @@ export interface ManualUpdateCheckFeedback {
 
 export async function runManualUpdateCheck(): Promise<ManualUpdateCheckFeedback> {
   try {
+    const { getUpdateChannel, openUpdateFallback } = await import('./updateTransfer')
+    if (await getUpdateChannel() === 'store') {
+      await openUpdateFallback(true)
+      return { tone: 'info', message: '此版本由 Microsoft Store 管理。' }
+    }
     const result = await checkForUpdates({ manual: true })
     if (result.status === 'available') {
-      if (!showAvailableUpdate(result.update)) {
-        useUpdateStore.getState().showDetails({
-          mode: 'update',
-          currentVersion: result.update.currentVersion,
-          releaseVersion: result.update.latestVersion,
-          release: result.update.release,
-        })
-      }
+      useUpdateStore.getState().showDetails({
+        mode: 'update',
+        currentVersion: result.update.currentVersion,
+        releaseVersion: result.update.latestVersion,
+        release: result.update.release,
+      })
       return {
         tone: 'info',
         message: `发现新版本 v${result.update.latestVersion}，可查看更新详情。`,

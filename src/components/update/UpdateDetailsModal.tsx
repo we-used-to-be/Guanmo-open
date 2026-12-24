@@ -1,9 +1,9 @@
+import { UpdateTransferAction } from './UpdateTransferAction'
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { Button } from 'animal-island-ui'
 import { toast } from '@/services/toast'
 import {
   GITHUB_REPOSITORY_URL,
-  LATEST_RELEASE_PAGE_URL,
   openReleaseInSystemBrowser,
 } from '@/services/updateService'
 import { useUpdateStore } from '@/stores/updateStore'
@@ -126,12 +126,7 @@ export function UpdateDetailsModal() {
           >
             点亮stars
           </Button>
-          <Button
-            type="default"
-            onClick={() => openPage(LATEST_RELEASE_PAGE_URL, '打开下载页面失败')}
-          >
-            跳转下载
-          </Button>
+          {!isCurrentRelease && <UpdateTransferAction version={details.releaseVersion} />}
         </footer>
       </section>
     </div>

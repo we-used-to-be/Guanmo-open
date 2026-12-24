@@ -1,3 +1,4 @@
+import { duringReview } from '../updateBusy'
 export {getDailyReviewError} from './errors'
 import {startAgentTrace,startAgentTraceSpan,finishAgentTrace,finishAgentTraceSpan,type AgentTraceMetadata} from '../devAgentDiagnostics'
 import {ReviewRunError,reduceMaterials} from './errors'
@@ -160,7 +161,11 @@ export function fitReviewSupplements<T extends ReviewMaterial>(
   return {included,omitted:proposed.length-included.length,...(reason?{reason}:{})}
 }
 
-export async function runDailyReview(o:ReviewRun, runtime?:ReviewRuntime):Promise<string> {
+export function runDailyReview(o:ReviewRun, runtime?:ReviewRuntime):Promise<string> {
+  return duringReview(() => executeDailyReview(o,runtime))
+}
+
+async function executeDailyReview(o:ReviewRun, runtime?:ReviewRuntime):Promise<string> {
   check(o.signal)
   if (!validDate(o.date)) throw new ReviewRunError('日期格式错误。','请重新选择回顾日期。')
   const {rows,ledger:originalLedger}=freezeMaterials(o.materials)

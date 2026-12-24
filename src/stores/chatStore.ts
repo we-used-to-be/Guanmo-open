@@ -1,3 +1,4 @@
+import { duringAnswerSave } from '@/services/updateBusy'
 import { create } from 'zustand'
 import type { ActionProposal, ChatMessage, ChatMessageContextMeta, ChatMessageSource, EditConfirmation, ReadingArtifactMessageReference } from '@/services/ai/types'
 import { normalizeSafeWebSourceUrl, type SourceReferenceId } from '@/services/ai/sourceReferences'
@@ -463,7 +464,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       ? (firstUserMessage.displayContent || firstUserMessage.content).slice(0, 30).replace(/\n/g, ' ')
       : '新对话'
 
-    await persistConversationSession(
+    await duringAnswerSave(persistConversationSession(
       { id: sessionId, title },
       normalizedVisibleMessages.map((msg) => ({
         id: msg.id!,
@@ -474,7 +475,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
         metadata: encodeChatMessageMetadata(msg),
         createdAt: msg.timestamp,
       })),
-    )
+    ))
 
     if (get().currentSessionId === sessionId && !get().hasMoreHistory) {
       set({ hasMoreHistory: true })

@@ -40,6 +40,13 @@ jobs:
       - name: 按锁文件安装依赖
         run: npm ci
 
+      - name: 更新签名及分渠发布验收（临时密钥）
+        run: |
+          sudo apt-get install -y minisign
+          node --test scripts/signed-release.test.mjs
+        env:
+          GUANMO_REQUIRE_RELEASE_TEST: '1'
+
       - name: Store 边界检查
         run: npm run test:store-boundaries
 

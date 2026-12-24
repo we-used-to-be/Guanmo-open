@@ -1,3 +1,4 @@
+import { PendingUpdateAction } from '@/components/update/UpdateTransferAction'
 import { useSettingsScrollFade } from './useSettingsScrollFade'
 import { createPortal } from 'react-dom'
 import { StatusDisplaySettings } from './StatusDisplaySettings'
@@ -1652,6 +1653,7 @@ function GeneralSettings() {
           <Button type="default" size="small" onClick={requestProductTour}>
             产品导览
           </Button>
+          <PendingUpdateAction />
           <Button
             type="default"
             size="small"

@@ -6,7 +6,7 @@ on:
       - 'v*'
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   security-check:
@@ -120,81 +120,114 @@ jobs:
       - name: Rust 编译检查
         run: cargo check --manifest-path src-tauri/Cargo.toml --all-targets --all-features --jobs 1
 
-  release:
+  build-updates:
     needs: [security-check, quality]
     runs-on: windows-latest
-
+    strategy:
+      matrix:
+        channel: [nsis, msi, portable]
+      fail-fast: true
+    env:
+      # A separate clean build for each channel: never put the same EXE in all three.
+      GUANMO_UPDATE_CHANNEL: ${{ matrix.channel }}
+      GUANMO_UPDATE_PUBKEY: ${{ vars.GUANMO_UPDATE_PUBKEY }}
+      RELEASE_TAG: ${{ github.ref_name }}
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
         with:
           node-version: '22'
           cache: npm
-
-      - name: Install Rust stable
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Install frontend dependencies
-        run: npm ci
-
-      - name: Build Tauri application
-        run: npm run tauri build
-
-      - name: Verify Windows release version
+      - uses: dtolnay/rust-toolchain@stable
+      - run: npm ci
+      - name: Build and stage exactly one Windows channel
         shell: pwsh
-        env:
-          RELEASE_TAG: ${{ github.ref_name }}
         run: |
+          $ErrorActionPreference = 'Stop'
+          if ([string]::IsNullOrWhiteSpace($env:GUANMO_UPDATE_PUBKEY)) { throw 'Missing GUANMO_UPDATE_PUBKEY' }
           $version = (Get-Content -Raw package.json | ConvertFrom-Json).version
-          $release = "src-tauri/target/release"
-          $product = (Get-Item -LiteralPath "$release/guanmo.exe").VersionInfo.ProductVersion
-          if ($env:RELEASE_TAG -cne "v$version" -or $product -cne $version) {
-            throw "Version mismatch: tag=$env:RELEASE_TAG package=$version guanmo.exe=$product"
+          if ($env:RELEASE_TAG -cne "v$version" -or $version -cnotmatch '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$') { throw 'Tag/package version mismatch or non-stable release' }
+          $channel = $env:GUANMO_UPDATE_CHANNEL
+          if ($channel -eq 'portable') { npm run tauri -- build --no-bundle }
+          else { npm run tauri -- build --bundles $channel }
+          if ($LASTEXITCODE -ne 0) { throw "Tauri build failed for $channel" }
+          $release = 'src-tauri/target/release'
+          if ((Get-Item -LiteralPath "$release/guanmo.exe").VersionInfo.ProductVersion -cne $version) { throw 'Windows product version mismatch' }
+          New-Item -ItemType Directory -Path out-updates | Out-Null
+          if ($channel -eq 'portable') {
+            $tmp = Join-Path $env:RUNNER_TEMP 'guanmo-portable'
+            New-Item -ItemType Directory -Path $tmp | Out-Null
+            Copy-Item -LiteralPath "$release/guanmo.exe" -Destination $tmp
+            Copy-Item -LiteralPath "src-tauri/licenses" -Destination "$tmp/licenses" -Recurse
+            @"
+          观墨免安装版 $env:RELEASE_TAG
+          运行要求：Windows x64、Microsoft Edge WebView2 Runtime。
+          不注册开始菜单、关联或卸载项，应用数据保存在当前用户 AppData。
+          升级请先退出观墨，再解压至原目录；不要改用安装包覆盖。
+          "@ | Set-Content -LiteralPath "$tmp/README.txt" -Encoding utf8
+            Compress-Archive -Path "$tmp/*" -DestinationPath "out-updates/guanmo-portable-$env:RELEASE_TAG-x64.zip"
+          } else {
+            $ext = if ($channel -eq 'nsis') { 'exe' } else { 'msi' }
+            $files = @(Get-ChildItem -File -Path "$release/bundle/$channel/*.$ext")
+            if ($files.Count -ne 1 -or !$files[0].Name.Contains("_${version}_")) { throw "Unexpected $channel installer count or version" }
+            $name = if ($channel -eq 'nsis') { "Guanmo-$version-x64-setup.exe" } else { "Guanmo-$version-x64.msi" }
+            Copy-Item -LiteralPath $files[0].FullName -Destination "out-updates/$name"
           }
-          foreach ($pattern in 'nsis/*.exe', 'msi/*.msi') {
-            $files = @(Get-ChildItem -File -Path "$release/bundle/$pattern")
-            if (!$files.Count) { throw "Missing installer: $pattern" }
-            foreach ($file in $files) {
-              if (!$file.Name.Contains("_${version}_")) { throw "Unexpected installer version: $($file.Name)" }
-            }
-          }
-
-      - name: Create portable package
-        shell: pwsh
-        env:
-          RELEASE_TAG: ${{ github.ref_name }}
-        run: |
-          $portableRoot = Join-Path $env:RUNNER_TEMP "guanmo-portable"
-          New-Item -ItemType Directory -Path $portableRoot -Force | Out-Null
-          Copy-Item -LiteralPath "src-tauri/target/release/guanmo.exe" -Destination (Join-Path $portableRoot "guanmo.exe")
-          @"
-          观墨免安装版
-          版本：$env:RELEASE_TAG
-
-          运行要求：
-          - Windows x64
-          - Microsoft Edge WebView2 Runtime
-
-          本版本不会创建开始菜单、快捷方式、文件关联或卸载项。
-          应用数据仍保存在当前用户的 AppData 目录。
-          "@ | Set-Content -LiteralPath (Join-Path $portableRoot "README.txt") -Encoding utf8
-          $portableZip = "src-tauri/target/release/guanmo-portable-$env:RELEASE_TAG-x64.zip"
-          Compress-Archive -Path (Join-Path $portableRoot "*") -DestinationPath $portableZip -CompressionLevel Optimal -Force
-
-      - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
+      - uses: actions/upload-artifact@v4
         with:
-          tag_name: ${{ github.ref_name }}
-          name: Guanmo ${{ github.ref_name }}
-          draft: false
-          prerelease: false
-          generate_release_notes: true
-          fail_on_unmatched_files: true
-          preserve_order: true
-          files: |
-            src-tauri/target/release/bundle/nsis/*.exe
-            src-tauri/target/release/bundle/msi/*.msi
-            src-tauri/target/release/guanmo-portable-*.zip
+          name: update-${{ matrix.channel }}
+          path: out-updates/*
+          if-no-files-found: error
+          retention-days: 2
+
+  release:
+    needs: build-updates
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      RELEASE_TAG: ${{ github.ref_name }}
+      GUANMO_UPDATE_PUBKEY: ${{ vars.GUANMO_UPDATE_PUBKEY }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: sudo apt-get update && sudo apt-get install -y minisign
+      - name: Verify the signing toolchain with disposable fixtures
+        run: node --test scripts/signed-release.test.mjs
+        env:
+          GUANMO_REQUIRE_RELEASE_TEST: '1'
+      - uses: actions/download-artifact@v4
+        with:
+          path: out-updates
+          pattern: update-*
+          merge-multiple: true
+      - name: Sign final EXE, MSI and ZIP with the Tauri CLI
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          set -eu -o pipefail
+          : "${TAURI_SIGNING_PRIVATE_KEY:?Missing Tauri release signing key}"
+          : "${TAURI_SIGNING_PRIVATE_KEY_PASSWORD:?Missing Tauri release signing password}"
+          for file in out-updates/*.exe out-updates/*.msi out-updates/*.zip; do
+            test -s "$file"
+            node node_modules/@tauri-apps/cli/tauri.js signer sign "$file"
+          done
+      - name: Build and independently verify signed-update manifests
+        run: node scripts/signed-release.mjs prepare out-updates "$RELEASE_TAG"
+      - name: Publish only a complete, verified release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -eu -o pipefail
+          node scripts/signed-release.mjs verify out-updates "$RELEASE_TAG"
+          # gh stages assets on a draft before publication; never overwrite an existing release.
+          gh release create "$RELEASE_TAG" out-updates/* --verify-tag --generate-notes --title "Guanmo $RELEASE_TAG"

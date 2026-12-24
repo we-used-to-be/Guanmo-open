@@ -29,3 +29,9 @@ authorization, or cooperation with Nintendo Co., Ltd.
 Apache ECharts is used as an optional, dynamically loaded Markdown preview
 renderer. Its upstream `LICENSE` and `NOTICE` files are distributed in the
 installed npm package.
+
+## minisign-verify
+
+- Source: https://github.com/jedisct1/rust-minisign-verify
+- Crate: `minisign-verify` (0.2.5); used to verify application update signatures.
+- Copyright (c) 2019–2025 Frank Denis. MIT license text: `src-tauri/licenses/minisign-verify-LICENSE.txt`. The Windows installers and portable ZIP include this notice.

@@ -17,6 +17,7 @@
 - 桌面 Store 只保存密钥状态和运行时版本，输入只在设置控件及一次写入调用中短暂存在；停顿或失焦自动保存，已配置时显示固定掩码，清空输入显式删除；成功且失焦后清除真实输入，不提供已保存 Key 的读取、查看或复制接口。`load_secret/save_secret/delete_secret` 不再注册到 IPC。
 - 凭据请求经 `externalApiFetch` 传 `{configId, operation, query?, count?}`、业务体、超时及 requestId；请求中 URL、method、headers 必须为空。Rust 从绑定记录生成目标、方法和鉴权头，不接受另一目标或头覆盖。聊天和模型列表仅支持现行 OpenAI Chat；Embedding 使用独立配置；搜索按 Tavily/Serper/Brave/自定义协议生成鉴权。未实现的 Anthropic Messages/Responses 继续明确拒绝。
 - 无鉴权更新请求继续使用 `externalFetch`；普通代理仅允许本仓库 GitHub Releases 的 `GET latest` / `GET tags/v<版本>`，无请求体，只接受 Accept、User-Agent、X-GitHub-Api-Version、If-None-Match。其他业务入口必须走绑定操作，Origin 授权不能将普通代理变成任意路径代理。
+- 已授权的应用内更新下载使用独立 Rust 命令，并受桌面服务契约的固定资源、重定向、大小、签名和渠道约束；该例外不扩展普通 HTTP 代理，也不允许 WebView 指定下载 URL。
 - 旧 DPAPI 槽位仅在写入绑定记录成功的同一次原子文件更新中删除。旧设置/预设中的明文仅供受控迁移，不进入运行时 Store；其他设置写入前将未迁移项连同原目标保存在可重试的 `legacyApiCredentials` 中，成功后只清除已确认项。缺少目标的旧 Key 保留，不猜测或绑定新 Origin；失败保留原数据并提示重试。
 - 旧 DPAPI 槽位由 Rust 在非主线程自动迁移到前端启动时记录的原配置目标，不弹出迁移确认；缺少原目标时保留旧槽位，不猜测新地址。写入锁内核实已有绑定，保留已配置的新 Key；迁移与旧槽位清理仍在同一次原子文件更新中完成，失败保留旧数据。
 - 前端恢复按连接隔离迁移失败，并继续同步当前连接 metadata。部分失败只提示受影响类型并保留重试项，不阻断有效连接初始化；所有 metadata 同步失败时仍拒绝恢复。已成功处理的原目标不重复迁移，失败的原目标不得替换为用户后来输入的新地址。

@@ -17,6 +17,7 @@ use tauri_plugin_fs::FsExt;
 mod api_credentials;
 mod api_http;
 mod api_http_limits;
+mod app_update;
 mod background_library;
 mod database_transactions;
 mod diagnostics;
@@ -2231,6 +2232,7 @@ pub fn run() {
         .manage(FsAccessState::default())
         .manage(workspace_search::WorkspaceSearchState::default())
         .manage(workspace_search::RelinkSearchState::default())
+        .manage(app_update::UpdateState::default())
         .manage(ApiOriginState::default())
         .manage(rag_index::RagIndexService::default())
         .manage(pending_open_files);
@@ -2419,6 +2421,10 @@ pub fn run() {
             reveal_file_in_folder,
             take_pending_open_files,
             has_pending_open_files,
+            app_update::get_update_channel,
+            app_update::download_app_update,
+            app_update::install_app_update,
+            app_update::reveal_portable_update,
             api_http::authorize_api_origin,
             api_http::list_authorized_api_origins,
             api_http::revoke_api_origin,

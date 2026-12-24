@@ -36,6 +36,7 @@
   "bundle": {
     "active": true,
     "targets": ["nsis", "msi"],
+    "resources": ["licenses/minisign-verify-LICENSE.txt"],
     "fileAssociations": [
       {
         "ext": ["md"],
