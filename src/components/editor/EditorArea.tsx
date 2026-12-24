@@ -2084,6 +2084,7 @@ export function EditorArea({ databaseReady = true }: EditorAreaProps) {
 
             {viewMode !== 'dual-preview' && (
               <MarkdownToc
+                key={activeTab?.id}
                 toc={toc}
                 collapsed={tocCollapsed}
                 onToggle={() => setTocCollapsed((collapsed) => !collapsed)}

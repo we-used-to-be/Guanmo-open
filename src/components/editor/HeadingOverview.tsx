@@ -1,422 +1,249 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
 import { useSettingsStore } from '@/stores/settingsStore'
 import type { MarkdownTocSection } from './MarkdownToc'
 
-const MIN_VISIBLE_ITEMS = 7
-const MAX_VISIBLE_ITEMS = 23
-const MAX_LABEL_CHARACTERS = 30
-const WHEEL_STEP_DELTA = 90
-const POINTER_LEAVE_DELAY_MS = 180
-const COLLAPSE_DURATION_MS = 210
+type Phase = 'rest' | 'capsule' | 'open' | 'closing'
+const DWELL = 350
+const EXIT_GRACE = 120
+const MORPH = 320
+const reduced = () => !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
 
-type InteractionPhase = 'idle' | 'exploring' | 'collapsing' | 'resetting'
-
-function clampIndex(index: number, length: number): number {
-  return Math.max(0, Math.min(Math.max(0, length - 1), index))
+function headingText(text: string) {
+  return text.replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/`([^`]*)`/g, '$1').replace(/(\*\*|__|~~)(.*?)\1/g, '$2')
+    .replace(/\*(.*?)\*/g, '$1').replace(/_(.*?)_/g, '$1').trim()
 }
 
-function getBaseBarWidth(level: number, compact: boolean): number {
-  return (compact ? [9, 8, 7, 6, 5, 4] : [12, 11, 10, 9, 8, 7])[level - 1] ?? 8
+// Build branches from *actual* parents: an H2 followed by an H5 is a single edge.
+function treeBranches(items: MarkdownTocSection['toc']) {
+  const parents: number[] = [], more: boolean[] = [], stack: number[] = []
+  const tail = new Map<number, number>()
+  items.forEach((item, i) => {
+    while (stack.length && items[stack[stack.length - 1]].level >= item.level) stack.pop()
+    const parent = stack.length ? stack[stack.length - 1] : -1
+    parents.push(parent)
+    const previous = tail.get(parent)
+    if (previous !== undefined) more[previous] = true
+    tail.set(parent, i)
+    stack.push(i)
+  })
+  return parents.map((p, i) => {
+    const bits: string[] = []
+    if (p >= 0) bits.push(more[i] ? 'fork' : 'end')
+    while (p >= 0 && parents[p] >= 0) {
+      bits.unshift(more[p] ? 'stem' : 'space')
+      p = parents[p]
+    }
+    return bits
+  })
 }
 
-function getDisplayHeadingText(text: string): string {
-  return text
-    .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
-    .replace(/`([^`]*)`/g, '$1')
-    .replace(/\*\*(.*?)\*\*/g, '$1')
-    .replace(/__(.*?)__/g, '$1')
-    .replace(/~~(.*?)~~/g, '$1')
-    .replace(/\*(.*?)\*/g, '$1')
-    .replace(/_(.*?)_/g, '$1')
-    .trim()
+// Wrapped rows have variable heights; find the real row crossing the viewport midpoint.
+function middleRow(el: HTMLElement) {
+  if (!el.clientHeight || !el.children.length) return null
+  const y = el.scrollTop + el.clientHeight / 2
+  let lo = 0, hi = el.children.length - 1
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1
+    const row = el.children[mid] as HTMLElement
+    if (row.offsetTop + row.offsetHeight <= y) lo = mid + 1
+    else hi = mid
+  }
+  return lo
 }
 
-function getLabelText(displayText: string): string {
-  const characters = Array.from(displayText)
-  return characters.length > MAX_LABEL_CHARACTERS
-    ? `${characters.slice(0, MAX_LABEL_CHARACTERS).join('')}…`
-    : displayText
-}
-
-function getRaisedBarWidth(level: number, distance: number, compact: boolean, baseWidth: number): number {
-  const ladder = compact ? [30, 25, 20, 15] : [43, 35, 27, 19]
-  return Math.max(baseWidth, (ladder[distance] ?? baseWidth) + (level === 1 ? 2 : 0))
-}
-
-function HeadingSection({ section, activeHeading, compact = false, left = false }: {
+function HeadingSection({ section, activeHeading, compact, side }: {
   section: MarkdownTocSection
   activeHeading?: string | null
-  compact?: boolean
-  left?: boolean
+  compact: boolean
+  side?: 'left' | 'right'
 }) {
-  const documentFontSize = useSettingsStore((state) => state.editor.fontSize)
-  const labelFontSize = Math.max(13, Math.min(16, 13 + (documentFontSize - 16) * 0.25))
-  const itemHeight = 24 + (labelFontSize - 13) * 2
-  const currentHeading = section.activeHeading !== undefined ? section.activeHeading : activeHeading
-  const foundActiveIndex = section.toc.findIndex((item) => item.id === currentHeading)
-  const activeIndex = Math.max(0, foundActiveIndex)
-  const [focusIndex, setFocusIndex] = useState(activeIndex)
-  const [interactionPhase, setInteractionPhase] = useState<InteractionPhase>('idle')
-  const [hoveredIndex, setHoveredIndex] = useState<number | null>(null)
-  const [visibleCount, setVisibleCount] = useState(15)
-  const sectionRef = useRef<HTMLElement>(null)
-  const trackRef = useRef<HTMLDivElement>(null)
-  const wheelRemainderRef = useRef(0)
-  const pointerInitiatedFocusRef = useRef(false)
-  const pointerLeaveTimerRef = useRef<number | null>(null)
-  const collapseTimerRef = useRef<number | null>(null)
-  const resetFrameRef = useRef<number | null>(null)
-  const pendingBlurResetRef = useRef(false)
-  const previousActiveIndexRef = useRef(activeIndex)
-  const centerIndex = clampIndex(focusIndex, section.toc.length)
-  const half = Math.floor(visibleCount / 2)
-  const navigationStateRef = useRef({ phase: interactionPhase, focusIndex, activeIndex, length: section.toc.length })
+  const fontSize = useSettingsStore(s => s.editor.fontSize)
+  const labelSize = Math.max(13, Math.min(16, 13 + (fontSize - 16) * .25))
+  const branches = useMemo(() => treeBranches(section.toc), [section.toc])
+  const active = section.activeHeading === undefined ? activeHeading : section.activeHeading
+  const index = section.toc.findIndex(item => item.id === active)
+  const center = Math.max(index, 0)
+  const [phase, setPhase] = useState<Phase>('rest')
+  const [browseCenter, setBrowseCenter] = useState<number | null>(null)
+  const [fade, setFade] = useState({ top: false, bottom: false })
+  const railCenter = Math.min(browseCenter ?? center, Math.max(0, section.toc.length - 1))
+  const root = useRef<HTMLElement>(null)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const list = useRef<HTMLDivElement>(null)
+  const timer = useRef<number>()
+  const restore = useRef<number | null>(null)
+  const engaged = useRef(false)
+  const navigating = useRef(false)
+  const manualScroll = useRef(false)
+  const id = useId()
+  const clear = useCallback(() => window.clearTimeout(timer.current), [])
+  const open = useCallback(() => { clear(); setPhase('open') }, [clear])
+  const close = useCallback(() => {
+    clear()
+    if (list.current?.contains(document.activeElement)) trigger.current?.focus({ preventScroll: true })
+    const el = list.current
+    if (el && manualScroll.current) {
+      restore.current = el.scrollTop
+      setBrowseCenter(middleRow(el))
+    }
+    engaged.current = false
+    manualScroll.current = false
+    setPhase(value => value === 'open' || value === 'closing' ? 'closing' : 'rest')
+  }, [clear])
+  const activeOffset = useCallback(() => {
+    const el = list.current
+    const row = el?.children[center] as HTMLElement | undefined
+    return el && row ? Math.max(0, Math.min(el.scrollHeight - el.clientHeight,
+      row.offsetTop + (row.offsetHeight - el.clientHeight) / 2)) : 0
+  }, [center])
+  const updateFade = useCallback(() => {
+    const el = list.current
+    if (!el) return
+    const top = el.scrollTop > 1
+    const bottom = el.scrollHeight - el.clientHeight - el.scrollTop > 1
+    setFade(previous => previous.top === top && previous.bottom === bottom ? previous : { top, bottom })
+  }, [])
+
+  // Never scroll the card as it closes: its real viewport determines the folded markers.
+  useLayoutEffect(() => {
+    if (phase === 'open' && list.current) {
+      list.current.scrollTop = restore.current ?? activeOffset()
+      updateFade()
+    }
+    if (phase === 'closing') {
+      const t = window.setTimeout(() => setPhase('rest'), reduced() ? 0 : MORPH)
+      return () => window.clearTimeout(t)
+    }
+  }, [phase, activeOffset, updateFade])
 
   useLayoutEffect(() => {
-    const previousActiveIndex = previousActiveIndexRef.current
-    previousActiveIndexRef.current = activeIndex
-    navigationStateRef.current = { phase: interactionPhase, focusIndex, activeIndex, length: section.toc.length }
-
-    if (previousActiveIndex === activeIndex) return
-    if (interactionPhase === 'idle' || interactionPhase === 'resetting') {
-      const nextIndex = clampIndex(activeIndex, section.toc.length)
-      navigationStateRef.current = { ...navigationStateRef.current, focusIndex: nextIndex }
-      setFocusIndex(nextIndex)
-    } else if (interactionPhase === 'collapsing') {
-      pendingBlurResetRef.current = true
-    }
-  }, [activeIndex, focusIndex, interactionPhase, section.toc.length])
-
-  const cancelResetSequence = useCallback(() => {
-    if (pointerLeaveTimerRef.current !== null) {
-      window.clearTimeout(pointerLeaveTimerRef.current)
-      pointerLeaveTimerRef.current = null
-    }
-    if (collapseTimerRef.current !== null) {
-      window.clearTimeout(collapseTimerRef.current)
-      collapseTimerRef.current = null
-    }
-    if (resetFrameRef.current !== null) {
-      window.cancelAnimationFrame(resetFrameRef.current)
-      resetFrameRef.current = null
-    }
-  }, [])
-
-  const setExplorationFocus = useCallback((index: number) => {
-    cancelResetSequence()
-    pendingBlurResetRef.current = false
-    const navigation = navigationStateRef.current
-    const nextIndex = clampIndex(index, navigation.length)
-    navigationStateRef.current = { ...navigation, phase: 'exploring', focusIndex: nextIndex }
-    setInteractionPhase('exploring')
-    setFocusIndex(nextIndex)
-  }, [cancelResetSequence])
-
-  const leaveExploration = useCallback(() => {
-    const navigation = navigationStateRef.current
-    if (navigation.phase !== 'exploring') return
-
-    cancelResetSequence()
-    wheelRemainderRef.current = 0
-    navigationStateRef.current = { ...navigation, phase: 'collapsing' }
-    setInteractionPhase('collapsing')
-
-    const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
-    collapseTimerRef.current = window.setTimeout(() => {
-      collapseTimerRef.current = null
-      const current = navigationStateRef.current
-      if (current.phase !== 'collapsing') return
-
-      const shouldReset = pendingBlurResetRef.current && current.focusIndex !== current.activeIndex
-      pendingBlurResetRef.current = false
-      if (shouldReset) {
-        const resetIndex = clampIndex(current.activeIndex, current.length)
-        navigationStateRef.current = { ...current, phase: 'resetting', focusIndex: resetIndex }
-        setFocusIndex(resetIndex)
-        setInteractionPhase('resetting')
-      } else {
-        navigationStateRef.current = { ...current, phase: 'idle' }
-        setInteractionPhase('idle')
-        return
-      }
-
-      resetFrameRef.current = window.requestAnimationFrame(() => {
-        resetFrameRef.current = null
-        const latest = navigationStateRef.current
-        if (latest.phase !== 'resetting') return
-
-        navigationStateRef.current = { ...latest, phase: 'idle' }
-        setInteractionPhase('idle')
-      })
-    }, reduceMotion ? 0 : COLLAPSE_DURATION_MS)
-  }, [cancelResetSequence])
-
-  useEffect(() => {
-    const handleOutsidePointerDown = (event: PointerEvent) => {
-      if (!sectionRef.current?.contains(event.target as Node)) leaveExploration()
-    }
-    window.addEventListener('pointerdown', handleOutsidePointerDown, true)
-    window.addEventListener('blur', leaveExploration)
-    return () => {
-      window.removeEventListener('pointerdown', handleOutsidePointerDown, true)
-      window.removeEventListener('blur', leaveExploration)
-      cancelResetSequence()
-    }
-  }, [cancelResetSequence, leaveExploration])
-
-  useEffect(() => {
-    const host = sectionRef.current?.closest('.gm-markdown-toc--overview')?.parentElement
-    if (!host) return
-
-    const handleDocumentScroll = () => {
-      const navigation = navigationStateRef.current
-      if (navigation.phase === 'collapsing' || pointerLeaveTimerRef.current !== null) {
-        pendingBlurResetRef.current = true
-        return
-      }
-      if (navigation.phase !== 'idle' || navigation.focusIndex === navigation.activeIndex || resetFrameRef.current !== null) return
-
-      resetFrameRef.current = window.requestAnimationFrame(() => {
-        resetFrameRef.current = null
-        const latest = navigationStateRef.current
-        if (latest.phase !== 'idle' || latest.focusIndex === latest.activeIndex) return
-
-        const nextIndex = clampIndex(latest.activeIndex, latest.length)
-        navigationStateRef.current = { ...latest, focusIndex: nextIndex }
-        setFocusIndex(nextIndex)
-      })
-    }
-
-    host.addEventListener('scroll', handleDocumentScroll, true)
-    return () => {
-      host.removeEventListener('scroll', handleDocumentScroll, true)
-      if (resetFrameRef.current !== null) {
-        window.cancelAnimationFrame(resetFrameRef.current)
-        resetFrameRef.current = null
-      }
-    }
-  }, [])
-
-  useEffect(() => {
-    const track = trackRef.current
-    if (!track) return
-    const update = () => {
-      const height = track.clientHeight || 360
-      let count = Math.floor(height / itemHeight)
-      if (count % 2 === 0) count -= 1
-      setVisibleCount(Math.max(MIN_VISIBLE_ITEMS, Math.min(MAX_VISIBLE_ITEMS, count)))
-    }
-    update()
-    const observer = new ResizeObserver(update)
-    observer.observe(track)
+    const el = list.current
+    if (!el || phase !== 'open') return
+    updateFade()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(updateFade)
+    observer.observe(el)
+    Array.from(el.children).forEach(child => observer.observe(child))
     return () => observer.disconnect()
-  }, [itemHeight])
+  }, [phase, section.toc, updateFade])
 
-  const focusHeading = (index: number) => {
-    const nextIndex = clampIndex(index, navigationStateRef.current.length)
-    setExplorationFocus(nextIndex)
-    requestAnimationFrame(() => {
-      trackRef.current?.querySelector<HTMLButtonElement>(`[data-heading-index="${nextIndex}"]`)?.focus()
-    })
+  useEffect(() => {
+    const node = root.current
+    const host = node?.closest('.gm-markdown-toc--overview')?.parentElement
+    if (!node || !host) return
+    const onScroll = (event: Event) => {
+      const target = event.target
+      if (!(target instanceof HTMLElement)) return
+      const surface = target.closest<HTMLElement>('[data-reading-surface]')
+      if (!surface || (side && surface.dataset.readingSurface !== side)) return
+      // Ignore nested code blocks, menus and the other preview pane.
+      if (target !== surface && !target.matches('.cm-scroller')) return
+      if (phase === 'open' && list.current) {
+        restore.current = list.current.scrollTop
+        manualScroll.current = true
+        return
+      }
+      manualScroll.current = false
+      restore.current = null
+      setBrowseCenter(null)
+    }
+    const outside = (event: PointerEvent) => { if (!node.contains(event.target as Node)) close() }
+    host.addEventListener('scroll', onScroll, true)
+    window.addEventListener('pointerdown', outside, true)
+    window.addEventListener('blur', close)
+    return () => {
+      host.removeEventListener('scroll', onScroll, true)
+      window.removeEventListener('pointerdown', outside, true)
+      window.removeEventListener('blur', close)
+    }
+  }, [side, phase, activeOffset, close])
+
+  useEffect(() => clear, [clear])
+  const start = Math.max(0, railCenter - 8)
+  const end = Math.min(section.toc.length, railCenter + 9)
+  const showList = phase === 'open' || phase === 'closing'
+  const focusRow = (n: number) => {
+    const el = list.current
+    const row = el?.children[Math.max(0, Math.min(section.toc.length - 1, n))] as HTMLButtonElement | undefined
+    if (el && row) {
+      row.focus({ preventScroll: true })
+      if (row.offsetTop < el.scrollTop) el.scrollTop = row.offsetTop
+      else if (row.offsetTop + row.offsetHeight > el.scrollTop + el.clientHeight)
+        el.scrollTop = row.offsetTop + row.offsetHeight - el.clientHeight
+      restore.current = el.scrollTop
+      manualScroll.current = true
+    }
+  }
+  const keys = (e: KeyboardEvent<HTMLElement>) => {
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); return }
+    if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(e.key)) return
+    e.preventDefault()
+    const i = Number((e.target as HTMLElement).dataset.index ?? center)
+    const next = e.key === 'Home' ? 0 : e.key === 'End' ? section.toc.length - 1
+      : e.target === trigger.current ? center : i + (e.key === 'ArrowDown' ? 1 : -1)
+    open()
+    requestAnimationFrame(() => focusRow(next))
   }
 
-  useEffect(() => {
-    const sectionElement = sectionRef.current
-    if (!sectionElement) return
-    const handleWheel = (event: globalThis.WheelEvent) => {
-      event.preventDefault()
-      event.stopPropagation()
-
-      const scale = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 120 : 1
-      const delta = event.deltaY * scale
-      let steps = 0
-      if (Math.abs(delta) >= WHEEL_STEP_DELTA) {
-        steps = Math.sign(delta) * Math.max(1, Math.min(5, Math.round(Math.abs(delta) / 120)))
-        wheelRemainderRef.current = 0
-      } else {
-        wheelRemainderRef.current += delta
-        const rawSteps = Math.trunc(wheelRemainderRef.current / WHEEL_STEP_DELTA)
-        if (rawSteps === 0) return
-        steps = Math.max(-5, Math.min(5, rawSteps))
-        wheelRemainderRef.current -= rawSteps * WHEEL_STEP_DELTA
-      }
-
-      const navigation = navigationStateRef.current
-      setExplorationFocus(navigation.focusIndex + steps)
-    }
-    const handleHeadingGapWheel = (event: globalThis.WheelEvent) => {
-      if (event.defaultPrevented || sectionElement.contains(event.target as Node)) return
-      if (navigationStateRef.current.phase !== 'exploring') return
-
-      const raisedItems = Array.from(sectionElement.querySelectorAll<HTMLButtonElement>('[data-raised="true"]'))
-      for (let index = 0; index < raisedItems.length - 1; index += 1) {
-        const current = raisedItems[index]
-        const next = raisedItems[index + 1]
-        const currentLabel = current.querySelector<HTMLElement>('.gm-heading-overview-label')
-        const nextLabel = next.querySelector<HTMLElement>('.gm-heading-overview-label')
-        if (!currentLabel || !nextLabel) continue
-
-        const currentRect = current.getBoundingClientRect()
-        const nextRect = next.getBoundingClientRect()
-        const currentLabelRect = currentLabel.getBoundingClientRect()
-        const nextLabelRect = nextLabel.getBoundingClientRect()
-        const currentCenter = currentRect.top + currentRect.height / 2
-        const nextCenter = nextRect.top + nextRect.height / 2
-        const left = Math.max(Math.min(currentRect.left, currentLabelRect.left), Math.min(nextRect.left, nextLabelRect.left))
-        const right = Math.min(Math.max(currentRect.right, currentLabelRect.right), Math.max(nextRect.right, nextLabelRect.right))
-
-        if (
-          event.clientY >= Math.min(currentCenter, nextCenter)
-          && event.clientY <= Math.max(currentCenter, nextCenter)
-          && event.clientX >= left
-          && event.clientX <= right
-        ) {
-          handleWheel(event)
-          return
-        }
-      }
-    }
-    sectionElement.addEventListener('wheel', handleWheel, { passive: false })
-    window.addEventListener('wheel', handleHeadingGapWheel, { capture: true, passive: false })
-    return () => {
-      sectionElement.removeEventListener('wheel', handleWheel)
-      window.removeEventListener('wheel', handleHeadingGapWheel, true)
-    }
-  }, [setExplorationFocus])
-
-  const start = Math.max(0, centerIndex - half)
-  const items = section.toc.slice(start, Math.min(section.toc.length, centerIndex + half + 1))
-  const entries = items.map((item, itemOffset) => {
-    const index = start + itemOffset
-    const offset = index - centerIndex
-    const distance = Math.abs(offset)
-    const baseWidth = getBaseBarWidth(item.level, compact)
-    return {
-      item,
-      index,
-      offset,
-      distance,
-      baseWidth,
-      raisedWidth: getRaisedBarWidth(item.level, distance, compact, baseWidth),
-    }
-  })
-  const collapsedHitWidth = entries.reduce((width, entry) => Math.max(width, entry.baseWidth), 0)
-  const expandedHitWidth = entries.reduce(
-    (width, entry) => Math.max(width, entry.distance <= 3 ? entry.raisedWidth : entry.baseWidth),
-    0,
-  )
-  return (
-    <section
-      ref={sectionRef}
-      className={`gm-heading-overview-section ${left ? 'gm-heading-overview-section--left' : ''}`}
-      aria-label={section.title}
-      data-exploring={interactionPhase === 'exploring' || undefined}
-      data-resetting={interactionPhase === 'resetting' || undefined}
-      onPointerDownCapture={() => {
-        pointerInitiatedFocusRef.current = true
-      }}
-      onPointerUpCapture={() => {
-        pointerInitiatedFocusRef.current = false
-      }}
-      onPointerCancelCapture={() => {
-        pointerInitiatedFocusRef.current = false
-      }}
-      onPointerEnter={() => {
-        const navigation = navigationStateRef.current
-        setExplorationFocus(navigation.focusIndex)
-      }}
-      onPointerLeave={() => {
-        wheelRemainderRef.current = 0
-        pointerInitiatedFocusRef.current = false
-        setHoveredIndex(null)
-        if (navigationStateRef.current.phase === 'exploring' && pointerLeaveTimerRef.current === null) {
-          pointerLeaveTimerRef.current = window.setTimeout(leaveExploration, POINTER_LEAVE_DELAY_MS)
-        }
-      }}
-      onFocusCapture={() => {
-        if (pointerInitiatedFocusRef.current) return
-        const navigation = navigationStateRef.current
-        setExplorationFocus(navigation.focusIndex)
-      }}
-      onBlurCapture={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) leaveExploration()
-      }}
-      onKeyDown={(event) => {
-        if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
-        event.preventDefault()
-        event.stopPropagation()
-        const next = event.key === 'Home' ? 0 : event.key === 'End' ? section.toc.length - 1
-          : centerIndex + (event.key === 'ArrowDown' ? 1 : -1)
-        focusHeading(next)
-      }}
-    >
-      <div
-        aria-hidden="true"
-        className="gm-heading-overview-hover-area"
-        style={{
-          top: 0,
-          width: `${interactionPhase === 'exploring' ? expandedHitWidth : collapsedHitWidth}px`,
-          height: '100%',
-        }}
-      />
-      <div ref={trackRef} className="gm-heading-overview-track" aria-label={section.title}>
-        {entries.map(({ item, index, offset, distance, baseWidth, raisedWidth }) => {
-          const raised = interactionPhase === 'exploring' && distance <= 3
-          const isCurrent = item.id === currentHeading
-          const isCentered = index === centerIndex
-          const headingText = getDisplayHeadingText(item.text)
-
-          return (
-            <button
-              key={`${item.id}-${item.line}`}
-              type="button"
-              data-heading-index={index}
-              data-heading-level={item.level}
-              data-current={isCurrent || undefined}
-              data-raised={raised || undefined}
-              data-centered={interactionPhase === 'exploring' && isCentered || undefined}
-              data-pointer-focused={raised && hoveredIndex === index || undefined}
-              tabIndex={index === centerIndex ? 0 : -1}
-              aria-label={`H${item.level} ${headingText}`}
-              aria-current={isCurrent ? 'location' : undefined}
-              className="gm-heading-overview-item"
-              style={{
-                '--gm-heading-base-width': `${baseWidth}px`,
-                '--gm-heading-raised-width': `${raisedWidth}px`,
-                '--gm-heading-hit-width': `${raised ? raisedWidth : baseWidth}px`,
-                '--gm-heading-tint': `${Math.max(28, 48 - distance * 7)}%`,
-                '--gm-heading-font-size': `${labelFontSize}px`,
-                transform: `translateY(calc(${offset * itemHeight}px - 50%))`,
-              } as CSSProperties}
-              onFocus={() => {
-                if (!pointerInitiatedFocusRef.current) setExplorationFocus(index)
-              }}
-              onPointerEnter={() => {
-                if (raised) setHoveredIndex(index)
-              }}
-              onPointerLeave={() => {
-                setHoveredIndex((current) => current === index ? null : current)
-              }}
-              onClick={(event) => {
-                if (!raised) return
-                event.preventDefault()
-                event.stopPropagation()
-                setExplorationFocus(index)
-                section.onHeadingClick(item)
-              }}
-            >
-              <span className="gm-heading-overview-label"><span className="gm-heading-overview-label-text">{getLabelText(headingText)}</span></span>
-              <span className="gm-heading-overview-mark" aria-hidden="true" />
-            </button>
-          )
-        })}
-        <span className="sr-only" aria-live="polite">
-          {getDisplayHeadingText(section.toc[centerIndex]?.text ?? '')}
-        </span>
-      </div>
-    </section>
-  )
+  return <section ref={root} aria-label={section.title} data-phase={phase}
+    className={'gm-heading-overview-section' + (side === 'left' ? ' gm-heading-overview-section--left' : '')}
+    style={{ '--overview-font': labelSize + 'px' } as CSSProperties}
+    onPointerEnter={e => {
+      if (e.pointerType === 'touch') return
+      clear()
+      if (phase === 'closing') { open(); return }
+      if (phase === 'rest' || phase === 'capsule') { setPhase('capsule'); timer.current = window.setTimeout(open, DWELL) }
+    }}
+    onPointerLeave={() => {
+      clear()
+      if (phase === 'capsule') { setPhase('rest'); return }
+      if (phase === 'open' && !(engaged.current && root.current?.contains(document.activeElement)))
+        timer.current = window.setTimeout(close, EXIT_GRACE)
+    }}
+    onPointerDownCapture={() => { engaged.current = false }}
+    onKeyDownCapture={() => { engaged.current = true }}
+    onBlur={e => { if (!navigating.current && !e.currentTarget.contains(e.relatedTarget as Node | null)) close() }}
+    onKeyDown={keys}>
+    <div className="gm-overview-shell">
+      <button type="button" className="gm-overview-trigger" ref={trigger}
+        aria-label={`展开${section.title}`} aria-expanded={phase === 'open'} aria-controls={id}
+        onClick={() => { open(); if (engaged.current) requestAnimationFrame(() => focusRow(center)) }}>
+        {section.toc.slice(start, end).map((item, offset) =>
+          <span aria-hidden="true" data-marker={item.id} key={item.id} data-current={item.id === active || undefined}
+            style={{ top: `calc(50% + ${(start + offset - railCenter) * 12}px)`,
+              width: compact ? 9 : 11 }} />)}
+      </button>
+      {showList && <div className="gm-overview-panel" aria-hidden={phase !== 'open'}>
+        <div id={id} className="gm-overview-list" ref={list}
+          data-fade-top={fade.top || undefined} data-fade-bottom={fade.bottom || undefined}
+          onWheel={() => { manualScroll.current = true }} onPointerDown={() => { manualScroll.current = true }}
+          onScroll={e => {
+            if (phase === 'open' && manualScroll.current) restore.current = e.currentTarget.scrollTop
+            updateFade()
+          }}>
+          {section.toc.length === 0 && <p>{section.emptyText ?? '无目录'}</p>}
+          {section.toc.map((item, i) => <button type="button" key={item.id}
+            data-index={i} aria-label={`H${item.level} ${headingText(item.text)}`}
+            aria-current={item.id === active ? 'location' : undefined}
+            tabIndex={phase === 'open' && i === center ? 0 : -1}
+            style={{ paddingInlineStart: 12 + branches[i].length * 14 }}
+            onClick={() => {
+              if (list.current) {
+                restore.current = list.current.scrollTop
+                manualScroll.current = true
+              }
+              navigating.current = true
+              try { section.onHeadingClick(item) } finally { navigating.current = false }
+            }}>
+            {branches[i].length > 0 && <span className="gm-toc-branches" aria-hidden="true">
+              {branches[i].map((kind, k) => <i key={k} data-branch={kind} />)}
+            </span>}
+            {headingText(item.text)}</button>)}
+        </div>
+      </div>}
+    </div>
+  </section>
 }
 
 export function HeadingOverview({ sections, activeHeading, dualPreview = false }: {
@@ -424,10 +251,8 @@ export function HeadingOverview({ sections, activeHeading, dualPreview = false }
   activeHeading?: string | null
   dualPreview?: boolean
 }) {
-  const compact = sections.length > 1
-  return (
-    <nav aria-label="文档标题导航" className={`gm-heading-overview ${dualPreview ? 'gm-heading-overview--dual' : ''}`}>
-      {sections.map((section) => <HeadingSection key={section.key} section={section} activeHeading={activeHeading} compact={compact} left={dualPreview && section.key.startsWith('left-')} />)}
-    </nav>
-  )
+  return <nav aria-label="文档标题导航" className={'gm-heading-overview' + (dualPreview ? ' gm-heading-overview--dual' : '')}>
+    {sections.map(section => <HeadingSection key={section.key} section={section} activeHeading={activeHeading}
+      compact={sections.length > 1} side={dualPreview ? (section.key.startsWith('left-') ? 'left' : 'right') : undefined} />)}
+  </nav>
 }

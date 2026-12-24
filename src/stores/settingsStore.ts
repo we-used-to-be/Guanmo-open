@@ -156,7 +156,7 @@ function resolveFullscreenBackgroundScene(value: unknown): AppearanceSettings['f
 }
 
 const DEFAULT_EDITOR_SETTINGS: EditorSettings = {
-  tocStyle: 'list',
+  tocStyle: 'overview',
   singlePreviewWidth: 'reading',
   previewScrollDamping: PREVIEW_SCROLL_DAMPING.default,
   fontSize: 14,
@@ -570,7 +570,7 @@ export const useSettingsStore = create<SettingsState>()(
             const mergedEditor = {
               ...current.editor,
               ...cleanSaved,
-              tocStyle: cleanSaved.tocStyle === 'overview' || cleanSaved.tocStyle === 'wheel' ? 'overview' as const : 'list' as const,
+              tocStyle: cleanSaved.tocStyle === 'list' ? 'list' as const : 'overview' as const,
               singlePreviewWidth: cleanSaved.singlePreviewWidth === 'fill' ? 'fill' as const : 'reading' as const,
               previewScrollDamping: normalizePreviewScrollDamping(cleanSaved.previewScrollDamping),
             }

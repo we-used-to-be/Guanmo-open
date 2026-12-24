@@ -24,7 +24,7 @@ describe('设置兼容', () => {
     const store = await loadSettingsStore()
     const state = store.getState()
 
-    expect(state.editor).toMatchObject({ fontSize: 14, lineHeight: 1.65, autoSave: true, modePerformancePolicy: 'balanced', inlinePreviewEdit: true, autoSendAiShortcut: true, defaultOpenMode: 'preview' })
+    expect(state.editor).toMatchObject({ tocStyle: 'overview', fontSize: 14, lineHeight: 1.65, autoSave: true, modePerformancePolicy: 'balanced', inlinePreviewEdit: true, autoSendAiShortcut: true, defaultOpenMode: 'preview' })
     expect(state.appearance).toMatchObject({
       version: 2,
       themeId: 'warm',
@@ -66,7 +66,15 @@ describe('设置兼容', () => {
 
     expect(state.editor).toMatchObject({ fontSize: 18, lineHeight: 1.65, fullscreenContentPaddingPercent: 7, inlinePreviewEdit: true, autoSendAiShortcut: true, defaultOpenMode: 'preview' })
     expect(state.editor.previewScrollDamping).toBe(90)
+    expect(state.editor.tocStyle).toBe('overview')
     expect(state.appearance).toMatchObject({ themeId: 'dark', lastLightThemeId: 'warm', aiAvatarStyle: 'sprite', aiAssistantFontSize: 14, fullscreenTransitionEnabled: true, sendMessageAnimationEnabled: true, fullscreenOptionAnimationEnabled: true })
+  })
+
+  it('保留已保存的目录样式并兼容旧浮动目录值', async () => {
+    for (const [saved, expected] of [['list', 'list'], ['overview', 'overview'], ['wheel', 'overview']] as const) {
+      const store = await loadSettingsStore({ editor: { tocStyle: saved } })
+      expect(store.getState().editor.tocStyle).toBe(expected)
+    }
   })
 
   it('预览滚动设置保留有效值并限制异常输入', async () => {

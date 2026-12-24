@@ -1516,7 +1516,7 @@ function GeneralSettings() {
       timeout: DEFAULT_REQUEST_TIMEOUT_MS,
     })
     updateEditorSettings({
-      tocStyle: 'list',
+      tocStyle: 'overview',
       fontSize: 14,
       lineHeight: 1.65,
       tabSize: 2,
