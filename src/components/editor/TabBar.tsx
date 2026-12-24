@@ -1,3 +1,4 @@
+import { startTabDrag } from './tabDrag'
 import { useState, useRef, useCallback, useEffect } from 'react'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
 import { invoke } from '@tauri-apps/api/core'
@@ -35,7 +36,6 @@ export function TabBar({ onOpenSettings }: TabBarProps) {
   const createNewDocument = useEditorStore((s) => s.createNewDocument)
   const setActiveTab = useEditorStore((s) => s.setActiveTab)
   const closeTab = useEditorStore((s) => s.closeTab)
-  const reorderTabs = useEditorStore((s) => s.reorderTabs)
   const viewMode = useEditorStore((s) => s.viewMode)
   const setViewMode = useEditorStore((s) => s.setViewMode)
   const singlePreviewWidth = useSettingsStore((s) => s.editor.singlePreviewWidth)
@@ -52,13 +52,10 @@ export function TabBar({ onOpenSettings }: TabBarProps) {
   const refreshCloseTimer = useRef<number | null>(null)
   const refreshRelease = useRef<NonNullable<ReturnType<typeof beginDocumentRefresh>> | null>(null)
   const [kbStatus, setKbStatus] = useState<'idle' | 'checking' | 'not-indexed' | 'indexed' | 'adding'>('idle')
-  const [dragState, setDragState] = useState<{ tabId: string; startX: number } | null>(null)
-  const [dragOverTabId, setDragOverTabId] = useState<string | null>(null)
   const [tabScroll, setTabScroll] = useState({ overflow: false, canLeft: false, canRight: false })
   const rename = useFileRename()
   const tabListRef = useRef<HTMLDivElement>(null)
   const activeTabRef = useRef<HTMLDivElement>(null)
-  const draggedTabIdRef = useRef<string | null>(null)
   const lastSingleViewModeRef = useRef<'edit' | 'preview' | null>(null)
 
   const releaseRefresh = useCallback((refreshed = false) => {
@@ -144,57 +141,6 @@ export function TabBar({ onOpenSettings }: TabBarProps) {
       setKbStatus('idle')
     }
   }, [tabs])
-
-  const handleDragStart = useCallback((e: React.DragEvent, tabId: string) => {
-    e.dataTransfer.setData('text/plain', tabId)
-    e.dataTransfer.effectAllowed = 'copyMove'
-    const tab = tabs.find((t) => t.id === tabId)
-    if (tab) {
-      e.dataTransfer.setData('application/x-guanmo-tab', JSON.stringify({
-        tabId: tab.id,
-        filePath: tab.filePath,
-        title: tab.title,
-      }))
-    }
-    draggedTabIdRef.current = tabId
-    setDragState({ tabId, startX: e.clientX })
-  }, [tabs])
-
-  const handleDragOver = useCallback((e: React.DragEvent, tabId: string) => {
-    e.preventDefault()
-    e.dataTransfer.dropEffect = 'move'
-    setDragOverTabId(tabId)
-  }, [])
-
-  const handleDragLeave = useCallback(() => {
-    setDragOverTabId(null)
-  }, [])
-
-  const handleDrop = useCallback((e: React.DragEvent, targetTabId: string) => {
-    e.preventDefault()
-    let transferredTabId: string | null = null
-    const tabData = e.dataTransfer.getData('application/x-guanmo-tab')
-    if (tabData) {
-      try {
-        transferredTabId = JSON.parse(tabData).tabId as string
-      } catch {
-        transferredTabId = null
-      }
-    }
-    const sourceTabId = transferredTabId || e.dataTransfer.getData('text/plain') || draggedTabIdRef.current
-    if (sourceTabId && sourceTabId !== targetTabId) {
-      reorderTabs(sourceTabId, targetTabId)
-    }
-    draggedTabIdRef.current = null
-    setDragOverTabId(null)
-    setDragState(null)
-  }, [reorderTabs])
-
-  const handleDragEnd = useCallback(() => {
-    draggedTabIdRef.current = null
-    setDragState(null)
-    setDragOverTabId(null)
-  }, [])
 
   // Context menu actions
   const contextTab = contextMenu ? tabs.find((t) => t.id === contextMenu.tabId) : null
@@ -449,7 +395,12 @@ export function TabBar({ onOpenSettings }: TabBarProps) {
                 tabIndex={0}
                 aria-label={tab.title}
                 aria-pressed={activeTabId === tab.id}
-                draggable={!rename.isRenaming(tab.id)}
+                data-drag-tab={tab.id}
+                data-pinned={Boolean(tab.pinned)}
+                onMouseDown={(event) => {
+                  if (rename.isRenaming(tab.id) || (event.target as Element).closest('button,input')) return
+                  startTabDrag(event.nativeEvent, event.currentTarget)
+                }}
                 onClick={() => setActiveTab(tab.id)}
                 onKeyDown={(e) => {
                   if (e.target !== e.currentTarget) return
@@ -459,16 +410,9 @@ export function TabBar({ onOpenSettings }: TabBarProps) {
                   }
                 }}
                 onContextMenu={(e) => handleContextMenu(e, tab.id)}
-                onDragStart={(e) => handleDragStart(e, tab.id)}
-                onDragOver={(e) => handleDragOver(e, tab.id)}
-                onDragLeave={handleDragLeave}
-                onDrop={(e) => handleDrop(e, tab.id)}
-                onDragEnd={handleDragEnd}
                 className={`gm-document-tab group relative flex h-7 max-w-[220px] flex-shrink-0 items-center gap-1.5 rounded-md px-2.5 text-caption select-none cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-gm-primary/40 ${activeTabId === tab.id
                     ? 'bg-gm-surface-hover text-gm-text font-semibold'
                     : 'bg-transparent text-gm-text-secondary font-normal hover:text-gm-text'
-                } ${dragState?.tabId === tab.id ? 'opacity-50' : ''} ${
-                  dragOverTabId === tab.id && dragState?.tabId !== tab.id ? 'gm-document-tab-drop' : ''
                 }`}
               >
                 {isFav && (

@@ -1,4 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useMemo } from 'react'
+import { isTauri } from '@/hooks/useTauri'
+import { startEditorDrag } from './editorDrag'
 import { Annotation, EditorState, type Text, EditorSelection } from '@codemirror/state'
 import { EditorView, keymap, lineNumbers, highlightActiveLine, highlightActiveLineGutter } from '@codemirror/view'
 import { defaultKeymap, history, historyKeymap, indentWithTab, undoDepth, redoDepth } from '@codemirror/commands'
@@ -317,11 +319,17 @@ export function CodeMirrorEditor({ content, onChange, onSave, onImageFiles, view
         saveKeymap,
         updateListener,
         EditorView.domEventHandlers({
+          mousedown: (event, view) => startEditorDrag(event, view, tabId),
           compositionstart(_event, view) {
             closeCompletion(view)
             return false
           },
           drop(event, view) {
+            // 桌面文件仅由 Rust 落放事件授权并分流，避免 CodeMirror 再插入图片或读取 Markdown 正文。
+            if (event.dataTransfer?.files.length && isTauri()) {
+              event.preventDefault()
+              return true
+            }
             const files = Array.from(event.dataTransfer?.files || []).filter(isImageLikeFile)
             if (files.length === 0) return false
             event.preventDefault()

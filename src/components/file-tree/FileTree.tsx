@@ -17,7 +17,8 @@ import { readRememberedMarkdownFileForOpen } from '@/services/markdownFileOpenPo
 import { toast } from '@/services/toast'
 import { Tooltip, TruncatedText } from '@/components/common/Tooltip'
 import { useFileRename } from '@/hooks/useFileRename'
-import { revealFileInFolder } from '@/hooks/useTauri'
+import { dropIntoComposer, trackInternalDrag } from '@/services/internalDrag'
+import { isTauri, revealFileInFolder } from '@/hooks/useTauri'
 import { getRuntimeCapabilities } from '@/services/runtimeCapabilities'
 import { TreeCollapse } from './TreeCollapse'
 
@@ -249,7 +250,16 @@ function FileTreeNode({
     <div style={isFile ? { contentVisibility: 'auto', containIntrinsicSize: 'auto 25px' } : undefined}>
       <button
         data-file-tree-node="true"
-        draggable
+        draggable={!isTauri()}
+        onMouseDown={(event) => {
+          if (!isTauri()) return
+          trackInternalDrag(event.nativeEvent, event.currentTarget, {
+            kind: isFile ? 'file' : 'folder',
+            drop: target => dropIntoComposer(target, {
+              kind: isFile ? 'file' : 'folder', name: node.name, path: node.path,
+            }),
+          })
+        }}
         aria-expanded={node.type === 'directory' ? expanded : undefined}
         onClick={handleClick}
         onContextMenu={handleContextMenu}

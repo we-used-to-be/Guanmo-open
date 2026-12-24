@@ -3,6 +3,7 @@ import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRe
 import { EditorView } from '@codemirror/view'
 import { useAppStore } from '@/stores/appStore'
 import { useEditorStore, type ViewMode } from '@/stores/editorStore'
+import { DROP_IMAGES_EVENT, type ImageDropDetail } from '@/services/externalFileOpen'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { AiShortcutMenuItems } from './AiShortcutMenuItems'
 import { useFileOperations } from '@/hooks/useFileOperations'
@@ -112,7 +113,6 @@ interface FontZoomAnchorSnapshot {
   diff?: { row: number; offset: number }
 }
 
-const DROP_IMAGES_EVENT = 'guanmo:drop-image-paths'
 const SCROLL_SYNC_TOP_OFFSET = 32
 const SCROLL_SYNC_INPUT_PAUSE_MS = 700
 /** 预览→编辑器反向滚动同步只接受“用户主动滚动预览”产生的 scroll 事件；
@@ -1559,8 +1559,18 @@ export function EditorArea({ databaseReady = true }: EditorAreaProps) {
     }
   }, [activeTab, insertMarkdownAtCursor])
 
-  const handleInsertImagePaths = useCallback(async (paths: string[]) => {
-    if (!activeTab) return
+  const handleInsertImagePaths = useCallback(async ({ paths, targetTabId }: ImageDropDetail) => {
+    const view = editorViewRef.current
+    if (!activeTab || !view || (targetTabId !== undefined && targetTabId !== activeTab.id)) {
+      toast.info('请在目标文档的编辑区重新拖入图片')
+      return
+    }
+    const { doc, selection } = view.state
+    const targetChanged = () => {
+      const store = useEditorStore.getState()
+      return store.activeTabId !== activeTab.id || editorViewRef.current !== view || view.state.doc !== doc
+        || store.tabs.find(tab => tab.id === activeTab.id)?.filePath !== activeTab.filePath
+    }
     if (!activeTab.filePath) {
       toast.info('请先保存当前 Markdown 文件，再插入图片')
       return
@@ -1569,10 +1579,15 @@ export function EditorArea({ databaseReady = true }: EditorAreaProps) {
     try {
       const snippets: string[] = []
       for (const path of paths) {
+        if (targetChanged()) break
         const relativePath = await saveExternalImageForMarkdown(activeTab.filePath, path)
         snippets.push(`![图片描述](${relativePath})`)
       }
-      if (snippets.length > 0 && insertMarkdownAtCursor(snippets.join('\n'))) {
+      if (targetChanged()) {
+        toast.info('目标文档已变化，未插入图片链接')
+        return
+      }
+      if (snippets.length > 0 && insertMarkdownAtCursor(snippets.join('\n'), selection.main.head)) {
         toast.success(snippets.length > 1 ? `已插入 ${snippets.length} 张图片` : '图片已插入')
       }
     } catch (err) {
@@ -1583,9 +1598,9 @@ export function EditorArea({ databaseReady = true }: EditorAreaProps) {
 
   useEffect(() => {
     const handler = (event: Event) => {
-      const detail = (event as CustomEvent<{ paths?: string[] }>).detail
-      if (detail?.paths?.length) {
-        void handleInsertImagePaths(detail.paths)
+      const detail = (event as CustomEvent<ImageDropDetail>).detail
+      if (detail?.paths?.length && !detail.completion) {
+        detail.completion = handleInsertImagePaths(detail)
       }
     }
     window.addEventListener(DROP_IMAGES_EVENT, handler)

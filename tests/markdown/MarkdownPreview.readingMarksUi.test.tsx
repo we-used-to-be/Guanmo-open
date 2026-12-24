@@ -1,3 +1,4 @@
+import { registerComposer } from '@/services/internalDrag'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useState, type MutableRefObject } from 'react'
@@ -338,6 +339,54 @@ describe('MarkdownPreview 批注浮层', () => {
     fireEvent.click(screen.getByRole('button', { name: '保存批注' }))
     await waitFor(() => expect(onUpdate).toHaveBeenCalledWith(mark, { note: '保存后的批注', color: 'yellow' }))
     await waitFor(() => expect(screen.queryByRole('textbox', { name: '批注内容' })).not.toBeInTheDocument())
+  })
+
+  it('桌面再次按住批注选区拖至 AI 时，捕获阶段保留模型选文', () => {
+    const composer = document.createElement('div')
+    composer.dataset.aiPromptComposer = ''
+    const accept = vi.fn()
+    const unregister = registerComposer(composer, accept)
+    const original = document.elementFromPoint
+    vi.stubGlobal('__TAURI_INTERNALS__', {})
+    try {
+      render(<MarkdownPreview content={content} documentKey="drag-selection" filePath={documentPath}
+        onCreateReadingMark={async () => ({ status: 'created' as const, mark: makeMark('created', content, '') })} />, { container: host! })
+      const span = host!.querySelector<HTMLElement>('[data-md-block-index] p span')!
+      document.elementFromPoint = x => x >= 500 ? composer : span
+      const caretDoc = document as Document & { caretRangeFromPoint?: (x: number, y: number) => Range | null }
+      caretDoc.caretRangeFromPoint = x => {
+        const range = document.createRange()
+        range.setStart(span.firstChild!, x < 50 ? 0 : 7)
+        range.collapse(true)
+        return range
+      }
+      fireEvent.mouseDown(span, { clientX: 4, clientY: 110 })
+      fireEvent.mouseUp(document, { clientX: 120, clientY: 110 })
+      fireEvent.mouseDown(span, { detail: 1, clientX: 4, clientY: 110 })
+      const root = span.closest<HTMLElement>('[data-md-render-mode]')!
+      root.setPointerCapture = vi.fn()
+      root.hasPointerCapture = () => false
+      for (const type of ['pointermove', 'pointerup']) {
+        fireEvent(window, Object.assign(new MouseEvent(type, { clientX: 550, buttons: type === 'pointermove' ? 1 : 0 }),
+          { pointerType: 'mouse', isPrimary: true, pointerId: 1 }))
+        if (type === 'pointermove') {
+          expect(document.querySelector('.gm-drag-badge')).toHaveTextContent('引用选区')
+          expect(document.querySelector('.gm-drag-badge svg.is-quote')).toBeInTheDocument()
+        }
+      }
+      expect(document.querySelector('.gm-drag-badge')).not.toBeInTheDocument()
+      expect(accept).toHaveBeenCalledExactlyOnceWith({
+        kind: 'selection',
+        selection: expect.objectContaining({
+          filePath: documentPath, text: content.slice(0, 7), startLine: 1, endLine: 1,
+          selectionFrom: 0, selectionTo: 7,
+        }),
+      })
+    } finally {
+      unregister()
+      document.elementFromPoint = original
+      vi.unstubAllGlobals()
+    }
   })
 
   it('框选后的入口悬停展开并使用选区上方锚点', async () => {

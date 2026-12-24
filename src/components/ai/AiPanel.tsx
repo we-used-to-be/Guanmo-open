@@ -23,6 +23,7 @@ import type { AssistantReaction } from '@/components/ai/AiSprite'
 import { SmoothStreamingText, StreamingBubbleContent } from '@/components/ai/SmoothStreamingText'
 import { hasMarkdownSyntax, StreamingReplyMarkdown } from '@/components/ai/StreamingReplyMarkdown'
 import { PromptComposer } from '@/components/ai/PromptComposer'
+import { bindAiDropTarget } from './aiDropTarget'
 import { FullscreenPanelNavigation } from './FullscreenPanelNavigation'
 import { ContextMenu, ContextMenuItem } from '@/components/common/ContextMenu'
 import { readRememberedMarkdownFileForOpen } from '@/services/markdownFileOpenPolicy'
@@ -302,6 +303,11 @@ export function AiPanel({ fullscreenDragHandleProps, productTourActive = false }
   const [reasoningMode, setReasoningMode] = useState<'off' | 'on'>('off')
   const [resetManualToggle, setResetManualToggle] = useState(0)
   const [panelView, setPanelView] = useState<AiPanelView>('chat')
+  const dropZoneRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    // 聊天视图由输入组件注册，其他视图也允许拖入引用并返回聊天。
+    if (panelView !== 'chat' && dropZoneRef.current) return bindAiDropTarget(dropZoneRef.current)
+  }, [panelView])
   const [agentTimelineOpen, setAgentTimelineOpen] = useState(false)
   const [timelineSessionId, setTimelineSessionId] = useState(currentSessionId)
   const agentTimelineTriggerRef = useRef<HTMLButtonElement>(null)
@@ -1424,6 +1430,8 @@ export function AiPanel({ fullscreenDragHandleProps, productTourActive = false }
 
   return (
     <div
+      ref={dropZoneRef}
+      data-ai-drop-zone=""
       className="gm-instant-color h-full min-h-0 flex flex-col relative"
       style={{
         '--gm-ai-chat-font-size': `${assistantFontSize}px`,

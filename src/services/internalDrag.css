@@ -1,0 +1,53 @@
+[data-gm-dragging] {
+  cursor: grabbing;
+}
+
+[data-gm-drop]:not([data-ai-drop-zone]) {
+  outline: 2px solid var(--gm-primary);
+  outline-offset: -2px;
+}
+
+[data-ai-drop-zone][data-gm-drop]::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 40;
+  border: 2px solid var(--gm-primary);
+  border-radius: inherit;
+}
+
+.gm-drag-badge {
+  position: fixed;
+  inset: 0 auto auto 0;
+  z-index: 10000;
+  pointer-events: none;
+  user-select: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border: 1px solid var(--gm-border);
+  border-radius: var(--gm-radius-control);
+  background: var(--gm-surface-elevated);
+  box-shadow: 0 3px 12px #0002;
+  color: var(--gm-text);
+  font-size: 12px;
+  line-height: 18px;
+  white-space: nowrap;
+}
+
+.gm-drag-badge svg {
+  width: 16px;
+  height: 16px;
+  stroke: var(--gm-primary);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 2;
+  fill: none;
+}
+
+.gm-drag-badge svg.is-quote {
+  fill: var(--gm-primary);
+  stroke: none;
+}

@@ -13,6 +13,8 @@ import { MarkdownImage } from './MarkdownImage'
 import { MORPHING_MOTION_TOKENS } from '@/components/common/useMorphingMotion'
 import { rehypeWindowsImagePaths } from '@/services/markdownImagePaths'
 import { rehypeLocalLinkPaths } from '@/services/markdownLinks'
+import { useEditorStore } from '@/stores/editorStore'
+import { aiDropTarget, dropIntoComposer, trackInternalDrag } from '@/services/internalDrag'
 import { isTauri } from '@/hooks/useTauri'
 import { toast } from '@/services/toast'
 import { describeFileOperationError } from '@/services/fileOperationErrors'
@@ -2438,6 +2440,29 @@ export const MarkdownPreview = memo(forwardRef(function MarkdownPreview({
       // 接管拖选后同步接管键盘焦点，避免 Ctrl+C 仍发送给此前的编辑器或输入框。
       root.focus({ preventScroll: true })
       const current = selectionRangeRef.current
+      if (isTauri() && current && offset >= current.from && offset < current.to && event.detail === 1) {
+        const model = modelRef.current
+        if (trackInternalDrag(event, root, {
+          kind: 'selection',
+          click: () => applySelection(null, 'drag-start'),
+          drop(target) {
+            if (modelRef.current !== model || selectionRangeRef.current !== current) return
+            if (!aiDropTarget(target)) return
+            const snapshot = getSelectionSnapshot()
+            if (!snapshot) return
+            const tab = useEditorStore.getState().tabs.find(item => item.id === documentKey)
+            const { from, to, startLine, endLine } = snapshot
+            dropIntoComposer(target, {
+              kind: 'selection',
+              selection: {
+                title: tab?.title ?? '未命名', filePath: tab?.filePath ?? filePath,
+                text: model.rawContent.slice(from, to), startLine, endLine,
+                selectionFrom: from, selectionTo: to,
+              },
+            })
+          },
+        })) return
+      }
       const anchor = event.shiftKey && current
         ? (selectionAnchorRef.current ?? current.from)
         : offset
@@ -2602,7 +2627,7 @@ export const MarkdownPreview = memo(forwardRef(function MarkdownPreview({
       if (nativeSelectionRecoveryRafRef.current !== null) cancelAnimationFrame(nativeSelectionRecoveryRafRef.current)
       nativeSelectionRecoveryRafRef.current = null
     }
-  }, [annotationOverlayRef, applySelection, clearNativePreviewSelection, clearTransientReadingMarkSelection, getSelectionSnapshot])
+  }, [annotationOverlayRef, applySelection, clearNativePreviewSelection, clearTransientReadingMarkSelection, documentKey, filePath, getSelectionSnapshot])
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -2652,6 +2677,18 @@ export const MarkdownPreview = memo(forwardRef(function MarkdownPreview({
       if (event.button !== 0) return
       const target = event.target
       if (target instanceof Element && target.closest('.gm-reading-mark-toolbar, .gm-reading-mark-popover, [data-annotation-hover-overlay="true"]')) return
+      // 捕获阶段先收起批注工具栏，选区交给预览面的 mousedown 判断是单击还是拖动。
+      const current = selectionRangeRef.current
+      const root = rootRef.current
+      if (current && root && target instanceof Node && root.contains(target) && isTauri()
+        && event.detail === 1 && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey) {
+        const offset = formulaAt(root, event.clientX, event.clientY)?.from
+          ?? resolveCaretOffsetRef.current(event.clientX, event.clientY)
+        if (offset !== null && offset >= current.from && offset < current.to) {
+          dismissReadingMarkUi()
+          return
+        }
+      }
       clearTransientReadingMarkSelection()
     }
     const closeOnEscape = (event: KeyboardEvent) => {

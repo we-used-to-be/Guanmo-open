@@ -7,6 +7,21 @@ import { useEditorStore } from '@/stores/editorStore'
 
 export type ExternalFileOpenSource = 'startup' | 'file-association' | 'drag-drop'
 
+export const DROP_IMAGES_EVENT = 'guanmo:drop-image-paths'
+
+export interface ImageDropDetail {
+  paths: string[]
+  targetTabId?: string | null
+  completion?: Promise<void>
+}
+
+// 同批 Markdown 会切换活动标签，必须先等原编辑器完成图片插入。
+export async function insertDroppedImages(paths: string[], targetTabId: string | null) {
+  const detail: ImageDropDetail = { paths, targetTabId }
+  window.dispatchEvent(new CustomEvent(DROP_IMAGES_EVENT, { detail }))
+  await detail.completion
+}
+
 export interface ExternalFileOpenResult {
   opened: string[]
   ignored: string[]

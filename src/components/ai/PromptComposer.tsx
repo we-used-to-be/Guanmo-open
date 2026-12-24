@@ -1,8 +1,9 @@
-import { useRef, useCallback, useState, useEffect } from 'react'
+import { useRef, useEffect } from 'react'
 import { useChatStore } from '@/stores/chatStore'
 import { Button } from 'animal-island-ui'
 import { ContextTagChip } from '@/components/common/ContextTagChip'
-import { addFileContextTag, addFolderContextTag } from '@/services/aiContext'
+import { aiDropTarget } from '@/services/internalDrag'
+import { bindAiDropTarget } from './aiDropTarget'
 import { ManualToolToggle } from './ManualToolToggle'
 
 interface PromptComposerProps {
@@ -23,7 +24,6 @@ export function PromptComposer({ onSend, streaming, onCancel, onReasoningModeCha
   const clearContextTags = useChatStore((s) => s.clearContextTags)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const composerRef = useRef<HTMLDivElement>(null)
-  const [isDragOver, setIsDragOver] = useState(false)
   const previousContextTagCountRef = useRef(contextTags.length)
 
   useEffect(() => {
@@ -60,72 +60,24 @@ export function PromptComposer({ onSend, streaming, onCancel, onReasoningModeCha
     el.style.height = Math.min(el.scrollHeight, 120) + 'px'
   }
 
-  // 拖拽文件到 AI 输入框
-  const handleDragOver = useCallback((e: React.DragEvent) => {
-    const hasFile = e.dataTransfer.types.includes('application/x-guanmo-file')
-      || e.dataTransfer.types.includes('application/x-guanmo-tab')
-      || e.dataTransfer.types.includes('application/x-guanmo-folder')
-    if (hasFile) {
-      e.preventDefault()
-      e.dataTransfer.dropEffect = 'copy'
-      setIsDragOver(true)
-    }
-  }, [])
-
-  const handleDragLeave = useCallback(() => {
-    setIsDragOver(false)
-  }, [])
-
-  const handleDrop = useCallback((e: React.DragEvent) => {
-    e.preventDefault()
-    setIsDragOver(false)
-
-    // Tab 拖拽
-    const tabData = e.dataTransfer.getData('application/x-guanmo-tab')
-    if (tabData) {
-      try {
-        const { title, filePath } = JSON.parse(tabData)
-        if (filePath) addFileContextTag({ title, filePath })
-      } catch { /* ignore */ }
-      return
-    }
-
-    // 文件拖拽
-    const fileData = e.dataTransfer.getData('application/x-guanmo-file')
-    if (fileData) {
-      try {
-        const { name, path } = JSON.parse(fileData)
-        addFileContextTag({ title: name, filePath: path })
-      } catch { /* ignore */ }
-      return
-    }
-
-    // 文件夹拖拽
-    const folderData = e.dataTransfer.getData('application/x-guanmo-folder')
-    if (folderData) {
-      try {
-        const { name, path } = JSON.parse(folderData)
-        addFolderContextTag({ title: name, folderPath: path })
-      } catch { /* ignore */ }
-    }
-  }, [])
+  useEffect(() => {
+    const panel = composerRef.current && aiDropTarget(composerRef.current)
+    if (!panel) return
+    return bindAiDropTarget(panel, text => {
+      const input = textareaRef.current
+      if (!input || input.disabled || !text) return
+      input.focus({ preventScroll: true })
+      input.setRangeText(text, input.selectionStart, input.selectionEnd, 'end')
+      setDraftInput(input.value)
+    })
+  }, [setDraftInput])
 
   return (
     <div
       ref={composerRef}
       data-ai-prompt-composer=""
-      className={`absolute bottom-0 left-0 right-0 z-20 p-3 ${isDragOver ? 'bg-gm-primary-subtle/30' : ''}`}
-      onDragOver={handleDragOver}
-      onDragLeave={handleDragLeave}
-      onDrop={handleDrop}
+      className="absolute bottom-0 left-0 right-0 z-20 p-3"
     >
-      {/* 拖拽提示 */}
-      {isDragOver && (
-        <div className="mb-2 text-center text-micro text-gm-primary animate-pulse">
-          释放以添加文件到 AI 上下文
-        </div>
-      )}
-
       <div className={`gm-instant-color rounded-2xl border-2 bg-gm-surface-elevated/90 backdrop-blur-xl focus-within:border-gm-primary ${subtleBorder ? 'border-gm-border-subtle' : 'border-gm-border'}`}>
         {/* Context Tags */}
         {contextTags.length > 0 && (

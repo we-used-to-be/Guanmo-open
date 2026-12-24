@@ -10,6 +10,7 @@ import { useChatStore } from '@/stores/chatStore'
 import { useAppStore } from '@/stores/appStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { AI_SHORTCUT_SUBMIT_EVENT, setAiShortcutPrompt } from '@/services/aiContext'
+import { aiDropTarget, dropIntoComposer } from '@/services/internalDrag'
 
 const aiChat = vi.hoisted(() => ({
   messages: [
@@ -137,6 +138,30 @@ describe('AI 面板视图返回', () => {
     vi.useRealTimers()
     vi.unstubAllGlobals()
     delete (HTMLElement.prototype as { scrollTo?: unknown }).scrollTo
+  })
+
+  it.each([false, true])('AI 整个面板共享落放区域，消息区引用不改写草稿，紧凑模式 %s', compact => {
+    const props = { onPointerDown: vi.fn(), onPointerMove: vi.fn(), onPointerCancel: vi.fn(), onPointerUp: vi.fn() }
+    useChatStore.getState().setDraftInput('已有草稿')
+    const { container } = render(<AiPanel fullscreenDragHandleProps={compact ? props : undefined} />)
+    const panel = container.querySelector('[data-ai-drop-zone]')!
+    const reply = container.querySelector('[data-chat-message-id="assistant-1"]')!
+    const composer = container.querySelector('[data-ai-prompt-composer]')!
+    expect(aiDropTarget(reply)).toBe(panel)
+    expect(aiDropTarget(composer)).toBe(panel)
+    expect(aiDropTarget(container)).toBeNull()
+    act(() => dropIntoComposer(reply, { kind: 'selection', selection: { title: '文档', text: '选文' } }))
+    expect(useChatStore.getState().draftInput).toBe('已有草稿')
+    expect(useChatStore.getState().contextTags).toMatchObject([{ type: 'selection', content: '选文' }])
+    const dataTransfer = { types: ['application/x-guanmo-file'], getData: () => JSON.stringify({ name: 'a.md', path: 'D:/tmp/a.md' }) }
+    fireEvent.dragOver(reply, { dataTransfer })
+    expect(panel).toHaveAttribute('data-gm-drop')
+    // jsdom 没有 DragEvent 构造器，需要显式保留鼠标事件的 relatedTarget。
+    fireEvent(reply, new MouseEvent('dragleave', { bubbles: true, relatedTarget: composer }))
+    expect(panel).toHaveAttribute('data-gm-drop')
+    fireEvent.drop(composer, { dataTransfer })
+    expect(panel).not.toHaveAttribute('data-gm-drop')
+    expect(useChatStore.getState().contextTags).toHaveLength(2)
   })
 
   it('空会话发送首条长消息时不主动滚到底部', () => {
