@@ -1,7 +1,7 @@
 import React from 'react';
 import styles from './footer.module.css';
 import footerSea from '../../assets/img/footer/footer-sea.svg?raw';
-import footerTree from '../../assets/img/footer/footer-tree.webp?inline';
+import footerTree from '../../assets/img/footer/footer-tree.webp';
 
 export type FooterType = 'sea' | 'tree';
 

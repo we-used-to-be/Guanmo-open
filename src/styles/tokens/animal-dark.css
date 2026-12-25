@@ -11,9 +11,6 @@
   --animal-primary-color-bg: #353b43;
 
   /* === Semantic Colors === */
-  --animal-success-color: #7bcf9a;
-  --animal-success-color-hover: #9be0b5;
-  --animal-success-color-active: #58b77e;
 
   --animal-warning-color: #e9b95d;
   --animal-warning-color-hover: #f0c987;
@@ -59,31 +56,11 @@
   --animal-switch-focus: #9bafca;
   --animal-switch-handle-bg: #e3dfd7;
   --animal-switch-text: #1c1b19;
-  --animal-button-primary-text: var(--gm-text-on-primary);
-  --animal-button-primary-bg: var(--gm-primary);
-  --animal-button-primary-border: var(--gm-primary);
-  --animal-button-primary-shadow: var(--gm-primary-active);
-  --animal-button-text-active-bg: #373430;
-  --animal-table-bg: #242320;
-  --animal-table-divider: #3e3b36;
-  --animal-table-text: #bab4ab;
-  --animal-table-text-hover: #e3dfd7;
-  --animal-table-text-muted: #a59f96;
-  --animal-table-striped-bg: rgba(227, 223, 215, 0.04);
-  --animal-table-hover-stripe-a: rgba(155, 175, 202, 0.18);
-  --animal-table-hover-stripe-b: rgba(155, 175, 202, 0.26);
-  --animal-table-loading-bg: rgba(36, 35, 32, 0.82);
-  --animal-table-loading-color: #9bafca;
 
   /* === Shadows (深色主题用更柔和的阴影) === */
-  --animal-shadow-sm: 0 2px 4px 0 rgba(0, 0, 0, 0.3);
-  --animal-shadow-base: 0 3px 10px 0 rgba(0, 0, 0, 0.4);
-  --animal-shadow-lg: 0 8px 24px 0 rgba(0, 0, 0, 0.5);
 
   /* === Border Radius === */
-  --animal-border-radius-sm: 12px;
   --animal-border-radius-base: 16px;
-  --animal-border-radius-lg: 20px;
   --animal-border-width: 1px;
 
   /* === Card Colors (深色模式降低饱和度) === */

@@ -1,5 +1,6 @@
 import React, { HTMLAttributes } from 'react';
 import styles from './table.module.css';
+import '../../styles/legacy-widget-tokens.css';
 
 export interface TableColumn<T = Record<string, unknown>> {
     title: React.ReactNode;

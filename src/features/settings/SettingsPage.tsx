@@ -9,7 +9,7 @@ import { resolveRouterConfig } from '@/services/agent/routerConfig'
 import { decodeMemoryEvidence, memoryEvidenceReviewQuote, memoryEvidenceText } from '@/services/memory/memoryEvidence'
 import { hasApiCredential, embeddingConnection } from '@/services/apiConnection'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { Button, Collapse, Divider, Footer, Icon, Input, Modal, Select, Switch, Tabs } from 'animal-island-ui'
+import { Button, Collapse, Divider, Footer, Input, Select, Switch, Tabs } from 'animal-island-ui'
 import appIcon from '@/assets/icon-settings.png'
 
 const MemoryExtractionStatus = import.meta.env.DEV ? lazy(() => import('./MemoryExtractionStatus').then((module) => ({ default: module.MemoryExtractionStatus }))) : null

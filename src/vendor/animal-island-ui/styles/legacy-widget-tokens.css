@@ -1,0 +1,112 @@
+/* Legacy widget tokens. The app does not render the old Table or Button LESS styles; direct Table imports still load the complete theme bridge. Keep these declarations in the original cascade order. */
+
+:root {
+  --animal-success-color: #6fba2c;
+  --animal-success-color-hover: #85cc45;
+  --animal-success-color-active: #5a9e1e;
+  --animal-border-radius-sm: 16px;
+  --animal-border-radius-lg: 24px;
+  --animal-shadow-sm: 0 2px 4px 0 rgba(61, 52, 40, 0.06);
+  --animal-shadow-base: 0 3px 10px 0 rgba(61, 52, 40, 0.1);
+  --animal-shadow-lg: 0 8px 24px 0 rgba(61, 52, 40, 0.14);
+  --animal-motion-duration-slow: 0.35s;
+}
+
+:root {
+  --animal-button-primary-text: var(--gm-text-on-primary);
+  --animal-button-primary-bg: var(--gm-primary);
+  --animal-button-primary-border: var(--gm-primary);
+  --animal-button-primary-shadow: var(--gm-primary-active);
+  --animal-button-text-active-bg: #e9ddc6;
+  --animal-table-bg: #faf7f0;
+  --animal-table-divider: #f0e8d8;
+  --animal-table-text: #725d42;
+  --animal-table-text-hover: #3d2e1e;
+  --animal-table-text-muted: #666057;
+  --animal-table-striped-bg: rgba(248, 248, 240, 0.6);
+  --animal-table-hover-stripe-a: rgba(121, 96, 76, 0.1);
+  --animal-table-hover-stripe-b: rgba(121, 96, 76, 0.16);
+  --animal-table-loading-bg: rgba(247, 243, 223, 0.8);
+  --animal-table-loading-color: #79604c;
+}
+
+:root[data-theme-id='light'] {
+  --animal-shadow-sm: 0 2px 4px 0 rgba(41, 44, 49, 0.04);
+  --animal-shadow-base: 0 3px 10px 0 rgba(41, 44, 49, 0.08);
+  --animal-shadow-lg: 0 8px 24px 0 rgba(41, 44, 49, 0.12);
+  --animal-button-primary-text: var(--gm-text-on-primary);
+  --animal-button-primary-bg: var(--gm-primary);
+  --animal-button-primary-border: var(--gm-primary);
+  --animal-button-primary-shadow: var(--gm-primary-active);
+  --animal-button-text-active-bg: #e5e7eb;
+  --animal-table-bg: #ffffff;
+  --animal-table-divider: #e5e7eb;
+  --animal-table-text: #292c31;
+  --animal-table-text-hover: #292c31;
+  --animal-table-text-muted: #626973;
+  --animal-table-striped-bg: #f9fafb;
+  --animal-table-hover-stripe-a: rgba(80, 103, 133, 0.16);
+  --animal-table-hover-stripe-b: rgba(80, 103, 133, 0.24);
+  --animal-table-loading-bg: rgba(255, 255, 255, 0.82);
+  --animal-table-loading-color: #506785;
+}
+
+[data-theme='dark'] {
+  --animal-success-color: #7bcf9a;
+  --animal-success-color-hover: #9be0b5;
+  --animal-success-color-active: #58b77e;
+  --animal-button-primary-text: var(--gm-text-on-primary);
+  --animal-button-primary-bg: var(--gm-primary);
+  --animal-button-primary-border: var(--gm-primary);
+  --animal-button-primary-shadow: var(--gm-primary-active);
+  --animal-button-text-active-bg: #373430;
+  --animal-table-bg: #242320;
+  --animal-table-divider: #3e3b36;
+  --animal-table-text: #bab4ab;
+  --animal-table-text-hover: #e3dfd7;
+  --animal-table-text-muted: #a59f96;
+  --animal-table-striped-bg: rgba(227, 223, 215, 0.04);
+  --animal-table-hover-stripe-a: rgba(155, 175, 202, 0.18);
+  --animal-table-hover-stripe-b: rgba(155, 175, 202, 0.26);
+  --animal-table-loading-bg: rgba(36, 35, 32, 0.82);
+  --animal-table-loading-color: #9bafca;
+  --animal-shadow-sm: 0 2px 4px 0 rgba(0, 0, 0, 0.3);
+  --animal-shadow-base: 0 3px 10px 0 rgba(0, 0, 0, 0.4);
+  --animal-shadow-lg: 0 8px 24px 0 rgba(0, 0, 0, 0.5);
+  --animal-border-radius-sm: 12px;
+  --animal-border-radius-lg: 20px;
+}
+
+:root[data-theme-kind='custom'] {
+  --animal-success-color: var(--gm-success);
+  --animal-button-primary-text: var(--gm-text-on-primary);
+  --animal-button-primary-bg: var(--gm-primary);
+  --animal-button-primary-border: var(--gm-primary);
+  --animal-table-bg: var(--gm-surface);
+  --animal-table-divider: var(--gm-border-subtle);
+  --animal-table-text: var(--gm-text);
+  --animal-table-text-muted: var(--gm-text-secondary);
+}
+
+:root[data-theme-id='paper'],
+:root[data-theme-id='github-light'] {
+  --animal-success-color: var(--gm-success);
+  --animal-button-primary-text: var(--gm-text-on-primary);
+  --animal-button-primary-bg: var(--gm-primary);
+  --animal-button-primary-border: var(--gm-primary);
+  --animal-button-primary-shadow: var(--gm-primary-active);
+  --animal-button-text-active-bg: var(--gm-primary-subtle);
+  --animal-table-bg: var(--gm-surface);
+  --animal-table-divider: var(--gm-border);
+  --animal-table-text: var(--gm-text);
+  --animal-table-text-hover: var(--gm-text);
+  --animal-table-text-muted: var(--gm-text-tertiary);
+  --animal-table-striped-bg: var(--gm-surface-elevated);
+  --animal-table-hover-stripe-a: color-mix(in srgb, var(--gm-primary) 14%, transparent);
+  --animal-table-hover-stripe-b: color-mix(in srgb, var(--gm-primary) 22%, transparent);
+  --animal-table-loading-bg: color-mix(in srgb, var(--gm-surface) 84%, transparent);
+  --animal-table-loading-color: var(--gm-primary);
+  --animal-shadow-sm: 0 2px 4px 0 color-mix(in srgb, var(--gm-text) 5%, transparent);
+  --animal-shadow-base: 0 3px 10px 0 color-mix(in srgb, var(--gm-text) 9%, transparent);
+  --animal-shadow-lg: 0 8px 24px 0 color-mix(in srgb, var(--gm-text) 13%, transparent);
+}

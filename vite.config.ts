@@ -22,9 +22,14 @@ export default defineConfig(({ mode, command }) => ({
       transform(code, id) {
         if (mode !== 'web' || !id.replaceAll('\\', '/').endsWith('/src/styles/global.css')) return
         const root = postcss.parse(code)
-        const desktopOnly = /\.(?:gm-mode-prewarm(?:[\w-]*)?|gm-usage-[\w-]+|gm-reading-mark-[\w-]+|gm-memory-[\w-]+|gm-animal-table|gm-legacy-[\w-]+|gm-kb-[\w-]+|gm-release-modal-[\w-]+|gm-ai-sprite-preview-[\w-]+|gm-settings-shortcut-row|gm-settings-tab-text|gm-settings-key-(?:combo|plus)|gm-default-mode-segmented(?:__item)?|gm-ai-chat-icon)(?![\w-])/
+        const desktopOnly = /\.(?:gm-mode-prewarm(?:[\w-]*)?|gm-usage-[\w-]+|gm-reading-mark-[\w-]+|gm-memory-[\w-]+|gm-animal-table|gm-legacy-[\w-]+|gm-kb-[\w-]+|gm-release-modal-[\w-]+|gm-ai-sprite-preview-[\w-]+|gm-settings-shortcut-row|gm-settings-tab-text|gm-settings-key-(?:combo|plus)|gm-default-mode-segmented(?:__item)?|gm-ai-chat-icon|gm-custom-cursor-[\w-]+)(?![\w-])/
         root.walkRules((rule) => {
           if (rule.selectors.every((selector) => desktopOnly.test(selector))) rule.remove()
+        })
+        // The desktop cursor bridge is mounted exclusively by App.tsx. Keep
+        // its original rule order on desktop; Web uses the shared cursor styles.
+        root.walkAtRules('keyframes', (rule) => {
+          if (rule.params === 'gmCursorFadeIn' || rule.params === 'gmCursorFadeOut') rule.remove()
         })
         return { code: root.toString(), map: null }
       },

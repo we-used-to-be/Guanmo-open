@@ -130,21 +130,6 @@
   --animal-switch-focus: #79604c;
   --animal-switch-handle-bg: #faf7f0;
   --animal-switch-text: #ffffff;
-  --animal-button-primary-text: var(--gm-text-on-primary);
-  --animal-button-primary-bg: var(--gm-primary);
-  --animal-button-primary-border: var(--gm-primary);
-  --animal-button-primary-shadow: var(--gm-primary-active);
-  --animal-button-text-active-bg: #e9ddc6;
-  --animal-table-bg: #faf7f0;
-  --animal-table-divider: #f0e8d8;
-  --animal-table-text: #725d42;
-  --animal-table-text-hover: #3d2e1e;
-  --animal-table-text-muted: #666057;
-  --animal-table-striped-bg: rgba(248, 248, 240, 0.6);
-  --animal-table-hover-stripe-a: rgba(121, 96, 76, 0.1);
-  --animal-table-hover-stripe-b: rgba(121, 96, 76, 0.16);
-  --animal-table-loading-bg: rgba(247, 243, 223, 0.8);
-  --animal-table-loading-color: #79604c;
 }
 
 :root[data-theme-id='light'] .select-text.bg-gm-surface:has(> .gm-markdown-preview):not([data-fullscreen-background-ready] .gm-fullscreen-preview-content),
@@ -225,9 +210,6 @@
   --animal-bg-color: #ffffff;
   --animal-bg-color-secondary: #fafafa;
   --animal-bg-color-disabled: #f1f3f5;
-  --animal-shadow-sm: 0 2px 4px 0 rgba(41, 44, 49, 0.04);
-  --animal-shadow-base: 0 3px 10px 0 rgba(41, 44, 49, 0.08);
-  --animal-shadow-lg: 0 8px 24px 0 rgba(41, 44, 49, 0.12);
   --animal-tabs-bg: #ffffff;
   --animal-tabs-border: #e5e7eb;
   --animal-tabs-list-bg: #fafafa;
@@ -249,19 +231,4 @@
   --animal-switch-focus: #506785;
   --animal-switch-handle-bg: #ffffff;
   --animal-switch-text: #ffffff;
-  --animal-button-primary-text: var(--gm-text-on-primary);
-  --animal-button-primary-bg: var(--gm-primary);
-  --animal-button-primary-border: var(--gm-primary);
-  --animal-button-primary-shadow: var(--gm-primary-active);
-  --animal-button-text-active-bg: #e5e7eb;
-  --animal-table-bg: #ffffff;
-  --animal-table-divider: #e5e7eb;
-  --animal-table-text: #292c31;
-  --animal-table-text-hover: #292c31;
-  --animal-table-text-muted: #626973;
-  --animal-table-striped-bg: #f9fafb;
-  --animal-table-hover-stripe-a: rgba(80, 103, 133, 0.16);
-  --animal-table-hover-stripe-b: rgba(80, 103, 133, 0.24);
-  --animal-table-loading-bg: rgba(255, 255, 255, 0.82);
-  --animal-table-loading-color: #506785;
 }

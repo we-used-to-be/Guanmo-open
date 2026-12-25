@@ -13,7 +13,6 @@
   --animal-primary-color-hover: var(--gm-primary-hover);
   --animal-primary-color-active: var(--gm-primary-active);
   --animal-primary-color-bg: var(--gm-primary-subtle);
-  --animal-success-color: var(--gm-success);
   --animal-warning-color: var(--gm-warning);
   --animal-error-color: var(--gm-error);
   --animal-text-color: var(--gm-text);
@@ -41,13 +40,6 @@
   --animal-switch-bg: var(--gm-border);
   --animal-switch-border: var(--gm-border-strong);
   --animal-switch-handle-bg: var(--gm-surface);
-  --animal-button-primary-text: var(--gm-text-on-primary);
-  --animal-button-primary-bg: var(--gm-primary);
-  --animal-button-primary-border: var(--gm-primary);
-  --animal-table-bg: var(--gm-surface);
-  --animal-table-divider: var(--gm-border-subtle);
-  --animal-table-text: var(--gm-text);
-  --animal-table-text-muted: var(--gm-text-secondary);
 }
 
 @tailwind base;
