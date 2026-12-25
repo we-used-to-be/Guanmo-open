@@ -1,5 +1,5 @@
 import {origins,topic,size,splitEvidence,type Evidence,type LedgerEntry} from './context'
-import {ReviewRunError,reduceMaterials} from './errors'
+import {ReviewRunError} from './errors'
 import type {Category} from './prompt'
 
 export function categoryOf(row:Evidence):Category {
@@ -36,7 +36,7 @@ export function planGroups(rows:Evidence[],max:number,limit:number,forced:boolea
     }
     batches.push(...splitEvidence(group,max))
   }
-  if(batches.length>48)throw new ReviewRunError('材料分组过多，请缩小范围。',reduceMaterials)
+  if(batches.length>48)throw new ReviewRunError(import.meta.env.DEV?'材料分组过多，请缩小范围。':'','本次选材需要超过 48 个首轮提炼批次，请减少选材。')
   return {batches,preserved}
 }
 
@@ -51,11 +51,11 @@ export function groupLedger(groups:Evidence[],ledger:LedgerEntry[]):LedgerEntry[
   const covered=new Set<string>()
   const result=groups.flatMap((row,i)=>sourceIds([row]).flatMap(id=>{
     const entries=labels.get(id)
-    if(!entries)throw new ReviewRunError('摘要包含未知材料来源。')
+    if(!entries)throw new ReviewRunError(import.meta.env.DEV?'摘要包含未知材料来源。':'')
     covered.add(id)
     return entries.map(title=>({source:'S'+(i+1),title:'原资料 '+id.slice(1)+' · '+title}))
   }))
-  if(covered.size!==labels.size)throw new ReviewRunError('摘要缺少材料来源。')
+  if(covered.size!==labels.size)throw new ReviewRunError(import.meta.env.DEV?'摘要缺少材料来源。':'')
   return result
 }
 

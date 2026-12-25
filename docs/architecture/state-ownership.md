@@ -158,7 +158,7 @@ UI 展示顺序、标签栏渲染、预览切换掩码 `previewSwitchingTabId`�
 
 ### Source of Truth
 
-选区上下文以本轮 selection 授权 + 源码 offset Range 为输入，经 Rust `read_selection_context` 命令基于 `semanticChunker` AST 语义原子提取（行为契约见 `docs/agent-contracts/ai-selection.md`）。
+选区上下文以本轮 selection 授权 + 源码 offset Range 为输入，经 TypeScript 注册的 `read_selection_context` 工具优先使用已打开 Tab 正文，否则通过受授权的文件读取边界取得正文；核验文档版本后由 `semanticChunker` AST 语义原子提取（行为契约见 `docs/agent-contracts/ai-selection.md`）。
 
 ### Invariants
 
@@ -218,6 +218,9 @@ UI 展示顺序、标签栏渲染、预览切换掩码 `previewSwitchingTabId`�
 | 预览锚点缓存 | `EditorArea` 的 `previewAnchorCacheRef`（WeakMap） | 派生 | 文档内容 / 可见性变化后必须失效（回归测试：`tests/editor/previewTabSwitchRegression.test.tsx`） |
 | 启动快照 | `src/services/bootSnapshot.ts` | 派生（首屏加速） | 大文档体丢弃、损坏/超限拒绝（契约测试：`tests/editor/bootSnapshot.test.ts`） |
 | 搜索匹配索引 | `searchMatchesByBlockRef` | 派生 | 文档内容变化整体清除 |
+| 模型能力与可信运行容量 | `modelCapabilities.ts` | 进程内、目标及凭据版本隔离 | 目录票据控制迟到结果；无定时过期；临时恢复预算不入表，可信硬限制不得由过时目录解除 |
+| 对话历史摘要 | `useAiChat` 的 `summaryCache` / `aiChatSummary.ts` | 会话内派生 | Provider、会话、源消息、预算及锚点核验失败时不复用；不反写原始历史 |
+| 今日回顾摘要 | `dailyReview/summaryCache.ts` | 进程内派生，15 分钟、4 MiB 估算和 128 条上限 | 整组选材精确指纹、接收方与凭据、请求预算或批请求来源变更即不复用；不存最终正文，不授予权限 |
 
 ### Invariants
 

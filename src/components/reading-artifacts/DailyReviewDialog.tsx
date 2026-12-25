@@ -1,4 +1,8 @@
+import { recordModelContextOverflow } from '@/services/ai/modelCapabilities'
 import './dailyReview.css'
+import { reviewRuntimeContext, getReviewContextRevision, subscribeReviewContextChanges } from '@/services/ai/reviewModelContext'
+import { getReviewWebEpoch, subscribeReviewWebEpoch } from '@/services/ai/reviewCredentialEpoch'
+import { reviewCacheRecipient, sessionReviewSummaryCache } from '@/services/dailyReview/summaryCache'
 import type { AiConfig } from '@/services/ai/types'
 import { AnimatePresence, motion, useIsPresent, useReducedMotion } from 'motion/react'
 import { BookOpen, History, X } from 'lucide-react'
@@ -9,7 +13,7 @@ import { SegmentedTabs } from '@/components/common/SegmentedTabs'
 import {
   getRememberedReviewDialogDraft, rememberReviewDialogDraft, rememberReviewSourceChoices, revalidateReviewSourceChoices,
 } from '@/services/dailyReview/dialogDraft'
-import { createChatProvider, getAiClient, getAiConfig, isAiReady, isLocalApi } from '@/services/ai/aiClient'
+import { createChatProvider, isLocalApi } from '@/services/ai/aiClient'
 import { normalizeRequestTimeoutMs } from '@/services/requestTimeout'
 import { hasApiCredential } from '@/services/apiConnection'
 import { ensureSettingsSecretsHydrated } from '@/services/settingsSecrets'
@@ -29,11 +33,11 @@ import type { discoverReviewSupplements } from '@/services/dailyReview/supplemen
 
 // Use the app's existing modal, typography and form utilities instead of a new style bundle.
 const controlClass = 'rounded-md border border-gm-border bg-gm-canvas px-2 py-1 text-caption text-gm-text'
-const buttonClass = 'rounded-md border border-gm-border px-3 py-2 text-caption hover:bg-gm-surface-hover disabled:opacity-50'
+const buttonClass = 'rounded-md border border-gm-border px-3 py-2 text-caption enabled:hover:bg-gm-surface-hover enabled:active:bg-gm-surface-overlay disabled:opacity-50'
 const sectionClass = 'min-w-0 space-y-3'
 const sourceClass = 'rounded-lg border border-gm-border-subtle'
 const modalInset = { paddingInline: 6 }
-const primaryClass = 'gm-daily-review-submit shrink-0 rounded-md bg-gm-primary px-4 py-2 font-bold text-white disabled:opacity-50'
+const primaryClass = 'gm-daily-review-submit shrink-0 rounded-md px-4 py-2 font-bold gm-primary-action disabled:opacity-50'
 const rowClass = 'gm-daily-review-row flex flex-wrap items-center gap-2'
 const settingRowClass = 'gm-setting-field flex min-h-[42px] flex-wrap items-center justify-between gap-2'
 const settingChoiceClass = 'ml-auto w-[168px]'
@@ -68,11 +72,10 @@ const KIND = {
   chat: 'AI 对话', artifact: '阅读成果', highlight: '高亮', annotation: '批注', document: '文档', external: '外部学习记录',
 }
 
-type Destination = Pick<AiConfig, 'protocol' | 'provider' | 'baseUrl' | 'chatModel'>
+type Destination = Pick<AiConfig, 'protocol' | 'provider' | 'baseUrl' | 'chatModel' | 'credentialVersion'>
 type SupplementPreparation = {
   scope: object
-  recipient: Destination
-  window: number
+  budget: ReviewDestinationSnapshot
   result: Awaited<ReturnType<typeof discoverReviewSupplements>>
   checked: ReadonlySet<string>
 }
@@ -89,12 +92,12 @@ function canPassivelyCheckPath(path: string) {
 function isReviewMark(item: ReviewMaterial) {
   return item.kind === 'highlight' || item.kind === 'annotation'
 }
-// The desktop chat singleton may still be cold, or belong to a previous connection.
-function desktopReviewConfig(ai: AiConfig | null): AiConfig | null {
+// An ordinary chat singleton can be cold or stale on either platform.
+function availableReviewConfig(ai: AiConfig | null): AiConfig | null {
   return ai && (hasApiCredential(ai) || isLocalApi(ai.baseUrl)) ? ai : null
 }
 function reviewConfig(): AiConfig | null {
-  return isTauri() ? desktopReviewConfig(getReviewSettingsSnapshot()) : getAiConfig()
+  return availableReviewConfig(getReviewSettingsSnapshot())
 }
 const subscribeReviewSettings = (notify: () => void) => useSettingsStore.subscribe?.(notify) ?? (() => {})
 const getReviewSettingsSnapshot = () => useSettingsStore.getState().ai ?? null
@@ -102,12 +105,23 @@ const getReviewSettingsSnapshot = () => useSettingsStore.getState().ai ?? null
 function recipientOf(config: AiConfig | null): Destination | null {
   if (!config?.chatModel || !config.baseUrl) return null
   const { protocol, provider, baseUrl, chatModel } = config
-  return { protocol, provider, baseUrl, chatModel }
+  return { protocol, provider, baseUrl, chatModel, credentialVersion: config.credentialVersion }
 }
 function sameRecipient(a: Destination | null, b: Destination | null): boolean {
   if (a === null || b === null) return a === b
   return a.protocol === b.protocol && a.provider === b.provider
-    && a.baseUrl === b.baseUrl && a.chatModel === b.chatModel
+    && a.baseUrl === b.baseUrl && a.chatModel === b.chatModel && a.credentialVersion === b.credentialVersion
+}
+function reviewDestination(config: AiConfig | null) {
+  const limits = reviewRuntimeContext(config)
+  return { recipient: recipientOf(config), window: config ? limits.effectiveWindow : undefined,
+    modelWindow: limits.modelWindow, maxOutputTokens: limits.maxOutputTokens,
+    webEpoch: isTauri() ? undefined : getReviewWebEpoch() }
+}
+type ReviewDestinationSnapshot = ReturnType<typeof reviewDestination>
+function sameDestination(a: ReviewDestinationSnapshot, b: ReviewDestinationSnapshot) {
+  return sameRecipient(a.recipient, b.recipient) && a.window === b.window &&
+    a.maxOutputTokens === b.maxOutputTokens && a.modelWindow === b.modelWindow && a.webEpoch === b.webEpoch
 }
 function visibleEndpoint(destination: Destination | null): string {
   try {
@@ -175,6 +189,7 @@ function DesignReferences() {
 
 export function DailyReviewDialog({ onClose }: { onClose: () => void }) {
   const dlg = useRef<HTMLDialogElement>(null)
+  const returnFocus = useRef<HTMLElement | null>(null)
   const closeTimer = useRef<number | null>(null)
   const [closing, setClosing] = useState(false)
   const control = useRef<AbortController | null>(null)
@@ -215,14 +230,13 @@ export function DailyReviewDialog({ onClose }: { onClose: () => void }) {
   const [running, setRunning] = useState(false)
   const [status, setStatus] = useState('')
   const [draftId, setDraftId] = useState('')
-  const [displayConfig, setDisplayConfig] = useState(() => {
-    const config = reviewConfig()
-    return { recipient: recipientOf(config), window: config?.maxContextLength }
-  })
-  const { recipient, window: shownWindow } = displayConfig
+  const [displayConfig, setDisplayConfig] = useState(() => reviewDestination(reviewConfig()))
+  const { recipient, window: shownWindow, maxOutputTokens: shownOutput } = displayConfig
   const liveSettings = useSyncExternalStore(subscribeReviewSettings, getReviewSettingsSnapshot)
-  const liveConfig = isTauri() ? desktopReviewConfig(liveSettings) : getAiConfig()
-  const staleDestination = !sameRecipient(recipient, recipientOf(liveConfig)) || !Object.is(shownWindow, liveConfig?.maxContextLength)
+  useSyncExternalStore(subscribeReviewContextChanges, getReviewContextRevision)
+  useSyncExternalStore(subscribeReviewWebEpoch, getReviewWebEpoch)
+  const liveConfig = availableReviewConfig(liveSettings)
+  const staleDestination = !sameDestination(displayConfig, reviewDestination(liveConfig))
   const recent = useEditorStore(state => state.recentFiles)
   const range = useMemo(() => {
     try { return reviewDayRange(day, cutoff) } catch { return null }
@@ -296,7 +310,7 @@ export function DailyReviewDialog({ onClose }: { onClose: () => void }) {
   const activeFit = useMemo(() => activePreparation?.checked.size ? fitReviewSupplements(
     materials,
     activePreparation.result.candidates.map(candidate => candidate.material).filter(item => activePreparation.checked.has(item.id)),
-    supplementOptions, activePreparation.window,
+    supplementOptions, activePreparation.budget.window!, activePreparation.budget.maxOutputTokens,
   ) : null, [activePreparation, materials, supplementOptions])
   const approvedSupplements = supplementApproval?.preparation === activePreparation ? supplementApproval : null
   const deferredMaterials = useDeferredValue(materials)
@@ -306,10 +320,10 @@ export function DailyReviewDialog({ onClose }: { onClose: () => void }) {
     // Never validate against a changed configuration until it has been acknowledged.
     if (!recipient || shownWindow === undefined || staleDestination || !range || !deferredMaterials.length || budgetPending) return null
     try {
-      estimateReviewInput([...deferredMaterials, ...(approvedSupplements?.materials ?? [])], deferredOptions, shownWindow)
+      estimateReviewInput([...deferredMaterials, ...(approvedSupplements?.materials ?? [])], deferredOptions, shownWindow, shownOutput)
       return ''
     } catch (cause) { return getDailyReviewError(cause) }
-  }, [recipient, shownWindow, staleDestination, deferredMaterials, approvedSupplements, deferredOptions, range, budgetPending])
+  }, [recipient, shownWindow, shownOutput, staleDestination, deferredMaterials, approvedSupplements, deferredOptions, range, budgetPending])
 
   useEffect(() => {
     return () => { supplementControl.current?.abort() }
@@ -317,13 +331,16 @@ export function DailyReviewDialog({ onClose }: { onClose: () => void }) {
 
   useEffect(() => {
     mounted.current = true
-    dlg.current?.showModal()
+    const dialog = dlg.current
+    const active = document.activeElement
+    if (active instanceof HTMLElement && !dialog?.contains(active)) returnFocus.current = active
+    dialog?.showModal()
     if (isTauri()) {
       void ensureSettingsSecretsHydrated().then(() => {
         if (mounted.current) setDisplayConfig(previous => {
           if (previous.recipient) return previous
           const config = reviewConfig()
-          return { recipient: recipientOf(config), window: config?.maxContextLength }
+          return reviewDestination(config)
         })
       }).catch(() => {
         if (mounted.current) setError('无法加载 AI 配置，请检查设置后重试。')
@@ -334,6 +351,9 @@ export function DailyReviewDialog({ onClose }: { onClose: () => void }) {
       if (closeTimer.current !== null) window.clearTimeout(closeTimer.current)
       control.current?.abort()
       supplementControl.current?.abort()
+      const target = returnFocus.current
+      if (!dialog?.isConnected && target?.isConnected && document.activeElement === document.body &&
+          !document.querySelector('dialog[open]')) target.focus({ preventScroll: true })
     }
   }, [])
   useEffect(() => {
@@ -441,8 +461,9 @@ export function DailyReviewDialog({ onClose }: { onClose: () => void }) {
     })
     control.current?.abort()
     supplementControl.current?.abort()
+    dlg.current?.firstElementChild?.setAttribute('inert', '')
     setClosing(true)
-    closeTimer.current = window.setTimeout(onClose, reducedMotion ? 0 : 160)
+    closeTimer.current = window.setTimeout(onClose, reducedMotion ? 0 : 200)
   }
 
   function selectSources(ids: readonly string[], checked: boolean) {
@@ -555,18 +576,19 @@ export function DailyReviewDialog({ onClose }: { onClose: () => void }) {
     if (!suggestSupplements || !selectedMarks.length || preparingSupplements || restoringDocuments || uncertainExclusion || loading || pendingFile || running || !isTauri()) return
     setSupplementFeedback('')
     const config = reviewConfig()
-    const target = recipientOf(config)
-    if (!config || !target || target.protocol !== 'openai-chat' || !visibleEndpoint(target) || (!isTauri() && !isAiReady())) {
+    const budget = reviewDestination(config)
+    const target = budget.recipient
+    if (!config || !target || target.protocol !== 'openai-chat' || !visibleEndpoint(target)) {
       setSupplementFeedback('请先配置 AI 模型，以核对可加入的篇幅。没有读取原文。')
       return
     }
-    if (!sameRecipient(recipient, target) || !Object.is(shownWindow, config.maxContextLength)) {
+    if (!sameDestination(displayConfig, budget)) {
       clearSupplementPreparation()
-      setDisplayConfig({ recipient: target, window: config.maxContextLength })
+      setDisplayConfig(budget)
       setSupplementFeedback('AI 连接设置已变更，没有读取原文。请核对 AI 设置后重新预览。')
       return
     }
-    const preflight = fitReviewSupplements(materials, EMPTY_MATERIALS, supplementOptions, config.maxContextLength)
+    const preflight = fitReviewSupplements(materials, EMPTY_MATERIALS, supplementOptions, budget.window!, budget.maxOutputTokens)
     if (preflight.reason) {
       clearSupplementPreparation()
       setSupplementFeedback(preflight.reason === 'base-compaction'
@@ -591,7 +613,7 @@ export function DailyReviewDialog({ onClose }: { onClose: () => void }) {
       })
       if (!consultation.signal.aborted && mounted.current && supplementControl.current === consultation) {
         setSupplementPreparation({
-          scope: supplementScope, recipient: target, window: config.maxContextLength, result,
+          scope: supplementScope, budget, result,
           checked: new Set(result.candidates.map(candidate => candidate.material.id)),
         })
       }
@@ -610,10 +632,10 @@ export function DailyReviewDialog({ onClose }: { onClose: () => void }) {
   function confirmSupplements() {
     if (!activePreparation || !activeFit?.included.length) return
     const config = reviewConfig()
-    const target = recipientOf(config)
-    if (!config || !sameRecipient(activePreparation.recipient, target) || !Object.is(activePreparation.window, config.maxContextLength)) {
+    const budget = reviewDestination(config)
+    if (!config || !sameDestination(activePreparation.budget, budget)) {
       clearSupplementPreparation()
-      setDisplayConfig({ recipient: target, window: config?.maxContextLength })
+      setDisplayConfig(budget)
       setSupplementFeedback('AI 连接设置已变更，未发送资料。请核对 AI 设置后重新预览补读。')
       return
     }
@@ -626,10 +648,11 @@ export function DailyReviewDialog({ onClose }: { onClose: () => void }) {
     if (control.current || running || loading || restoringDocuments || pendingFile || preparingSupplements || !range || !materials.length) return
     setError('')
     const config = reviewConfig()
-    const currentRecipient = recipientOf(config)
-    if (!sameRecipient(recipient, currentRecipient) || !Object.is(shownWindow, config?.maxContextLength)) {
+    const budget = reviewDestination(config)
+    const currentRecipient = budget.recipient
+    if (!sameDestination(displayConfig, budget)) {
       clearSupplementPreparation()
-      setDisplayConfig({ recipient: currentRecipient, window: config?.maxContextLength })
+      setDisplayConfig(budget)
       setStatus('AI 配置已变更，资料尚未发送。请先核对 AI 设置，再次点击生成。')
       return
     }
@@ -638,12 +661,11 @@ export function DailyReviewDialog({ onClose }: { onClose: () => void }) {
       return
     }
     const host = dlg.current
-    if (!config || !currentRecipient || (!isTauri() && !isAiReady()) || config.protocol !== 'openai-chat' || !visibleEndpoint(recipient) || !host?.open) {
+    if (!config || !currentRecipient || config.protocol !== 'openai-chat' || !visibleEndpoint(recipient) || !host?.open) {
       setError('请先在设置中配置并启用 AI 对话模型。')
       return
     }
-    if (approvedSupplements && (!sameRecipient(approvedSupplements.preparation.recipient, currentRecipient)
-      || !Object.is(approvedSupplements.preparation.window, config.maxContextLength))) {
+    if (approvedSupplements && !sameDestination(approvedSupplements.preparation.budget, budget)) {
       clearSupplementPreparation()
       setStatus('模型或上下文预算已变更，请重新确认补读，或仅使用原材料生成。所选材料未发送。')
       return
@@ -654,19 +676,29 @@ export function DailyReviewDialog({ onClose }: { onClose: () => void }) {
     setSupplementApproval(null)
     // Capture the matching provider synchronously; every batch and retry uses this
     // instance even if settings change while generation is in progress.
-    let client: ReturnType<typeof getAiClient>
+    let client: ReturnType<typeof createChatProvider>
     try {
-      client = isTauri()
-        ? createChatProvider({ ...config, timeout: normalizeRequestTimeoutMs(config.timeout) })
-        : getAiClient()
+      client = createChatProvider({ ...config, timeout: normalizeRequestTimeoutMs(config.timeout) })
     } catch {
       setError('无法初始化所选模型，请检查模型和接口设置。尚未发送材料。')
       return
     }
-    const runtime = { client, window: config.maxContextLength, stream: config.streamEnabled, authorizationHost: host,
-      canDisableReasoning: canDisableReviewReasoning(config) }
+    let reportedWindow: number | undefined
+    const runtime = { client, window: budget.window!, modelWindow: budget.modelWindow, maxOutputTokens: budget.maxOutputTokens,
+      summaryReuse: { cache: sessionReviewSummaryCache, recipient: reviewCacheRecipient(config, budget.webEpoch) },
+      stream: config.streamEnabled, authorizationHost: host,
+      canDisableReasoning: canDisableReviewReasoning(config),
+      resizeOnFirstOverflow:isTauri(), observeOverflow: (reported?: number) => {
+        if (reported !== undefined) reportedWindow = Math.min(reportedWindow ?? reported, reported)
+      } }
     const controller = new AbortController()
     control.current = controller
+    // Credentials can rotate while a batch is in flight: never dispatch the next
+    // batch against a new identity just because the endpoint string is unchanged.
+    const checkDestination = () => {
+      if (!sameDestination(budget, reviewDestination(reviewConfig()))) controller.abort()
+    }
+    const unsub = [subscribeReviewSettings(checkDestination), subscribeReviewContextChanges(checkDestination), subscribeReviewWebEpoch(checkDestination)]
     controller.signal.addEventListener('abort', () => {
       if (control.current !== controller) return
       control.current = null
@@ -679,6 +711,25 @@ export function DailyReviewDialog({ onClose }: { onClose: () => void }) {
     setDraftId('')
     let draft: ReturnType<typeof createDailyReviewDraft> | undefined
     try {
+      if (!isTauri()) {
+        // Load Web authorization lazily: desktop builds must not load the Web
+        // credential storage module. No material is sent until it has passed.
+        // A desktop binary without its Tauri bridge is not a Web deployment.
+        // Fail closed; the compile-time guard also removes Web storage code
+        // from production desktop bundles, rather than merely deferring it.
+        let permitted = false
+        if (import.meta.env.MODE === 'web' || import.meta.env.DEV) {
+          const { canUseWebReviewConnection } = await import('@/web/webAiClient')
+          permitted = canUseWebReviewConnection(config)
+        }
+        checkDestination()
+        if (controller.signal.aborted) return
+        if (!permitted) {
+          setError('请检查 Web 模型地址或绑定的 API Key。尚未发送材料。')
+          setStatus('')
+          return
+        }
+      }
       const write = (markdown: string) => {
         if (controller.signal.aborted || control.current !== controller) return
         if (!draft) {
@@ -700,12 +751,20 @@ export function DailyReviewDialog({ onClose }: { onClose: () => void }) {
       setStatus('回顾已生成，可在新标签页中继续编辑。')
     } catch (cause) {
       if (!mounted.current || control.current !== controller) return
-      if (draft) setStatus('回顾未完成，已保留收到的草稿。')
+      if (draft) setStatus('回顾未完成，已保留收到的草稿。' + getDailyReviewError(cause))
       else {
         setError(getDailyReviewError(cause))
         setStatus('')
       }
     } finally {
+      unsub.forEach(stop => stop())
+      // This run already has frozen recipient + budget and its own bounded
+      // split/recovery. Record only after it finishes, for subsequent runs.
+      if (reportedWindow !== undefined && isTauri() && !controller.signal.aborted &&
+        sameDestination(budget, reviewDestination(reviewConfig()))) {
+        recordModelContextOverflow(config, budget.window!, reportedWindow)
+        if (mounted.current) setDisplayConfig(reviewDestination(config))
+      }
       draft?.finish()
       if (control.current === controller) {
         control.current = null
@@ -724,14 +783,15 @@ export function DailyReviewDialog({ onClose }: { onClose: () => void }) {
   })
   const webOnly = !isTauri()
   return createPortal(
-    <dialog ref={dlg} data-daily-review-authorization-host className={`gm-daily-review gm-settings-mask gm-ai-shortcut-dialog-mask fixed inset-0 m-auto border-0 p-0 motion-reduce:!animate-none ${closing ? 'is-closing pointer-events-none' : ''}`} style={{ width: '100vw', height: '100dvh', maxWidth: 'none', maxHeight: 'none' }} aria-labelledby="gm-daily-review-title"
+    <dialog ref={dlg} data-own-shortcuts="" data-daily-review-authorization-host className={`gm-daily-review gm-settings-mask gm-ai-shortcut-dialog-mask gm-modal-scrim fixed inset-0 m-auto border-0 p-0 motion-reduce:!animate-none ${closing ? 'is-closing' : ''}`} style={{ width: '100vw', height: '100dvh', maxWidth: 'none', maxHeight: 'none' }} aria-labelledby="gm-daily-review-title"
+      onKeyDownCapture={event => { if (closing) { event.preventDefault(); event.stopPropagation() } }}
       onClose={closeReview} onCancel={event => { event.preventDefault(); closeReview() }}
       onMouseDown={event => { if (event.target === event.currentTarget) closeReview() }}>
-      <div className={`gm-settings-modal gm-ai-shortcut-dialog-panel absolute inset-0 m-auto motion-reduce:!animate-none ${closing ? 'is-closing' : ''}`} style={{ width: 'min(880px, calc(100vw - 24px))', height: 'fit-content', maxHeight: 'none' }}>
+      <div className={`gm-settings-modal gm-ai-shortcut-dialog-panel gm-modal-panel absolute inset-0 m-auto motion-reduce:!animate-none ${closing ? 'is-closing' : ''}`} style={{ width: 'min(880px, calc(100vw - 24px))', height: 'fit-content', maxHeight: 'none' }}>
       <div className="gm-daily-review-shell flex flex-col overflow-hidden" style={{ height: 'min(640px, calc(100dvh - 28px))' }}>
         <header className="flex shrink-0 items-center justify-between gap-3 border-b border-gm-border-subtle pb-3" style={modalInset}>
           <h2 className="flex items-center gap-2 font-semibold" style={{ fontSize: 20, lineHeight: 1.3 }} id="gm-daily-review-title"><History size={20} className="text-gm-primary" aria-hidden="true" />今日回顾</h2>
-          <button className="order-last inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-gm-text-secondary hover:bg-gm-surface-hover" type="button" aria-label="关闭今日回顾" onClick={closeReview}>
+          <button className="order-last gm-icon-action h-8 w-8 shrink-0" type="button" aria-label="关闭今日回顾" onClick={closeReview}>
             <X size={17} aria-hidden="true" />
           </button>
           <DesignReferences />
@@ -980,7 +1040,7 @@ function GenerationOverlay({ status, draftId, onStop }: { status: string; draftI
           transition={reducedMotion ? { duration: 0 } : { duration: 2.4, repeat: Infinity, ease: 'easeInOut' }} />
       </div>
       <p role="status" className="text-caption text-gm-text-secondary">{status === '正在生成回顾' ? (draftId ? '正在撰写回顾' : '正在等待模型回复') : status}</p>
-      <button type="button" className="rounded-md px-3 py-2 text-caption text-gm-text-secondary hover:bg-gm-surface-hover" disabled={!present} onClick={onStop}>停止生成</button>
+      <button type="button" className="rounded-md px-3 py-2 text-caption text-gm-text-secondary enabled:hover:bg-gm-surface-hover enabled:active:bg-gm-surface-overlay disabled:opacity-50" disabled={!present} onClick={onStop}>停止生成</button>
     </motion.div>
   )
 }

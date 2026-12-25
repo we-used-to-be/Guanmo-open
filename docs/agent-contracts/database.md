@@ -10,6 +10,8 @@
 
 ## 状态、迁移与恢复
 
+当前 schema 版本为 7（`src/services/database/schema.ts` 的 `CURRENT_DB_SCHEMA_VERSION`）。历史版本的阅读成果整理关系、迁移与兼容规则继续有效。
+
 - 数据库状态统一为 `initializing/detecting/migrating/validating/ready/conflict/needs_recovery/failed`；维护状态下正式业务模块不得取得 SQLite 连接。
 - `conflict` 只记录双库并继续使用现有 SQLite，迁移器不得写入、覆盖或合并业务数据；无效旧业务数据、孤立关系和源指纹异常进入 `needs_recovery`，运行故障进入 `failed`。
 - 启动时仅只读检测旧 IndexedDB，不自动迁移；状态记录使用 `pendingAction=none/migrate/resolve_conflict/recover/retry`，永久完成或遗弃后不得再次打开旧库。

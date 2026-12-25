@@ -1,5 +1,6 @@
 import { normalizeRequestTimeoutMs } from '@/services/requestTimeout'
 import type { ValidateResult } from '@/services/ai/types'
+import { adaptOfficialOpenAIRequest } from '@/services/ai/reasoningAdapter'
 import { reviewGatewaySignal } from '@/services/ai/stream'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { getWebSecretRuntimeState } from './webSecretRuntime'
@@ -61,6 +62,20 @@ function assertWebChatKeyTarget(protocol: string, baseUrl: string, apiKey: strin
   if (secrets.chatApiTarget !== target || secrets.chatApiKey !== apiKey) {
     throw new Error('此 API Key 尚未绑定当前服务地址，请在设置中确认或重新填写 API Key')
   }
+}
+
+/** Review preflight only; the existing transport rechecks live key and endpoint. */
+export function canUseWebReviewConnection(config: { protocol: string; baseUrl: string; chatModel: string; apiKey: string }): boolean {
+  try {
+    const endpoint = new URL(resolveWebChatCompletionsUrl(config.baseUrl))
+    const current = useSettingsStore.getState().ai
+    if (config.protocol !== 'openai-chat' || config.protocol !== current.protocol ||
+        config.baseUrl !== current.baseUrl || config.chatModel !== current.chatModel ||
+        config.apiKey !== current.apiKey || !config.chatModel.trim()) return false
+    if (!config.apiKey) return isLoopbackHostname(endpoint.hostname)
+    assertWebChatKeyTarget(config.protocol, config.baseUrl, config.apiKey)
+    return true
+  } catch { return false }
 }
 
 async function readBoundedText(response: Response, maxBytes: number): Promise<string | null> {
@@ -263,15 +278,12 @@ export async function testWebAiConnection(request: WebAiConnectionRequest): Prom
   }, normalizeRequestTimeoutMs(request.timeoutMs))
 
   try {
+    const body:Record<string,unknown>={model,messages:[{role:'user',content:'hi'}],max_tokens:5,stream:false}
+    adaptOfficialOpenAIRequest({protocol:'openai-chat',baseUrl:request.baseUrl,chatModel:model},body,'off')
     const response = await fetch(endpoint, {
       method: 'POST',
       headers,
-      body: JSON.stringify({
-        model,
-        messages: [{ role: 'user', content: 'hi' }],
-        max_tokens: 5,
-        stream: false,
-      }),
+      body: JSON.stringify(body),
       signal: controller.signal,
       credentials: 'omit',
       cache: 'no-store',

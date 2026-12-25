@@ -18,7 +18,7 @@ describe('daily review provider capabilities',()=>{
  })
  it('reports actual reasoning fallback only on successful retry',async()=>{
   const {provider,transport}=setup(), req=request()
-  transport.mockResolvedValueOnce(new Response('bad parameter',{status:422})).mockResolvedValueOnce(new Response(JSON.stringify({choices:[{message:{content:'text'},finish_reason:'stop'}]})))
+  transport.mockResolvedValueOnce(new Response(JSON.stringify({error:{code:'unsupported_parameter',param:'thinking'}}),{status:422})).mockResolvedValueOnce(new Response(JSON.stringify({choices:[{message:{content:'text'},finish_reason:'stop'}]})))
   expect((await provider.chat(req)).content).toBe('text')
   expect(req.onReasoningUnavailable).toHaveBeenCalledWith('fallback')
   expect(transport).toHaveBeenCalledTimes(2)

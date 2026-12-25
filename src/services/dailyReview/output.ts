@@ -267,7 +267,7 @@ export function prepareReviewDraft(raw:string,ledger:LedgerEntry[]):string {
 }
 
 class ExerciseFormatError extends ReviewRunError {}
-const mismatch=()=>new ExerciseFormatError('回顾题目与答案编号没有对应，草稿尚未通过校验，请重试。')
+const mismatch=()=>new ExerciseFormatError(import.meta.env.DEV?'回顾题目与答案编号没有对应，草稿尚未通过校验，请重试。':'')
 function isKnowledgeHeading(node:Node){
   return node.depth===2 &&
         /^(?:[一二三四五六七八九十\d]+[、.．：:]\s*)?核心(?:知识|考点)[：:]?$/.test(visibleProse(node).trim())
@@ -373,7 +373,7 @@ function exerciseEdits(value:string,nodes:ReturnType<typeof parser.parse>['child
 // diagram or code block never creates a question or terminates an answer.
 function layoutExercises(raw:string,ledger:LedgerEntry[],partial:boolean):string {
   const clean=inertMarkdown(raw)
-  if(scanCitations(clean,ledger).invalid)throw new ReviewRunError('回顾包含未选择的来源编号，草稿尚未通过校验，请重试。')
+  if(scanCitations(clean,ledger).invalid)throw new ReviewRunError(import.meta.env.DEV?'回顾包含未选择的来源编号，草稿尚未通过校验，请重试。':'')
   const value=withoutSources(clean)
   const questions=new Map<string,{end:number;explicit:boolean}>(),answers=new Map<string,string>()
   const inlineRanges=new Map<string,{from:number;to:number}>()

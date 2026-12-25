@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { expect, it, vi } from 'vitest'
 const fake = vi.hoisted(() => ({
@@ -53,4 +54,25 @@ it('keeps selected chapters of a previously attached Windows alias and never ope
   expect(screen.getByRole('checkbox',{name:'全选'})).toBePartiallyChecked()
   expect(screen.getByRole('checkbox',{name:/第二节/})).not.toBeChecked()
   expect(screen.getByLabelText('本次回顾')).toHaveTextContent('文档 1 篇 · 1 节')
+})
+
+
+it('关闭原生今日回顾后将焦点归还仍有效的触发按钮', async () => {
+  Object.defineProperty(HTMLDialogElement.prototype,'showModal',{configurable:true,value:function(this:HTMLDialogElement){this.open=true; this.querySelector<HTMLElement>('button')?.focus()}})
+  function Fixture() {
+    const [open, setOpen] = useState(false)
+    return <><button onClick={() => setOpen(true)}>打开回顾</button>{open && <DailyReviewDialog onClose={() => setOpen(false)}/>}</>
+  }
+  try {
+    render(<Fixture/>)
+    const trigger = screen.getByRole('button',{name:'打开回顾'})
+    trigger.focus()
+    fireEvent.click(trigger)
+    const close = screen.getByRole('button',{name:'关闭今日回顾'})
+    expect(close).toHaveFocus()
+    fireEvent.click(close)
+    expect(close.closest('.gm-modal-panel')).toHaveAttribute('inert')
+    await waitFor(()=>expect(screen.queryByRole('button',{name:'关闭今日回顾'})).not.toBeInTheDocument())
+    expect(trigger).toHaveFocus()
+  } finally { Reflect.deleteProperty(HTMLDialogElement.prototype,'showModal') }
 })

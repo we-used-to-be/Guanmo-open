@@ -431,6 +431,46 @@ describe('daily review: permission-closed model boundary',()=>{
   await expect(runDailyReview(o,r)).resolves.toContain('<details>')
   expect(r.client.chat).toHaveBeenCalledTimes(3)
  })
+ it('records a smaller server-confirmed window after safe context rejection, not length or partial output',async()=>{
+  const r=rt(),o=options(),observeOverflow=vi.fn()
+  r.observeOverflow=observeOverflow
+  let first=true
+  r.client.chat=vi.fn(async(req:ChatRequest)=>{
+    if(first){
+      first=false
+      throw Object.assign(new Error('This model maximum context length is 4096 tokens'),{code:'context_length_exceeded',statusCode:400})
+    }
+    return {id:'',role:'assistant',content:Array.isArray(JSON.parse(req.messages[1].content))?'摘要':valid,finishReason:'stop'}
+  })
+  await expect(runDailyReview(o,r)).resolves.toContain('<details>')
+  expect(observeOverflow).toHaveBeenCalledWith(4096)
+  observeOverflow.mockClear()
+  const interrupted={...rt(),stream:true,observeOverflow}
+  interrupted.client.streamChat=vi.fn(async function*(){
+    yield {content:'已生成正文内容',done:false}
+    throw Object.assign(new Error('context length exceeded'),{code:'context_length_exceeded',statusCode:400})
+  })
+  await expect(runDailyReview(options(),interrupted)).rejects.toThrow()
+  expect(observeOverflow).not.toHaveBeenCalled()
+  expect(interrupted.client.streamChat).toHaveBeenCalledTimes(1)
+ })
+ it('replans a first rejected direct request using the reported smaller context without resending a partial draft',async()=>{
+  const r=rt(),o=options(),observeOverflow=vi.fn()
+  r.window=131072
+  r.resizeOnFirstOverflow=true
+  r.observeOverflow=observeOverflow
+  const requests:ChatRequest[]=[]
+  r.client.chat=vi.fn(async(req:ChatRequest)=>{
+    requests.push(req)
+    if(requests.length===1)throw Object.assign(new Error('maximum context length is 4096 tokens'),{code:'context_length_exceeded',statusCode:400})
+    return {id:'',role:'assistant',content:Array.isArray(JSON.parse(req.messages[1].content))?'学习摘要':valid,finishReason:'stop'}
+  })
+  await expect(runDailyReview(o,r)).resolves.toContain('<details>')
+  expect(observeOverflow).toHaveBeenCalledWith(4096)
+  for(const req of requests.slice(1)){
+    expect(req.messages.reduce((n,m)=>n+8+estimateModelTokens(m.content),128)+(req.maxTokens??0)).toBeLessThanOrEqual(4096)
+  }
+ })
  it('does not compact/omit approved supplements: preflight zero calls; provider overflow one call',async()=>{
   const o={...options(),hasApprovedSupplements:true},r=rt()
   const chat=vi.mocked(r.client.chat)
@@ -1001,4 +1041,21 @@ describe('category summaries with offline providers',()=>{
     expect(costs[1]).toBeLessThanOrEqual(7618-350)
     expect(JSON.stringify(vi.mocked(o.onUpdate).mock.calls)).not.toContain('[S20]')
   })
+})
+
+it('only offers ordinary-mode Review recovery when the exact official reasoning adapter can disable thinking',()=>{
+ const target={provider:'openai',protocol:'openai-chat',baseUrl:'https://api.openai.com/v1'} as const
+ expect(canDisableReviewReasoning({...target,chatModel:'gpt-6-luna'})).toBe(true)
+ expect(canDisableReviewReasoning({...target,chatModel:'o3'})).toBe(false)
+ expect(canDisableReviewReasoning({...target,baseUrl:'https://gateway.example/v1',chatModel:'o3'})).toBe(false)
+})
+
+it('rejects an output parameter error even if its message echoes context overflow wording', async()=>{
+ const r=rt(),o=options()
+ r.observeOverflow=vi.fn()
+ r.resizeOnFirstOverflow=true
+ r.client.chat=vi.fn(async()=>{throw Object.assign(new Error(JSON.stringify({error:{type:'invalid_request_error',param:'max_tokens',message:'context length exceeded'}})),{code:'API_ERROR',statusCode:400})})
+ await expect(runDailyReview(o,r)).rejects.toThrow()
+ expect(r.client.chat).toHaveBeenCalledTimes(1)
+ expect(r.observeOverflow).not.toHaveBeenCalled()
 })

@@ -1,23 +1,27 @@
 import type { AiConfig } from '@/services/ai/types'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { expect, it, vi } from 'vitest'
-const mock = vi.hoisted(() => ({ desktop: false, current: null as AiConfig|null, client: Symbol('fixture provider'), run: vi.fn(), open: vi.fn<() => Promise<{ name: string; path: string; content: string } | null>>().mockResolvedValue(null) }))
+const mock = vi.hoisted(() => ({ webAllowed: true, listeners: new Set<() => void>(), desktop: false, current: null as AiConfig|null, client: Symbol('fixture provider'), run: vi.fn(), open: vi.fn<() => Promise<{ name: string; path: string; content: string } | null>>().mockResolvedValue(null) }))
 vi.mock('@/services/ai/aiClient', () => ({
-  getAiConfig: () => mock.desktop ? null : mock.current,
-  getAiClient: () => mock.client,
-  isAiReady: () => !mock.desktop,
+  getAiConfig: () => null,
+  getAiClient: () => { throw new Error('普通聊天单例不可用') },
+  isAiReady: () => false,
+  isLocalApi: (url: string) => url.startsWith('http://127.0.0.1:'),
   createChatProvider: () => mock.client,
 }))
+vi.mock('@/web/webAiClient', () => ({canUseWebReviewConnection: () => mock.webAllowed}))
 vi.mock('@/services/settingsSecrets', () => ({ ensureSettingsSecretsHydrated: async () => {} }))
 // These tests check recipient locking/abort, not the animation clock.
 vi.mock('motion/react', async importOriginal => ({ ...await importOriginal<typeof import('motion/react')>(), useReducedMotion: () => true }))
-vi.mock('@/stores/settingsStore', () => ({ useSettingsStore: { getState: () => ({ ai: mock.current }) } }))
+vi.mock('@/stores/settingsStore', () => ({ useSettingsStore: { getState: () => ({ ai: mock.current }), subscribe: (fn: () => void) => { mock.listeners.add(fn); return () => mock.listeners.delete(fn) } } }))
 vi.mock('@/services/dailyReview/runner', () => ({ runDailyReview: mock.run, canDisableReviewReasoning: () => false, getDailyReviewError: () => '生成失败', estimateReviewInput: () => ({tokens:10,limit:100,requiresCompaction:false}) }))
 vi.mock('@/services/dailyReview/collector', () => ({ collectReviewMaterials: async () => ({materials:[],warnings:[]}), recentReviewSuggestions: () => [] }))
 vi.mock('@/services/fileSystem', () => ({ openFile: mock.open }))
 vi.mock('@/hooks/useTauri', () => ({ isTauri: () => mock.desktop }))
 vi.mock('@/stores/editorStore', () => ({ useEditorStore: Object.assign((fn: (s: {recentFiles: never[]}) => unknown) => fn({recentFiles:[]}), {getState:() => ({})}) }))
 vi.mock('@/services/dailyReview/draft', () => ({ createDailyReviewDraft: () => ({tabId:'fixture-draft',finish:()=>{},update:()=>true}) }))
+import { rotateReviewWebEpoch } from '@/services/ai/reviewCredentialEpoch'
+import { beginChatModelCatalog, runtimeModelWindow } from '@/services/ai/modelCapabilities'
 import { DailyReviewDialog } from '@/components/reading-artifacts/DailyReviewDialog'
 
 it.each([false, true])('pins the confirmed runtime after path changes, including cold desktop chat (desktop=%s)',async desktop=>{
@@ -51,7 +55,7 @@ it.each([false, true])('pins the confirmed runtime after path changes, including
   fireEvent.click(screen.getByRole('button',{name:'生成回顾'}))
   await waitFor(()=>expect(mock.run).toHaveBeenCalledTimes(1))
   expect(mock.run.mock.calls[0][0].materials).toEqual([expect.objectContaining({text:'选中的合成材料'})])
-  expect(mock.run.mock.calls[0][1]).toEqual({client:mock.client,window:8192,stream:true,canDisableReasoning:false,authorizationHost:screen.getByRole('dialog',{name:'今日回顾'})})
+  expect(mock.run.mock.calls[0][1]).toEqual({client:mock.client,window:desktop?16384:8192,modelWindow:undefined,maxOutputTokens:undefined,observeOverflow:expect.any(Function),resizeOnFirstOverflow:desktop,summaryReuse:expect.objectContaining({cache:expect.any(Object),recipient:expect.anything()}),stream:true,canDisableReasoning:false,authorizationHost:screen.getByRole('dialog',{name:'今日回顾'})})
   const retry = await screen.findByRole('button', {name:'重新生成'})
   fireEvent.click(screen.getByRole('tab', {name:'日常'}))
   fireEvent.click(screen.getByRole('tab', {name:'精简'}))
@@ -61,6 +65,7 @@ it.each([false, true])('pins the confirmed runtime after path changes, including
   }))
   await waitFor(() => expect(retry).toBeEnabled())
   fireEvent.click(retry)
+  await waitFor(() => expect(mock.run).toHaveBeenCalledTimes(2))
   expect(mock.run.mock.calls[1][0]).toMatchObject({mode:'daily', length:'short'})
   expect(screen.getByRole('progressbar')).not.toHaveAttribute('aria-valuenow')
   expect(screen.getByText('正在提炼所选材料 1/2')).toBeVisible()
@@ -151,5 +156,83 @@ it('can include or clear the full text of a document without headings using the 
   fireEvent.click(screen.getByRole('button',{name:'生成回顾'}))
   await waitFor(() => expect(mock.run).toHaveBeenCalledOnce())
   expect(mock.run.mock.calls[0][0].materials.map((item: {text:string}) => item.text)).toEqual(['仅普通正文'])
+  Reflect.deleteProperty(HTMLDialogElement.prototype,'showModal')
+})
+
+it.each(['desktop-credentials', 'desktop-budget', 'web-binding', 'web-model'] as const)(
+  'stops an in-flight review before the next batch after %s changes', async change => {
+    mock.desktop = !change.startsWith('web-')
+    mock.current = {apiKeyConfigured:true,credentialVersion:1,chatModel:'fixture',protocol:'openai-chat',
+      provider:'custom',baseUrl:'https://fixture.invalid/v1',maxContextLength:4096,streamEnabled:false} as AiConfig
+    mock.run.mockReset().mockImplementationOnce(({signal}) => new Promise((_,reject) =>
+      signal.addEventListener('abort', () => reject(new DOMException('已停止','AbortError')), {once:true})))
+    Object.defineProperty(HTMLDialogElement.prototype,'showModal',{configurable:true,value:function(this:HTMLDialogElement){this.open=true}})
+    try {
+      render(<DailyReviewDialog onClose={() => {}}/>)
+      fireEvent.change(screen.getByRole('textbox',{name:'粘贴学习记录'}),{target:{value:'合成记录，不发送到网络'}})
+      const start = screen.getByRole('button',{name:'生成回顾'})
+      await waitFor(() => expect(start).toBeEnabled())
+      fireEvent.click(start)
+      await waitFor(() => expect(mock.run).toHaveBeenCalledTimes(1))
+      const {signal} = mock.run.mock.calls[0][0]
+      expect(signal.aborted).toBe(false)
+      act(() => {
+        if(change === 'web-binding') rotateReviewWebEpoch()
+        else {
+          mock.current = {...mock.current!, ...(change === 'web-model' ? {chatModel:'fixture-other'} : change === 'desktop-budget' ? {maxContextLength:2048} : {credentialVersion:2})}
+          for(const changed of mock.listeners) changed()
+        }
+      })
+      expect(signal.aborted).toBe(true)
+      expect(await screen.findByText('已停止，尚未生成草稿。')).toBeVisible()
+      expect(mock.run).toHaveBeenCalledTimes(1)
+    } finally { Reflect.deleteProperty(HTMLDialogElement.prototype,'showModal') }
+  })
+
+it('allows cold Web loopback but refuses an unbound Web connection before calling the runner', async () => {
+  mock.desktop = false
+  mock.current = {apiKey:'',apiKeyConfigured:false,chatModel:'local-fixture',protocol:'openai-chat',
+    provider:'custom',baseUrl:'http://127.0.0.1:7999/v1',maxContextLength:8192,streamEnabled:false} as AiConfig
+  mock.run.mockReset().mockResolvedValue('# 合成回顾')
+  Object.defineProperty(HTMLDialogElement.prototype,'showModal',{configurable:true,value:function(this:HTMLDialogElement){this.open=true}})
+  try {
+    render(<DailyReviewDialog onClose={() => {}}/>)
+    fireEvent.change(screen.getByRole('textbox',{name:'粘贴学习记录'}),{target:{value:'匿名测试记录'}})
+    const start = screen.getByRole('button',{name:'生成回顾'})
+    await waitFor(() => expect(start).toBeEnabled())
+    mock.webAllowed=false
+    fireEvent.click(start)
+    expect(await screen.findByRole('alert')).toHaveTextContent('尚未发送材料')
+    expect(mock.run).not.toHaveBeenCalled()
+    mock.webAllowed=true
+    fireEvent.click(screen.getByRole('button',{name:'重新生成'}))
+    await waitFor(() => expect(mock.run).toHaveBeenCalledTimes(1))
+    expect(mock.run.mock.calls[0][1]).toMatchObject({client:mock.client,window:8192})
+  } finally { mock.webAllowed=true; Reflect.deleteProperty(HTMLDialogElement.prototype,'showModal') }
+})
+
+it.each([32768, 65536, undefined, 16384])('only records a server-confirmed smaller hard capacity after a completed review (%s)', async reported=>{
+  mock.desktop = true
+  mock.run.mockReset()
+  Object.defineProperty(HTMLDialogElement.prototype,'showModal',{configurable:true,value:function(this:HTMLDialogElement){this.open=true}})
+  const model = {apiKeyConfigured:true,chatModel:'overflow fixture '+String(reported),protocol:'openai-chat',provider:'custom',baseUrl:'https://capacity.invalid/v1',maxContextLength:8192,streamEnabled:true} as AiConfig
+  mock.current=model
+  beginChatModelCatalog(model)([{id:model.chatModel,context_window:32768}])
+  mock.run.mockImplementationOnce(async (_,runtime)=>{
+    runtime.observeOverflow(reported)
+    expect(runtimeModelWindow(model)).toBeUndefined() // no self cancellation before completion
+    return '# 合成回顾'
+  })
+  mock.run.mockResolvedValue('# 第二次合成回顾')
+  render(<DailyReviewDialog onClose={()=>{}}/>)
+  fireEvent.change(screen.getByRole('textbox',{name:'粘贴学习记录'}),{target:{value:'匿名合成资料'}})
+  await waitFor(()=>expect(screen.getByRole('button',{name:'生成回顾'})).toBeEnabled())
+  fireEvent.click(screen.getByRole('button',{name:'生成回顾'}))
+  await screen.findByText('回顾已生成，可在新标签页中继续编辑。')
+  expect(runtimeModelWindow(model)).toBe(reported===16384?16384:undefined)
+  expect(mock.run.mock.calls[0][1].window).toBe(32768)
+  fireEvent.click(screen.getByRole('button',{name:'重新生成'}))
+  await waitFor(()=>expect(mock.run).toHaveBeenCalledTimes(2))
+  expect(mock.run.mock.calls[1][1].window).toBe(reported===16384?16384:32768)
   Reflect.deleteProperty(HTMLDialogElement.prototype,'showModal')
 })

@@ -206,6 +206,22 @@ describe('Web AI transport', () => {
   })
 
   it.each([
+    ['https://api.openai.com/v1','max_completion_tokens'],
+    ['https://api.openai.com.evil.invalid/v1','max_tokens'],
+  ])('Web validation uses the confirmed output parameter for %s',async(baseUrl,outputParameter)=>{
+    configureWebChat(baseUrl,'anonymous-key')
+    const fetchMock=vi.fn().mockResolvedValue(new Response('{}',{status:200}))
+    vi.stubGlobal('fetch',fetchMock)
+    await expect(testWebAiConnection({baseUrl,apiKey:'anonymous-key',model:'o3',timeoutMs:5000})).resolves.toEqual({ok:true})
+    const [url,init]=fetchMock.mock.calls[0] as [string,RequestInit]
+    expect(url).toBe(baseUrl+'/chat/completions')
+    expect(init).toMatchObject({redirect:'error',credentials:'omit',mode:'cors'})
+    expect(new Headers(init.headers).get('Authorization')).toBe('Bearer anonymous-key')
+    const body=JSON.parse(String(init.body))
+    expect(body).toMatchObject({[outputParameter]:5,model:'o3',stream:false})
+    expect(body).not.toHaveProperty(outputParameter==='max_tokens'?'max_completion_tokens':'max_tokens')
+  })
+  it.each([
     [401, 'auth_failed', 'API Key 无效或权限不足'],
     [403, 'auth_failed', 'API Key 无效或权限不足'],
     [404, 'not_found', '端点或模型不存在，请检查 Base URL 和模型名称'],
@@ -581,6 +597,19 @@ describe('WebApp', () => {
     expect(useEditorStore.getState().tabs.some((tab) => tab.id === 'guanmo-product-tour-demo')).toBe(false)
   })
 
+  it('设置弹窗具有明确名称并在 Escape 关闭后归还触发按钮焦点', async () => {
+    const user = userEvent.setup()
+    render(<WebApp />)
+    const trigger = screen.getByRole('button', { name: '设置' })
+    await user.click(trigger)
+    const dialog = await screen.findByRole('dialog', { name: '设置' })
+    expect(dialog).toHaveAttribute('aria-modal', 'true')
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '设置' })).not.toBeInTheDocument())
+    expect(dialog).toHaveAttribute('aria-hidden','true')
+    await waitFor(() => expect(trigger).toHaveFocus())
+    expect(dialog).not.toBeInTheDocument()
+  })
   it('设置弹窗提供 Web Key 配置，Embedding 入口保持禁用', async () => {
     const user = userEvent.setup()
     render(<WebApp />)

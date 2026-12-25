@@ -1,3 +1,4 @@
+import { rotateReviewWebEpoch } from '@/services/ai/reviewCredentialEpoch'
 import {
   clearStoredWebApiKeys,
   clearEncryptedWebApiKeys,
@@ -35,7 +36,13 @@ let state: WebSecretRuntimeState = (() => {
     : { mode: 'session', saved: false, unlocked: true, chatApiKey: '', webSearchApiKey: '', needsChatBinding: false }
 })()
 
+// Keep the same session identity when only search credentials or storage mode change.
+let lastNotified = state
 function emit() {
+  const previous = lastNotified
+  lastNotified = state
+  if (previous.chatApiKey !== state.chatApiKey || previous.chatApiTarget !== state.chatApiTarget ||
+    previous.unlocked !== state.unlocked || previous.needsChatBinding !== state.needsChatBinding) rotateReviewWebEpoch()
   listeners.forEach((listener) => listener())
 }
 

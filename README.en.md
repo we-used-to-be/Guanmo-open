@@ -25,7 +25,7 @@
 | Platform | Get started |
 | --- | --- |
 | Windows | [Download the latest release](https://github.com/we-used-to-be/Guanmo-open/releases/latest): NSIS (`.exe`), WiX (`.msi`), and portable ZIP |
-| Web | [Try online](https://we-used-to-be.github.io/Guanmo-page/): Markdown editing, preview, and basic AI chat; see the limitations below |
+| Web | [Try online](https://we-used-to-be.github.io/Guanmo-page/): Markdown editing, preview, basic AI chat, and Daily Review with manually selected material; see the limitations below |
 | macOS | No prebuilt release is currently available. See [Development](#development) to build and test it yourself. |
 
 [Get GuanMo from the Microsoft Store](https://apps.microsoft.com/detail/9N2C2C3ZS467?mode=direct&cid=DevShareMCLPCS)
@@ -77,6 +77,7 @@ Microsoft Store updates may arrive later than GitHub releases. The online demo m
 - **Edit in place**: enable in-preview source editing, then `Alt + click` a Markdown block to edit its source directly without searching through the full document.
 - **Highlight, annotate, and revisit**: collect personal annotations alongside AI summaries, explanations, and reading notes. Jump from manual highlights and annotations back to the source. These records stay on your device, separate from the Markdown file.
 - **Ask with context**: add selections, files, or folders to the current request and ask questions with nearby text as context. AI changes to source documents require authorization for the current request and your confirmation.
+- **Daily Review**: select a study date, document sections, learning conversations, reading notes, and external records to generate an editable Markdown review. The desktop app can use local records and approved annotation context; the web app uses manually added documents and external records only.
 - **Search your knowledge base with RAG**: split Markdown along semantic boundaries and retrieve relevant passages and sources from indexed documents using vector and keyword search. Configure chat and embedding models separately, with compatible APIs and local services such as Ollama.
 
 These features primarily describe the desktop app. Remote AI and embedding services receive the relevant context or text; processing is not necessarily offline.
@@ -86,13 +87,13 @@ These features primarily describe the desktop app. Remote AI and embedding servi
 | Area | Features |
 | --- | --- |
 | Editing and comparison | CodeMirror 6, multiple tabs, find and replace, autosave, session restoration; editor, preview, split, two-document, and diff views |
-| Markdown rendering | GFM, syntax highlighting, task lists, KaTeX math, Mermaid diagrams, and ECharts charts |
+| Markdown rendering | GFM, syntax highlighting, task lists, KaTeX math, Mermaid diagrams, ECharts charts, and safely rendered SVG illustrations |
 | Images and export | Select, drag, or paste images with relative asset paths; export HTML or save as PDF through the print dialog |
 | Files and workspaces | Multiple workspaces, recent files, favorites, file associations, and drag-and-drop opening of `.md` files |
 | AI assistance | Streaming responses, an Agent execution timeline, web search, custom response styles, and saved answers |
-| Personalization and data | Built-in and custom themes, font and display settings, desktop app data backup and import |
+| Personalization and data | Built-in and custom themes, font and display settings, desktop app data backup and import, and an annual report |
 
-**Web limitations**: basic AI chat and web search depend on the service allowing cross-origin requests (CORS). Browsers with directory access support can manage local Markdown files; other browsers use single-file selection and download-based saving. The web app does not provide a knowledge base, embeddings, persistent annotations or reading notes, or persistent chat history. Files, tabs, and chats are not restored after a page reload.
+**Web limitations**: basic AI chat and Daily Review with manually selected material depend on the service allowing cross-origin requests (CORS). Browsers with directory access support can manage local Markdown files; other browsers use single-file selection and download-based saving. The web app does not provide web search, a knowledge base, embeddings, long-term memory, persistent annotations or reading notes, or persistent chat history. Files, tabs, and chats are not restored after a page reload.
 
 See the **[User Guide](docs/USER_GUIDE.md)** for instructions, shortcuts, and troubleshooting, and the [AI Guide](docs/AI_ROUTING_GUIDE.md) for selection-based questions, knowledge base use, and web search. Both guides are currently in Chinese.
 
@@ -144,7 +145,7 @@ Issues and pull requests are welcome. Include reproduction steps or relevant ver
 | Desktop and data | Tauri 2, Rust, SQLite (Tauri SQL plugin + SQLx transactions) |
 | Frontend | React 18, TypeScript 5.7, Vite 6, Zustand 5 |
 | Editor | CodeMirror 6 |
-| UI and styling | Tailwind CSS 3.4, custom design tokens, vendored Animal Island UI components |
+| UI and styling | Tailwind CSS 3.4, custom design tokens, vendored Animal Island UI components, and Motion |
 | Markdown | react-markdown, remark-gfm, rehype-highlight, KaTeX |
 | Diagrams and charts | Mermaid, ECharts |
 

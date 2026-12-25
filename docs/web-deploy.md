@@ -5,8 +5,8 @@
 ## 能力与构建边界
 
 - Web 端在支持 File System Access API 的 Chromium 浏览器中提供目录授权、工作区树、Markdown 打开/原位保存、新建与删除；其他浏览器保留相同布局并降级为单文件选择与下载保存。目录、最近文件、标签页和会话均不跨刷新恢复。
-- Web 端提供 OpenAI-compatible Chat Completions 对话，设置区开放对话 API 配置；联网搜索和 Embedding 不可用。只有用户明确勾选时才发送当前文档正文。
-- 对话与联网搜索 API Key 共用一种存储方式：当前页面内存；经风险弹窗确认后以明文保存到 LocalStorage（只建议免费、可随时作废的 Key）；或用同一个本地密码经 PBKDF2-HMAC-SHA256 + AES-GCM 加密后，将两把 Key 的同一份密文保存到 LocalStorage。加密模式不持久化密码、派生密钥或明文 Key；所有模式禁止使用 SessionStorage 或 IndexedDB。
+- Web 端提供 OpenAI-compatible Chat Completions 对话，设置区开放对话 API 配置；联网搜索和 Embedding 不可用。只有用户明确勾选时才发送当前文档正文。今日回顾只支持主动添加的文档、章节和外部记录，不读取桌面学习历史及标注，不追加入库或补读权限。Web 未开放统一桌面上下文窗口选项，也不采用桌面新增的 80% 主动历史压缩策略；仍保留硬预算保护。
+- 对话 API Key（兼容旧联网搜索密钥槽，不代表 Web 支持联网搜索）使用以下存储方式：当前页面内存；经风险弹窗确认后以明文保存到 LocalStorage（只建议免费、可随时作废的 Key）；或用同一个本地密码经 PBKDF2-HMAC-SHA256 + AES-GCM 加密后，将两把 Key 的同一份密文保存到 LocalStorage。加密模式不持久化密码、派生密钥或明文 Key；所有模式禁止使用 SessionStorage 或 IndexedDB。
 - Web 端不初始化 SQLite 或 IndexedDB，继续禁用 RAG、Embedding、长期记忆、聊天历史持久化和桌面服务。共享层误调用这些受限能力时必须抛出 `UnsupportedCapabilityError`。
 - `npm run build` 生成 Web 版；`npm run build:desktop` 生成 Tauri 桌面前端。Tauri 配置必须调用 desktop 命令，不得混用 Web 入口。
 - 两种构建分别执行模式校验与体积预算；可单独运行 `npm run check:bundle:web` 或 `npm run check:bundle:desktop`。Web 产物允许共享桌面 UI、CodeMirror 与完整 Markdown 预览，但不得包含 Tauri、SQLite 或 IndexedDB 运行时。
