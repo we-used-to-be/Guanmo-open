@@ -1,7 +1,7 @@
 import { nativeModalOwnsShortcuts } from '@/services/nativeModalShortcuts'
 import './aiChatLayout.css'
 import 'katex/dist/katex.min.css'
-import { History, Brain, FileText, Globe, Check, CircleAlert, CirclePause } from 'lucide-react'
+import { History, Brain, FileText, Globe, Check, CircleAlert, CirclePause, ChevronsRight } from 'lucide-react'
 import { lazy, Suspense, memo, useId, useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo, type CSSProperties, type PointerEventHandler } from 'react'
 import { createPortal, flushSync } from 'react-dom'
 import { motion } from 'motion/react'
@@ -1503,39 +1503,35 @@ export function AiPanel({ fullscreenDragHandleProps, productTourActive = false }
               <span className={fullscreenDragHandleProps ? 'sr-only' : undefined}>{agentStatus}</span>
             </button>
           )}
-          {panelView === 'chat' && !fullscreenDragHandleProps && agentStatus !== '就绪' && <span aria-hidden="true" className="flex w-4 shrink-0 justify-center"><span className="h-4 w-px bg-gm-border-subtle" /></span>}
+          {panelView === 'chat' && !fullscreenDragHandleProps && agentStatus !== '就绪' && timelineSessionMatches && <span aria-hidden="true" className="flex w-4 shrink-0 justify-center"><span className="h-4 w-px bg-gm-border-subtle" /></span>}
           {!fullscreenDragHandleProps && <div className="flex items-center gap-1">
           {panelView === 'chat' && messages.length > 0 && (
-            <Button
-              type="text"
-              size="small"
+            <button
+              type="button"
               onClick={() => {
                 historyAutoLoadRef.current = false
                 historyAnchorRef.current = null
                 cancelStream()
                 clearMessages()
               }}
-              className="!h-7 !w-7 !min-w-0 !rounded-md !p-0"
+              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-gm-text-secondary hover:bg-gm-surface-hover hover:text-gm-text focus-visible:ring-1 focus-visible:ring-gm-primary"
               title="清空对话"
-              icon={
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
-                  <path d="M3 6h18M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2" />
-                </svg>
-              }
-            />
-          )}
-          <Button
-            type="text"
-            size="small"
-            onClick={toggleAiPanel}
-            className="!h-7 !w-7 !min-w-0 !rounded-md !p-0"
-            title="关闭面板"
-            icon={
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
-                <path d="M18 6L6 18M6 6l12 12" />
+              aria-label="清空对话"
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+                <path d="M3 6h18M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2" />
               </svg>
-            }
-          />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={toggleAiPanel}
+            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-gm-text-secondary hover:bg-gm-surface-hover hover:text-gm-text focus-visible:ring-1 focus-visible:ring-gm-primary"
+            title="关闭面板"
+            aria-label="关闭面板"
+          >
+            <ChevronsRight size={16} aria-hidden="true" />
+          </button>
           </div>}
         </div>
       </div>
@@ -1583,22 +1579,24 @@ export function AiPanel({ fullscreenDragHandleProps, productTourActive = false }
             </div>
           )
         ) : visibleMessages.length === 0 ? (
-          <div className="flex flex-col items-center justify-center h-full p-6 animate-fadeIn">
+          <div className="flex h-full min-h-fit flex-col items-center justify-center p-6 text-center animate-fadeIn">
+            <AiAvatar size="empty" animated={aiPanelOpen && panelView === 'chat'} visualId={assistantVisualId} />
+            <p className="mb-1 text-body font-bold text-gm-text">今天想聊些什么？</p>
+            <p className="text-caption leading-relaxed text-gm-text-secondary">
+              选中文档内容，或直接向我提问
+            </p>
             {hasMoreHistory && (
               <button
+                type="button"
                 onClick={handleLoadHistory}
                 disabled={!databaseEnabled || loadingHistory}
                 title={!databaseEnabled ? '历史会话仅桌面版可用' : undefined}
-                className="mb-4 px-4 py-1.5 rounded-md border border-gm-border text-caption text-gm-text-secondary hover:text-gm-text hover:bg-gm-surface-hover disabled:opacity-50"
+                className="mt-6 inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-caption text-gm-text-tertiary hover:bg-gm-surface-hover hover:text-gm-text-secondary focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-gm-primary disabled:opacity-50"
               >
+                <History size={14} aria-hidden="true" />
                 {loadingHistory ? '加载中...' : '加载历史记录'}
               </button>
             )}
-            <AiAvatar size="empty" animated={aiPanelOpen && panelView === 'chat'} visualId={assistantVisualId} />
-            <p className="text-body font-bold text-gm-text mb-1">开始对话</p>
-            <p className="text-caption text-gm-text-secondary text-center leading-relaxed">
-              选择文档中的文字，或直接提问
-            </p>
           </div>
         ) : (
           <div className="gm-ai-message-list">
@@ -2549,7 +2547,6 @@ export const ChatBubble = memo(function ChatBubble({
           ) : isUser || (isLast && streaming && !retrying) ? (
             <div className="whitespace-pre-wrap overflow-wrap-anywhere" style={{ wordBreak: 'normal' }}>
               <span>{content}</span>
-              {isAssistantStreaming && <span className="gm-streaming-caret" aria-hidden="true" />}
             </div>
           ) : (
             <AssistantMarkdown content={content} />
@@ -2569,7 +2566,7 @@ export const ChatBubble = memo(function ChatBubble({
           </div>
         </div>
         {!isUser && (messageSources.length > 0 || canSave || onRetry || onReplaceSelection) && (
-          <MessageSources sources={messageSources} streaming={isAssistantStreaming} onOpenSource={onOpenSource} action={(canSave || onRetry || onReplaceSelection) ? (
+          <MessageSources sources={messageSources} onOpenSource={onOpenSource} action={(canSave || onRetry || onReplaceSelection) ? (
           <div className="flex min-w-0 flex-wrap items-center justify-end gap-x-1">
           {onRetry && <button type="button" onClick={onRetry} title="读取邻文后重答" aria-label="读取邻文后重答"
             className="flex h-7 w-7 items-center justify-center rounded-md text-gm-text-secondary opacity-0 pointer-events-none transition-opacity group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto hover:bg-gm-surface-hover focus-visible:opacity-100 focus-visible:pointer-events-auto focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-gm-primary">
@@ -2706,7 +2703,7 @@ function AiAvatar({
   }
 
   const className = size === 'empty'
-    ? 'gm-ai-empty-icon-shell w-16 h-16 rounded-2xl flex items-center justify-center mb-4'
+    ? 'gm-ai-empty-icon-shell w-16 h-16 flex items-center justify-center mb-4'
     : 'gm-ai-avatar w-9 h-9 rounded-xl flex items-center justify-center mr-2 flex-shrink-0'
 
   // 历史消息头像固定 idle 静态展示，最新回复使用 idle 动画，当前流式消息跟随实时状态。
@@ -2738,19 +2735,17 @@ function AiAvatar({
 
 function MessageSources({
   sources,
-  streaming,
   onOpenSource,
   action,
 }: {
   sources: ChatMessageSource[]
-  streaming: boolean
   onOpenSource?: (source: LocalChatMessageSource) => void
   action?: React.ReactNode
 }) {
   const [expanded, setExpanded] = useState(false)
 
   return (
-    <div className="gm-ai-message-actions" style={streaming && sources.length > 0 ? { paddingTop: 'calc(1.7 * var(--gm-ai-chat-font-size))' } : undefined}>
+    <div className="gm-ai-message-actions">
       <div className="flex items-center justify-between gap-2">
       {sources.length > 0 ? <button
         type="button"

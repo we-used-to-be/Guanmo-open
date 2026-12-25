@@ -195,8 +195,6 @@ export function StreamingReplyMarkdown({ content, Markdown, animateText = false 
   return <>
     {stable && <Markdown content={stable} />}
     {markdown.trim() && <Markdown key={stable.length} content={markdown} animateText={animateText} fadeInitial={Boolean(stable)} />}
-    {pending
-      ? <SvgParticlePlaceholder />
-      : <span className="gm-streaming-caret" aria-hidden="true" />}
+    {pending && <SvgParticlePlaceholder />}
   </>
 }

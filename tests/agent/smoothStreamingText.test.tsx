@@ -85,7 +85,7 @@ describe('SmoothStreamingText', () => {
     vi.spyOn(window, 'matchMedia').mockReturnValue({ matches: false } as MediaQueryList)
     vi.spyOn(window, 'requestAnimationFrame').mockImplementation(() => 1)
     const view = render(<ChatBubble role="assistant" content="开" isLast streaming />)
-    expect(view.container.querySelectorAll('.gm-streaming-caret')).toHaveLength(1)
+    expect(view.container.querySelector('.gm-streaming-caret')).toBeNull()
     view.rerender(<ChatBubble role="assistant" content="开始输出完整回答" isLast streaming />)
     expect(view.container.textContent).not.toContain('开始输出完整回答')
     view.rerender(<ChatBubble role="assistant" content="开始输出完整回答" isLast streaming={false} />)

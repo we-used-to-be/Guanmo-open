@@ -161,7 +161,6 @@ export function SmoothStreamingText({ content, pace = true, finalContent }: { co
           <span key={offset} className={text.trim() ? 'gm-streaming-word' : undefined}>{text}</span>
         ))}
       </span>
-      {!completed && <span className="gm-streaming-caret" aria-hidden="true" />}
     </div>
   )
 }

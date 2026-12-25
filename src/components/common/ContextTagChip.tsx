@@ -1,3 +1,5 @@
+import { forwardRef } from 'react'
+import { motion, useIsPresent, useReducedMotion } from 'motion/react'
 import type { ContextTag, ContextTagType } from '@/types/contextTag'
 
 interface ContextTagChipProps {
@@ -70,18 +72,28 @@ function getTooltip(tag: ContextTag): string {
   return [tag.preview, location, lines].filter(Boolean).join('\n')
 }
 
-export function ContextTagChip({ tag, onRemove }: ContextTagChipProps) {
+export const ContextTagChip = forwardRef<HTMLSpanElement, ContextTagChipProps>(function ContextTagChip({ tag, onRemove }, ref) {
+  const present = useIsPresent()
+  const reducedMotion = useReducedMotion() ?? false
   const label = getTagLabel(tag)
   const tooltip = getTooltip(tag)
 
   return (
-    <span
-      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-gm-border bg-gm-surface-elevated text-gm-primary text-micro max-w-[220px] group animate-slideInUp shadow-sm hover:border-gm-primary/40 hover:bg-gm-primary-subtle/40 transition-colors"
+    <motion.span
+      ref={ref}
+      layout={reducedMotion ? false : 'position'}
+      initial={reducedMotion ? false : { opacity: 0, y: 3 }}
+      animate={{ opacity: 1, y: 0 }}
+      exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: -5 }}
+      transition={{ duration: reducedMotion ? 0 : 0.15, layout: { duration: reducedMotion ? 0 : 0.18, ease: [0.23, 1, 0.32, 1] } }}
+      aria-hidden={!present}
+      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-gm-border bg-gm-surface-elevated text-gm-primary text-micro max-w-[220px] group shadow-sm hover:border-gm-primary/40 hover:bg-gm-primary-subtle/40 transition-colors"
       title={tooltip}
     >
       {getTagIcon(tag.type)}
       <span className="truncate">{label}</span>
       <button
+        disabled={!present}
         onClick={(e) => {
           e.stopPropagation()
           onRemove(tag.id)
@@ -93,6 +105,6 @@ export function ContextTagChip({ tag, onRemove }: ContextTagChipProps) {
           <path d="M18 6L6 18M6 6l12 12" />
         </svg>
       </button>
-    </span>
+    </motion.span>
   )
-}
+})

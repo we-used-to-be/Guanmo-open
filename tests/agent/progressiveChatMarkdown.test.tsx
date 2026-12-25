@@ -1,4 +1,4 @@
-import { act, render } from '@testing-library/react'
+import { act, fireEvent, render } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ChatBubble } from '@/components/ai/AiPanel'
 
@@ -26,7 +26,27 @@ describe('AI 回复的流式 Markdown', () => {
     nextUpdate()
     expect(body().querySelectorAll('svg rect')).toHaveLength(200)
     expect(body().querySelector('table')).toHaveTextContent('12')
-    expect(body().querySelector('.gm-streaming-caret')).not.toBeNull()
+    expect(body().querySelector('.gm-streaming-caret')).toBeNull()
+  })
+
+  it.each([true, false])('动画=%s 时保留首字等待、正文不显示光标，来源不额外空出一行', animation => {
+    const reply = (content: string, streaming: boolean) =>
+      <ChatBubble role="assistant" content={content} isLast streaming={streaming}
+        streamingAnimationEnabled={animation} paceStream={false}
+        sources={[{ kind: 'memory', memoryId: 's', content: '演示来源' }]} />
+    const view = render(reply('', true))
+    expect(view.getByLabelText('正在生成')).toBeInTheDocument()
+    view.rerender(reply('先看示例', true))
+    expect(view.queryByLabelText('正在生成')).toBeNull()
+    expect(view.container.querySelector('.gm-streaming-caret')).toBeNull()
+    const toggle = view.getByRole('button', { name: '1 个来源' })
+    const spacing = () => getComputedStyle(toggle.closest('.gm-ai-message-actions')!).paddingTop
+    const activePadding = spacing()
+    fireEvent.click(toggle)
+    expect(view.getByText('演示来源')).toBeInTheDocument()
+    view.rerender(reply('先看示例', false))
+    expect(spacing()).toBe(activePadding)
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
   })
 
   it('停止时立即使用真实原文，不遗留等待占位或写回旧回答', () => {

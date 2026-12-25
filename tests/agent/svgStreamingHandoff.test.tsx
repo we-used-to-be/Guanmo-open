@@ -44,7 +44,7 @@ it('粒子占位没有可见文字、图标或光标，仍为屏幕阅读器提�
   expect(view.container).not.toHaveTextContent('图内文字')
 })
 
-it('连续 token 不重启动效；两次绘图之间正文光标恢复，结束时不残留', () => {
+it('连续 token 不重启动效；两次绘图之间与结束后均不出现正文光标', () => {
   vi.useFakeTimers()
   const partial = '正文\n\n```svg\n<svg>'
   const closed = partial + '</svg>\n```\n正文续写'
@@ -60,7 +60,7 @@ it('连续 token 不重启动效；两次绘图之间正文光标恢复，结束
   expect(caret()).toBeNull()
   stream(closed)
   expect(view.queryByRole('status')).toBeNull()
-  expect(caret()).toBeInTheDocument()
+  expect(caret()).toBeNull()
   stream(closed + '\n\n```svg\n<svg>')
   expect(view.getByRole('status')).toBeInTheDocument()
   expect(caret()).toBeNull()
