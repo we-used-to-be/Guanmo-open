@@ -268,21 +268,33 @@ export function prepareReviewDraft(raw:string,ledger:LedgerEntry[]):string {
 
 class ExerciseFormatError extends ReviewRunError {}
 const mismatch=()=>new ExerciseFormatError('回顾题目与答案编号没有对应，草稿尚未通过校验，请重试。')
+function isKnowledgeHeading(node:Node){
+  return node.depth===2 &&
+        /^(?:[一二三四五六七八九十\d]+[、.．：:]\s*)?核心(?:知识|考点)[：:]?$/.test(visibleProse(node).trim())
+}
+
 function presentBlocks(value:string){
-  // Only split plain prose. Do not touch equations, lists, code, tables or
-  // constructs that could acquire Markdown semantics at a new line boundary.
   const edits:Edit[]=[]
+  let knowledge=false
   for(const node of parser.parse(value).children){
-    if(node.type==='paragraph' && node.position && node.children.every(child=>child.type==='text')){
+    if(node.type==='heading' && node.depth<=2)knowledge=isKnowledgeHeading(node)
+    if(node.type==='paragraph' && node.position){
       const from=node.position.start.offset!,to=node.position.end.offset!
       const raw=value.slice(from,to)
-      if(raw.length>150 && !/[\n$\\]/.test(raw)){
-        let start=0
-        for(const hit of raw.matchAll(/[。！？](?=[\p{L}])/gu)){
-          const offset=hit.index!+1
-          if(offset-start<65||raw.length-offset<20)continue
-          edits.push({from:from+offset,to:from+offset,text:'\n\n'})
-          start=offset
+      // Split only top-level text. Keep inline math, emphasis, links and code intact.
+      const plain=node.children.every(child=>child.type==='text')
+      if(!raw.includes('\n') && (knowledge ? raw.length>=80 : plain && raw.length>150 && !/[$\\]/.test(raw))){
+        let start=from
+        for(const child of node.children){
+          if(child.type!=='text'||!child.position)continue
+          const at=child.position.start.offset!
+          for(const hit of value.slice(at,child.position.end.offset).matchAll(/[。！？]/g)){
+            const offset=at+hit.index!+1
+            if(offset-start<(knowledge?24:65)||to-offset<(knowledge?12:20))continue
+            if(!/[\p{L}\p{N}]/u.test(value[offset]))continue
+            edits.push({from:offset,to:offset,text:'\n\n'})
+            start=offset
+          }
         }
       }
     }
@@ -297,7 +309,8 @@ function foldedAnswer(answer:string){
   return '\n\n<details>\n<summary>展开查看参考答案</summary>\n\n'+inertMarkdown(answer)+'\n\n</details>\n\n'
 }
 
-const questionPattern=/^(?:#{1,6}[ \t]+)?(?:\*\*)?Q(\d+)(?=[ \t、：:.)）、.，？！?？。*]|$)[ \t、：:.)）、.，*]*/gim
+// Match closing ** only for a bold Q label. Q1. **步骤：** starts a bold answer.
+const questionPattern=/^(?:#{1,6}[ \t]+)?(\*\*)?Q(\d+)(?=[ \t、：:.)）、.，？！?？。*]|$)[ \t、：:.)）、.，]*(?:【[^】\r\n]{1,12}】(?=\*\*))?\1[ \t、：:.)）、.，]*/gim
 
 // Only reject an unmistakable question-only body. Equations, tables, code
 // and question-followed-by-an-explanation remain valid answer structures.
@@ -358,19 +371,22 @@ function exerciseEdits(value:string,nodes:ReturnType<typeof parser.parse>['child
 
 // Use top-level Markdown offsets so Q-like text in a formula, quote, table,
 // diagram or code block never creates a question or terminates an answer.
-export function formatReview(raw:string,ledger:LedgerEntry[]):string {
+function layoutExercises(raw:string,ledger:LedgerEntry[],partial:boolean):string {
   const clean=inertMarkdown(raw)
   if(scanCitations(clean,ledger).invalid)throw new ReviewRunError('回顾包含未选择的来源编号，草稿尚未通过校验，请重试。')
   const value=withoutSources(clean)
   const questions=new Map<string,{end:number;explicit:boolean}>(),answers=new Map<string,string>()
+  const inlineRanges=new Map<string,{from:number;to:number}>()
+  let knowledge=false
   let answerSection=false,sectionStart=-1,sectionEnd=value.length
-  let pending:{id:string;body:number}|undefined
+  let pending:{id:string;body:number;inlineStart?:number}|undefined
   function finish(end:number){
     if(!pending)return
     const {id,body}=pending
     const content=value.slice(body,end).trim()
     if(!content || !content.replace(/[*_~\s]/g,''))throw mismatch()
-    if(answerSection){
+    if(answerSection || pending.inlineStart!==undefined){
+      if(pending.inlineStart!==undefined)inlineRanges.set(id,{from:pending.inlineStart,to:end})
       if(answers.has(id) || (questions.get(id)?.explicit && questionOnlyBody(content)))throw mismatch()
       answers.set(id,content)
     }else{
@@ -389,7 +405,8 @@ export function formatReview(raw:string,ledger:LedgerEntry[]):string {
     if(current<edits.length && from>=edits[current].from)continue
     if(node.type==='heading'){
       finish(from)
-      if(/^(?:[一二三四五六七八九十\d]+[、.．：:]\s*)?(?:参考答案|答案解析|答案与解析|答案)[：:]?$/.test(visibleProse(node).trim())){
+      if(node.depth<=2)knowledge=isKnowledgeHeading(node)
+      if(/^(?:[一二三四五六七八九十\d]+[、.．：:]\s*)?(?:参考答案|答案解析|答案与解析|答案)(?:[（(][^）)]*[）)])?[：:]?$/.test(visibleProse(node).trim())){
         if(sectionStart>=0)throw mismatch()
         answerSection=true
         sectionStart=from
@@ -397,23 +414,61 @@ export function formatReview(raw:string,ledger:LedgerEntry[]):string {
       }
       if(answerSection && node.depth<=2){sectionEnd=from;answerSection=false}
     }
+    if(knowledge)continue
+    if(answerSection && node.type==='list' && node.ordered && !pending && !answers.size){
+      for(const item of node.children){
+        const rawItem=value.slice(item.position!.start.offset!,item.position!.end.offset!)
+        const label=rawItem.match(/^(\d+)[.)]\s+/)
+        if(!label)throw mismatch()
+        const start=item.position!.start.offset!
+        finish(start)
+        pending={id:label[1],body:start+label[0].length}
+      }
+      continue
+    }
     if(node.type!=='paragraph' && node.type!=='heading')continue
     const chunk=value.slice(from,to)
-    for(const hit of chunk.matchAll(questionPattern)){
+    const labels=[...chunk.matchAll(questionPattern)]
+    if(!answerSection && node.type==='paragraph'){
+      labels.push(...chunk.matchAll(/^(\*\*)?A(\d+)[.、：:)]?\1[.、：:)]?[ \t]+/gim))
+      labels.sort((a,b)=>a.index!-b.index!)
+    }
+    for(const hit of labels){
       const start=from+hit.index!
+      const inline=/^(?:\*\*)?A/i.test(hit[0])
+      if(inline && (!pending || pending.inlineStart!==undefined || pending.id!==hit[2]))continue
       finish(start)
-      pending={id:hit[1],body:start+hit[0].length}
+      pending={id:hit[2],body:start+hit[0].length,inlineStart:inline?start:undefined}
     }
   }
   finish(value.length)
-  if((!edits.length&&!questions.size)||questions.size!==answers.size)throw mismatch()
+  if(!edits.length&&!questions.size)throw mismatch()
+  for(const id of answers.keys())if(!questions.has(id))throw mismatch()
+  if(questions.size!==answers.size && (!partial || !answers.size)){
+    if(answers.size)throw new ReviewRunError('部分题号缺少答案','部分题目未收到参考答案，已保留草稿。请重新生成。')
+    throw mismatch()
+  }
   if(sectionStart>=0)edits.push({from:sectionStart,to:sectionEnd,text:''})
   for(const [id,{end}] of questions){
     const answer=answers.get(id)
-    if(!answer)throw mismatch()
-    edits.push({from:end,to:end,text:foldedAnswer(answer)})
+    const range=inlineRanges.get(id)??{from:end,to:end}
+    edits.push({...range,text:answer?foldedAnswer(answer):'\n\n> 暂未收到本题参考答案。\n\n'})
   }
   return presentBlocks(applyEdits(value,edits).trim())
+}
+
+export function formatReview(raw:string,ledger:LedgerEntry[]):string {
+  return layoutExercises(raw,ledger,false)
+}
+
+// Partial output may stop mid-answer. Never guess a pairing or discard unmatched text.
+export function layoutReviewDraft(text:string,ledger:LedgerEntry[]):string {
+  if(!/参考答案|^(?:\*\*)?A\d+[.、：:)]/im.test(text))return text
+  try{return layoutExercises(text,ledger,true)}
+  catch(error){
+    if(error instanceof ExerciseFormatError)return text
+    throw error
+  }
 }
 
 // Formatting is optional for a document. Keep verification strict for callers
@@ -426,6 +481,28 @@ export function formatReviewDocument(raw:string,ledger:LedgerEntry[]):string {
     if(!text)throw new ReviewRunError('空回顾','没有收到回顾正文。请重新生成，或在 AI 设置中切换对话模型。')
     return presentBlocks(text)
   }
+}
+
+// Validate only newly generated documents. Legacy drafts and previews remain readable.
+export function requireReviewKnowledge(markdown:string) {
+  let inKnowledge=false
+  let folded=false
+  for(const node of parser.parse(markdown).children){
+    if(node.type==='html'){
+      if(node.value.startsWith('<details>'))folded=true
+      if(node.value.includes('</details>'))folded=false
+      continue
+    }
+    if(folded)continue
+    if(node.type==='heading'){
+      if(node.depth<=2)inKnowledge=isKnowledgeHeading(node)
+      continue
+    }
+    if(!inKnowledge)continue
+    const text=visibleProse(node).trim()
+    if(/[\p{L}\p{N}]/u.test(text) && !text.match(questionPattern))return
+  }
+  throw new ReviewRunError('缺少核心知识正文','核心知识缺失或为空，已保留草稿。请重新生成。')
 }
 
 export function verifyReview(raw:string,ledger:LedgerEntry[]){

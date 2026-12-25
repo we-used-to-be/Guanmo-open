@@ -6,7 +6,7 @@ import {
 } from '../../src/services/dailyReview/runner'
 
 const options:ReviewBudgetOptions=Object.freeze({date:'2026-12-19',mode:'exam',length:'short',deep:true,extra:'保留公式和解释'})
-const sample='## 回忆\nQ1. 为什么？\n\n根据 [S1]。\n\n## 参考答案\nQ1. 依据所选材料。'
+const sample='## 回忆\nQ1. 为什么？\n\n## 核心知识\n根据 [S1]。\n\n## 参考答案\nQ1. 依据所选材料。'
 const fixture = (id:string,text='补读：选中的完整节。'):ReviewMaterial=>Object.freeze({id,title:'已选节',kind:'document',text})
 const originals = Object.freeze([
   Object.freeze({id:'original-user',sourceMessageId:'source-id-1',sessionId:'s',speaker:'user' as const,kind:'chat',title:'提问',text:'原始问题',createdAt:1}),

@@ -17,6 +17,20 @@ const body=[
   '## 参考答案','Q1. 代入公式。','$$\nS=\\frac{T_1}{T_2}\n$$','Q2. 两倍。',
 ].join('\n\n')
 
+it('folds bold typed labels and separates knowledge sentences around inline markup',()=>{
+  const sentence='在每个窗口内**逐元素乘加**，再按步长移动到下一个位置。'
+  const rule='数学卷积需要先旋转核 $180^\\circ$，再计算输出。'
+  const raw=['## 一、主动回忆（先作答）','**Q1.【简答】** 何时翻核？','## 二、核心知识','### 卷积',
+    sentence+rule+'每个窗口只计算一次，结果不能与未翻转的结果相加。','## 四、迁移应用','**Q2.【计算】** 如何计算？',
+    '## 参考答案','**Q1.** 数学卷积。','**Q2.** **步骤：** 逐项乘加。'].join('\n\n')
+  const text=formatReview(raw,[])
+  expect(text.match(/<details>/g)).toHaveLength(2)
+  expect(text.indexOf('数学卷积。')).toBeLessThan(text.indexOf('## 二'))
+  expect(text).toContain(sentence+'\n\n'+rule)
+  expect(text).toContain('**步骤：** 逐项乘加。')
+  expect(text).not.toContain('## 参考答案')
+})
+
 describe('review rendering and local source boundary',()=>{
   it('folds topic notes independently of numbered transfer questions',async()=>{
     const raw=['## 主动回忆','### 时间公式','$$\nt=nT\n$$','### 有哪些条件？','- 等周期','- 无停顿',

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { expect, it, vi } from 'vitest'
 import type { ReviewMaterial } from '@/services/dailyReview/collector'
 
@@ -29,6 +29,26 @@ vi.mock('@/services/fileSystem', () => ({openFile:async()=>null}))
 vi.mock('@/stores/editorStore', () => ({useEditorStore:Object.assign((fn:(s:{recentFiles:never[]})=>unknown)=>fn({recentFiles:[]}),{getState:()=>({})})}))
 vi.mock('@/services/dailyReview/draft', () => ({createDailyReviewDraft:()=>({tabId:'draft',finish:()=>{},update:()=>true})}))
 import { DailyReviewDialog } from '@/components/reading-artifacts/DailyReviewDialog'
+
+it('shows design sources on hover and keyboard focus without closing the review', async () => {
+  Object.defineProperty(HTMLDialogElement.prototype,'showModal',{configurable:true,value:function(this:HTMLDialogElement){this.open=true}})
+  render(<DailyReviewDialog onClose={()=>{}} />)
+  await screen.findByRole('checkbox',{name:'选用 匿名提问'})
+  const button=screen.getByRole('button',{name:'设计参考'})
+  expect(button).toHaveAttribute('aria-expanded','false')
+  fireEvent.mouseEnter(button)
+  for(const source of [/课堂测验元分析/,/一分钟反思/,/学习实践指南/]){
+    expect(screen.getByRole('link',{name:source})).toHaveAttribute('href',expect.stringMatching(/^https:/))
+  }
+  fireEvent.mouseLeave(button)
+  expect(button).toHaveAttribute('aria-expanded','false')
+  act(()=>button.focus())
+  const link=screen.getByRole('link',{name:/一分钟反思/})
+  act(()=>link.focus())
+  fireEvent.keyDown(link,{key:'Escape'})
+  expect(button).toHaveFocus()
+  expect(button).toHaveAttribute('aria-expanded','false')
+})
 
 it('selects and sends one linked question with its answer as a single item', async () => {
   fixture.run.mockClear()

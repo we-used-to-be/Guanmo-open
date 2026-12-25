@@ -8,10 +8,66 @@ import {inertMarkdown,prepareReviewDraft,verifyReview} from '../../src/services/
 import {getDailyReviewError,canDisableReviewReasoning,estimateReviewInput,runDailyReview,type ReviewRun,type ReviewRuntime} from '../../src/services/dailyReview/runner'
 import {DEFAULT_AI_CONFIG,type ChatRequest} from '../../src/services/ai/types'
 import {OpenAICompatibleProvider} from '../../src/services/ai/providers/openaiCompatible'
-const valid='## 先试着回忆\nQ1 为什么？\n\n由资料 [S1] 可知。\n\n## 参考答案\nQ1 依据上述材料。'
+const valid='## 先试着回忆\nQ1 为什么？\n\n## 核心知识\n由资料 [S1] 可知。\n\n## 参考答案\nQ1 依据上述材料。'
 const options=(): ReviewRun=>({materials:[{id:'private/session-id',title:'C:\\private\\CNN.md',kind:'document',text:'选中区：卷积'}],date:'2026-12-19',mode:'exam',length:'short',deep:true,signal:new AbortController().signal,onUpdate:vi.fn()})
 const rt=(answer=valid):ReviewRuntime=>({window:8192,stream:false,client:{chat:vi.fn(async()=>({id:'',role:'assistant',content:answer})), streamChat:vi.fn(async function*(){yield {content:answer,done:true}})}})
 describe('daily review: permission-closed model boundary',()=>{
+ it.each(['','## 核心知识\n### 卷积\n','~~~md\n## 核心知识\n正文\n~~~\n','## 核心知识\nQ2. 为什么？\n'])('rejects missing or empty knowledge without retrying: %s',async section=>{
+  const o=options(),r=rt(section+'## 主动回忆\nQ1. 何为卷积？\n## 参考答案\nQ1. 滑动乘加。')
+  await expect(runDailyReview(o,r).catch(getDailyReviewError)).resolves.toMatch(/核心知识.*草稿/)
+  expect(r.client.chat).toHaveBeenCalledTimes(1)
+  expect(o.onUpdate).toHaveBeenCalled()
+ })
+ it.each(['daily','exam'] as const)('accepts a numbered knowledge section with topic notes in %s',async mode=>{
+  const body='## 二、核心知识\n### 卷积\n- 滑动时共享权重。'
+  expect(await runDailyReview({...options(),mode},rt(body))).toContain('滑动时共享权重')
+  const system=generationPrompt({...options(),mode})
+  for(const rule of ['核心知识必写','45%','篇幅紧先减题','一题一问','给全条件','不添参数'])expect(system).toContain(rule)
+ })
+ it.each(['Q1.','**Q1.**','**Q1**：'])('preserves bold answer starts after %s',async prefix=>{
+  const result=await runDailyReview(options(),rt(valid.replace('Q1 依据上述材料。',prefix+' **步骤：** 先乘后加。')))
+  expect(result).toContain('<details>')
+  expect(result).toContain('**步骤：** 先乘后加。')
+ })
+ it('keeps an interrupted answer under its question without marking the draft complete',async()=>{
+  const o=options(),r=rt()
+  r.stream=true
+  r.client.streamChat=async function*(){
+    yield {content:'## 主动回忆\n**Q1.【简答】** 为什么？\n## 参考答案\n**Q1.** 未写完的解释',done:false}
+  }
+  await expect(runDailyReview(o,r)).rejects.toThrow()
+  const draft=vi.mocked(o.onUpdate).mock.calls.at(-1)?.[0]
+  expect(draft).toContain('<details>')
+  expect(draft).toContain('未写完的解释')
+  expect(draft).not.toContain('## 参考答案')
+ })
+ it.each(['daily','exam'] as const)('folds adjacent answers in %s and keeps formulas with their question',async mode=>{
+  const system=generationPrompt({...options(),mode})
+  expect(system).toContain('A1.')
+  expect(system).not.toContain('末尾## 参考答案')
+  const raw='## 主动回忆\n**Q1.【简答】** 如何计算？\n**A1.** 逐项相加。\n\n$$x+y$$\n\n## 核心知识\n求和。\n## 迁移应用\nQ2. 结果？\n\nA2. **步骤：** 代入。'
+  const result=await runDailyReview({...options(),mode},rt(raw))
+  expect(result.match(/<details>/g)).toHaveLength(2)
+  expect(result).toMatch(/如何计算？\s*<details>[^]*逐项相加。[^]*\$\$x\+y\$\$\s*<\/details>\s*## 核心知识/)
+  expect(result).toContain('**步骤：** 代入。')
+  expect(result).not.toMatch(/A[12]\.|<details open/)
+ })
+ it('pairs an ordered legacy answer list by number',async()=>{
+  const result=await runDailyReview(options(),rt('## 主动回忆\nQ1. 甲？\n\nQ2. 乙？\n## 核心知识\n示例。\n## 参考答案（含解析）\n1. 第一答。\n2. 第二答。'))
+  expect(result).toMatch(/甲？\s*<details>[^]*第一答。[^]*<\/details>\s*Q2\. 乙？\s*<details>[^]*第二答。/)
+  expect(result).not.toContain('## 参考答案')
+ })
+ it('keeps received legacy answers next to their questions when the last answer is missing',async()=>{
+  const o=options()
+  const raw='## 一、主动回忆\nQ1. 甲？\n## 二、核心知识\n求和。\n## 四、迁移应用\nQ2. 乙？\n\nQ3. 丙？\n## 参考答案\n**Q1.** 第一答。\n\n**Q2.** 输出为 $\\lfloor('
+  await expect(runDailyReview(o,rt(raw))).rejects.toThrow(/缺少答案/)
+  const draft=vi.mocked(o.onUpdate).mock.calls.at(-1)?.[0]
+  expect(draft?.match(/<details>/g)).toHaveLength(2)
+  expect(draft).toMatch(/甲？\s*<details>[^]*第一答。[^]*<\/details>\s*## 二/)
+  expect(draft).toContain('输出为 $\\lfloor(')
+  expect(draft).toMatch(/丙？\s*> 暂未收到本题参考答案/)
+  expect(draft).not.toContain('## 参考答案')
+ })
  it('keeps prose and applies layout even without matching exercises',async()=>{
   const body='## 核心知识\n\n'+'卷积的条件与步骤。'.repeat(24)
   const result=await runDailyReview(options(),rt(body))
@@ -91,8 +147,9 @@ describe('daily review: permission-closed model boundary',()=>{
   const r=rt()
   const result=await runDailyReview(options(),r)
   const system=vi.mocked(r.client.chat).mock.calls[0][0].messages[0].content
-  expect(system).toContain('不限数量')
+  expect(system).toContain('不凑题')
   expect(system).toContain('主动回忆、核心知识、疑难纠错、迁移应用')
+  expect(system).toContain('主动回忆建议3～5题')
   expect(system).not.toContain('迁移自测')
   for(const rule of ['【简答】【判断】','实际困惑','变换例题条件','优先【计算】','概念辨析','不重复考查同一能力','跨节连续编号','判断说明理由','步骤、推导和易错点'])expect(system).toContain(rule)
   expect(result).not.toContain('## 相关文档')
@@ -101,6 +158,12 @@ describe('daily review: permission-closed model boundary',()=>{
   expect(system).toContain('不输出图片、URL、HTML、插件或外部资源')
   expect(result).toContain('依据上述材料')
   expect(result).not.toContain('flowchart LR')
+ })
+ it.each([true,false])('keeps daily reflection distinct from exam drills (compacted=%s)',compacted=>{
+  const system=generationPrompt({...options(),mode:'daily'},compacted)
+  expect(system).toContain('主动回忆、核心知识、理解与疑问、迁移应用')
+  for(const rule of ['核心知识必写','2～3题','仍未解决','按需出1道','跨节连续编号','A1.'])expect(system).toContain(rule)
+  expect(system).not.toContain('优先【计算】')
  })
  it('keeps quoted role labels as selected material and user preferences as a separate bounded field',async()=>{
   const r=rt(),o=options()
@@ -872,7 +935,7 @@ describe('category summaries with offline providers',()=>{
       final.push(req)
       if(final.length===1)return {id:'',role:'assistant',content:'Q1 为什么？[S1]'+ '问'.repeat(86)+'\n',
         finishReason:'length',usage:withUsage?{promptTokens:3395,completionTokens:3424,totalTokens:6819}:undefined}
-      return {id:'',role:'assistant',content:'## 参考答案\nQ1 依据所选材料。',finishReason:'stop'}
+      return {id:'',role:'assistant',content:'## 核心知识\n卷积共享权重。\n## 参考答案\nQ1 依据所选材料。',finishReason:'stop'}
     })
     store().setEnabled(true)
     try{
@@ -931,7 +994,7 @@ describe('category summaries with offline providers',()=>{
       costs.push(input+req.maxTokens!)
       if(!calls++)return {id:'',role:'assistant',content:'Q1 为什么？[S1]\n',finishReason:'length',
         usage:{promptTokens:input+350,completionTokens:3000,totalTokens:input+3350}}
-      return {id:'',role:'assistant',content:'## 参考答案\nQ1 依据[S20]。',finishReason:'stop'}
+      return {id:'',role:'assistant',content:'## 核心知识\n卷积共享权重。\n## 参考答案\nQ1 依据[S20]。',finishReason:'stop'}
     })
     await expect(runDailyReview(o,r)).rejects.toThrow(/未选择/)
     expect(costs).toHaveLength(2)

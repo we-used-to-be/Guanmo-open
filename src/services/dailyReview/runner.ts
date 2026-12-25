@@ -10,7 +10,7 @@ import {freezeMaterials,splitEvidence,size,type ReviewMaterial,type Evidence} fr
 import {compactedLimit,lowCompressionGain,promptCredit,summaryCredit,aggregate,categoryOf,groupLedger,nextReduction,planGroups,sourceIds,summaryInput,type SummaryNode} from './compression'
 import {summaryPrompt,generationPrompt,type ReviewOptions} from './prompt'
 import {copyReviewDocument,documentLinks} from './documentLinks'
-import {prepareReviewDraft,formatReviewDocument} from './output'
+import {prepareReviewDraft,layoutReviewDraft,formatReviewDocument,requireReviewKnowledge} from './output'
 
 export type {ReviewMaterial} from './context'
 export type ReviewBudgetOptions = ReviewOptions & {deep:boolean}
@@ -187,7 +187,13 @@ async function executeDailyReview(o:ReviewRun, runtime?:ReviewRuntime):Promise<s
   let stage='preflight'
   let success=false
   let successfulRequestMs=0,failedRequestMs=0
-  const write=(s:string)=>{check(o.signal);const text=prepareReviewDraft(s,ledger);if(text.trim())o.onUpdate(headline(o.date)+text)}
+  const write=(s:string)=>{
+    check(o.signal)
+    const text=prepareReviewDraft(s,ledger)
+    if(text.trim()){
+      o.onUpdate(headline(o.date)+layoutReviewDraft(text,ledger))
+    }
+  }
   const status=(s:string)=>{check(o.signal);o.onStatus?.(s)}
   const credits=new WeakMap<Evidence,number>()
   const requestCredits=new WeakMap<ModelMessage[],number>()
@@ -601,7 +607,9 @@ async function executeDailyReview(o:ReviewRun, runtime?:ReviewRuntime):Promise<s
     stage='verify'
     check(o.signal)
     const links=documentLinks(o.materials)
-    const result=headline(o.date)+formatReviewDocument(body,ledger)+(links?'\n\n## 相关文档'+links:'')
+    const document=formatReviewDocument(body,ledger)
+    requireReviewKnowledge(document)
+    const result=headline(o.date)+document+(links?'\n\n## 相关文档'+links:'')
     o.onUpdate(result)
     return result
   }

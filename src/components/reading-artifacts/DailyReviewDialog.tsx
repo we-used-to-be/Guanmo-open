@@ -1,7 +1,7 @@
 import './dailyReview.css'
 import type { AiConfig } from '@/services/ai/types'
 import { motion, useReducedMotion } from 'motion/react'
-import { History, X } from 'lucide-react'
+import { BookOpen, History, X } from 'lucide-react'
 import { useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 import { ReviewMaterialItem } from './ReviewMaterialItem'
@@ -126,6 +126,51 @@ function MaterialPreview({ text, limit }: { text: string; limit: number }) {
     <pre className={snippetClass}>{full ? text : `${text.slice(0, limit)}…`}</pre>
     <button className={buttonClass} type="button" onClick={() => setFull(value => !value)}>{full ? '收起全文' : '查看全文以核对'}</button>
   </>
+}
+
+const designReferences = [
+  ['主动回忆与反馈', 'Yang 等（2021） · 课堂测验元分析', 'https://pubmed.ncbi.nlm.nih.gov/33683913/'],
+  ['理解变化与未解疑问', '普渡大学 · 一分钟反思', 'https://www.purdue.edu/activelearning/Need%20Help/ALCOP%20-%20Minute%20Paper%20Handout.pdf'],
+  ['间隔复习与深入解释', '美国教育科学研究院 · 学习实践指南', 'https://ies.ed.gov/ncee/WWC/Docs/PracticeGuide/20072004.pdf'],
+] as const
+
+function DesignReferences() {
+  const [open, setOpen] = useState(false)
+  const trigger = useRef<HTMLButtonElement>(null)
+  return (
+    <div className="relative ml-auto" onMouseEnter={() => setOpen(true)}
+      onMouseLeave={event => {
+        if (!event.currentTarget.contains(document.activeElement)) setOpen(false)
+      }}
+      onBlur={event => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false)
+      }}
+      onKeyDown={event => {
+        if (open && event.key === 'Escape') {
+          event.preventDefault()
+          event.stopPropagation()
+          trigger.current?.focus()
+          setOpen(false)
+        }
+      }}>
+      <button ref={trigger} type="button" aria-expanded={open} aria-controls="gm-review-references"
+        className="inline-flex h-8 items-center gap-1 rounded-md px-2 text-caption text-gm-text-secondary hover:bg-gm-surface-hover"
+        onFocus={() => setOpen(true)} onClick={() => setOpen(true)}>
+        <BookOpen size={15} aria-hidden="true" />设计参考
+      </button>
+      <div hidden={!open} id="gm-review-references" className="absolute right-0 top-full z-50 w-[min(300px,calc(100vw-112px))] pt-1">
+        <div className="max-h-[60dvh] overflow-auto rounded-xl border border-gm-border bg-gm-surface p-2 text-caption shadow-lg">
+          {designReferences.map(([topic, source, href]) => (
+            <a key={href} href={href} target="_blank" rel="noopener noreferrer"
+              className="block rounded-md p-2 text-gm-text hover:bg-gm-surface-hover">
+              <span className="block font-medium">{topic}</span>
+              <span className="text-gm-primary underline underline-offset-2">{source}</span>
+            </a>
+          ))}
+        </div>
+      </div>
+    </div>
+  )
 }
 
 export function DailyReviewDialog({ onClose }: { onClose: () => void }) {
@@ -646,7 +691,7 @@ export function DailyReviewDialog({ onClose }: { onClose: () => void }) {
     } catch (cause) {
       if (!mounted.current) return
       if (controller.signal.aborted) setStatus(draft ? '已停止，保留已生成的草稿。' : '已停止，尚未生成草稿。')
-      else if (draft) setStatus('已生成草稿，可在新标签页查看和补充。')
+      else if (draft) setStatus('回顾未完成，已保留收到的草稿。')
       else {
         setError(getDailyReviewError(cause))
         setStatus('')
@@ -671,9 +716,10 @@ export function DailyReviewDialog({ onClose }: { onClose: () => void }) {
       <div className="gm-daily-review-shell flex flex-col overflow-hidden" style={{ height: 'min(640px, calc(100dvh - 28px))' }}>
         <header className="flex shrink-0 items-center justify-between gap-3 border-b border-gm-border-subtle pb-3" style={modalInset}>
           <h2 className="flex items-center gap-2 font-semibold" style={{ fontSize: 20, lineHeight: 1.3 }} id="gm-daily-review-title"><History size={20} className="text-gm-primary" aria-hidden="true" />今日回顾</h2>
-          <button className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-gm-text-secondary hover:bg-gm-surface-hover" type="button" aria-label="关闭今日回顾" onClick={closeReview}>
+          <button className="order-last inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-gm-text-secondary hover:bg-gm-surface-hover" type="button" aria-label="关闭今日回顾" onClick={closeReview}>
             <X size={17} aria-hidden="true" />
           </button>
+          <DesignReferences />
         </header>
         <div className="relative min-h-0 flex-1">
           <div ref={node => { if (node) node.inert = running || finishing }} className="gm-daily-review-scroll h-full overflow-y-auto text-caption md:flex md:overflow-hidden">
