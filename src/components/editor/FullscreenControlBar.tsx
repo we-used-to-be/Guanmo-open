@@ -7,6 +7,7 @@ import { useEditorStore, type Tab } from '@/stores/editorStore'
 import { useAppStore } from '@/stores/appStore'
 import { FULLSCREEN_CONTENT_PADDING_PERCENT, useSettingsStore, type ThemeId } from '@/stores/settingsStore'
 import { createAppearanceRegistry, type ThemeDefinition } from '@/services/appearance/appearanceRegistry'
+import { setThemeWithFade } from '@/services/appearance/quickThemeFade'
 import { addFileContextTag, summarizeFileWithAi } from '@/services/aiContext'
 import { addKnowledgeDocument, isKnowledgeDocumentIndexed } from '@/services/rag/knowledgeBase'
 import { isMarkdownPath } from '@/services/rag/indexer'
@@ -508,10 +509,6 @@ export function FullscreenControlBar({
     action()
   }, [onCloseFileDrawer])
 
-  const selectFullscreenTheme = useCallback((nextTheme: ThemeId) => {
-    updateAppearanceSettings({ themeId: nextTheme })
-  }, [updateAppearanceSettings])
-
   const copyFullscreenBackgroundPrompt = useCallback(async () => {
     try {
       await navigator.clipboard.writeText(FULLSCREEN_BACKGROUND_IMAGE_PROMPT)
@@ -851,7 +848,7 @@ export function FullscreenControlBar({
             <FullscreenThemeSegmented
               value={themeId}
               themes={fullscreenThemes}
-              onChange={selectFullscreenTheme}
+              onChange={setThemeWithFade}
             />
           </FullscreenOptionPanel>
         )}

@@ -3,28 +3,28 @@
    Tauri 的 CSP 资产改写会给内联样式注入 nonce，nonce 的存在会使 CSP 忽略
    'unsafe-inline'，导致 CodeMirror 等运行时动态创建的 <style> 全部被拦截。 */
 :root {
-  --gmss-canvas: #f8f4e8;
-  --gmss-surface: #f7f3df;
+  --gmss-canvas: #f2eee5;
+  --gmss-surface: #faf7f0;
   --gmss-border: #f0ece2;
-  --gmss-text: #794f27;
-  --gmss-placeholder: rgba(121, 79, 39, 0.08);
-  --gmss-placeholder-strong: rgba(121, 79, 39, 0.12);
+  --gmss-text: #393630;
+  --gmss-placeholder: rgba(57, 54, 48, 0.08);
+  --gmss-placeholder-strong: rgba(57, 54, 48, 0.12);
 }
 :root[data-theme-id='light'] {
-  --gmss-canvas: #ffffff;
-  --gmss-surface: #ffffff;
-  --gmss-border: #f1f3f5;
-  --gmss-text: #1f2937;
-  --gmss-placeholder: rgba(31, 41, 55, 0.06);
-  --gmss-placeholder-strong: rgba(31, 41, 55, 0.1);
+  --gmss-canvas: #fcfcfb;
+  --gmss-surface: #f4f5f6;
+  --gmss-border: #eceef0;
+  --gmss-text: #292c31;
+  --gmss-placeholder: rgba(41, 44, 49, 0.06);
+  --gmss-placeholder-strong: rgba(41, 44, 49, 0.1);
 }
 :root[data-theme-id='dark'] {
-  --gmss-canvas: #15130f;
-  --gmss-surface: #1d1a15;
-  --gmss-border: #2d271f;
-  --gmss-text: #eee4d2;
-  --gmss-placeholder: rgba(224, 190, 132, 0.1);
-  --gmss-placeholder-strong: rgba(224, 190, 132, 0.16);
+  --gmss-canvas: #1c1b19;
+  --gmss-surface: #242320;
+  --gmss-border: #33312e;
+  --gmss-text: #e3dfd7;
+  --gmss-placeholder: rgba(227, 223, 215, 0.1);
+  --gmss-placeholder-strong: rgba(227, 223, 215, 0.16);
 }
 :root[data-theme-id='paper'] {
   --gmss-canvas: #f1eadc;

@@ -12,10 +12,15 @@ const TYPE_STYLES: Record<ToastItem['type'], string> = {
 function ToastCard({ toast, reducedMotion }: { toast: ToastItem; reducedMotion: boolean }) {
   const isPresent = useIsPresent()
   const cardRef = useRef<HTMLDivElement>(null)
-  const removeToast = useToastStore((s) => s.removeToast)
-  const pauseToast = useToastStore((s) => s.pauseToast)
-  const resumeToast = useToastStore((s) => s.resumeToast)
-
+  // Hover and keyboard focus independently pause the same timer.
+  const pauseReasons=useRef(0)
+  const { removeToast, pauseToast, resumeToast } = useToastStore.getState()
+  const setPause=(reason:number, active:boolean)=>{
+    const prev=pauseReasons.current
+    const next=active ? prev|reason : prev&~reason
+    pauseReasons.current=next
+    if(!prev!==!next)(next?pauseToast:resumeToast)(toast.id)
+  }
   useLayoutEffect(() => {
     if (cardRef.current) cardRef.current.inert = !isPresent
   }, [isPresent])
@@ -28,8 +33,13 @@ function ToastCard({ toast, reducedMotion }: { toast: ToastItem; reducedMotion: 
       animate={{ x: 0, opacity: 1 }}
       exit={{ x: reducedMotion ? 0 : 24, opacity: 0 }}
       transition={reducedMotion ? { duration: 0 } : { duration: 0.18, ease: [0.23, 1, 0.32, 1] }}
-      onMouseEnter={() => pauseToast(toast.id)}
-      onMouseLeave={() => resumeToast(toast.id)}
+      onMouseEnter={()=>setPause(1,true)}
+      onMouseLeave={()=>setPause(1,false)}
+      onFocusCapture={()=>setPause(2,true)}
+      onBlurCapture={event=>{
+        if(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))return
+        setPause(2,false)
+      }}
       aria-hidden={!isPresent}
       className={`flex items-stretch gap-3 px-4 py-3 min-w-[240px] max-w-[380px] bg-gm-surface/95 border border-gm-border rounded-xl shadow-[0_8px_24px_0_rgba(61,52,40,0.14)] backdrop-blur-sm ${isPresent ? 'pointer-events-auto' : 'pointer-events-none'}`}
     >
@@ -45,8 +55,8 @@ function ToastCard({ toast, reducedMotion }: { toast: ToastItem; reducedMotion: 
                 type="button"
                 className={`rounded-lg px-2.5 py-1 text-caption font-bold transition-colors ${
                   action.primary
-                    ? 'bg-gm-primary text-white hover:bg-gm-primary-hover'
-                    : 'border border-gm-border text-gm-text-secondary hover:border-gm-primary/40 hover:text-gm-primary'
+                    ? 'gm-primary-action'
+                    : 'border border-gm-border text-gm-text-secondary hover:bg-gm-surface-hover active:bg-gm-surface-overlay'
                 }`}
                 onClick={() => {
                   removeToast(toast.id)
@@ -83,6 +93,9 @@ export function ToastContainer() {
 
   return (
     <div className="fixed top-20 right-4 z-[1100] flex flex-col gap-2 pointer-events-none">
+      <div className="sr-only" role="status" aria-atomic="false" aria-relevant="additions">
+        {toasts.map(toast=><div key={toast.id}>{[toast.type,toast.title,toast.message].filter(Boolean).join(': ')}</div>)}
+      </div>
       <AnimatePresence initial={false}>
         {toasts.map((toast) => (
           <ToastCard key={toast.id} toast={toast} reducedMotion={reducedMotion} />

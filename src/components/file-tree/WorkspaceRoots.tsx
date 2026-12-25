@@ -1,3 +1,4 @@
+import { modalExitDelay, useModalFocus } from '@/hooks/useModalFocus'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { createPortal } from 'react-dom'
@@ -118,27 +119,35 @@ export function WorkspaceRoots({ onOpenFile }: WorkspaceRootsProps) {
   const [searchPanelHeight, setSearchPanelHeight] = useState<number | null>(null)
   const [relocation, setRelocation] = useState<{ id: string; oldPath: string; newPath: string; files: WorkspaceRelinkFile[]; selected: string[]; busy: boolean; committing?: boolean; rootReplaced: boolean; error?: string } | null>(null)
   const relocationSequence = useRef(0)
+  const relocationDialogRef = useRef<HTMLDivElement>(null)
+  const relocationTimer = useRef<number>()
+  const [relocationClosing, setRelocationClosing] = useState(false)
+  const closeRelocation = useCallback((force = false) => {
+    if ((!force && relocation?.committing) || relocationTimer.current !== undefined) return
+    relocationSequence.current += 1
+    const finish = () => {
+      relocationTimer.current = undefined
+      setRelocation(null)
+      setRelocationClosing(false)
+    }
+    const delay = modalExitDelay()
+    if (!delay) { finish(); return }
+    setRelocationClosing(true)
+    relocationTimer.current = window.setTimeout(finish, delay)
+  }, [relocation?.committing])
+  useModalFocus(Boolean(relocation), relocationDialogRef, () => closeRelocation(), relocationClosing)
   const confirmingRelocation = useRef(false)
   const panelRef = useRef<HTMLDivElement>(null)
   const reducedMotion = useReducedMotion() ?? false
   const browserFileSystem = getRuntimeCapabilities().browserFileSystem
 
-  useEffect(() => () => { relocationSequence.current += 1 }, [])
+  useEffect(() => () => { relocationSequence.current += 1; window.clearTimeout(relocationTimer.current) }, [])
   useEffect(() => {
     if (!isTauri() || databaseStatus !== 'ready') return
     void import('@/services/workspaceRelinkCheckpoint').then(({ restoreWorkspaceRelinkCheckpoints }) =>
       restoreWorkspaceRelinkCheckpoints(),
     ).catch((error: unknown) => console.warn('[Workspace] Could not restore relocation:', error))
   }, [databaseStatus])
-  useEffect(() => {
-    if (!relocation) return
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !relocation.committing) { event.preventDefault(); relocationSequence.current += 1; setRelocation(null) }
-    }
-    document.addEventListener('keydown', onKey, true)
-    return () => document.removeEventListener('keydown', onKey, true)
-  }, [relocation])
-
   useEffect(() => {
     const timer = window.setTimeout(() => setDebouncedQuery(searchQuery), 250)
     return () => window.clearTimeout(timer)
@@ -295,7 +304,7 @@ export function WorkspaceRoots({ onOpenFile }: WorkspaceRootsProps) {
         await checkpoint.saveWorkspaceRelinkCheckpoint(id, { oldPath, newPath, pending: false })
         useAppStore.getState().setWorkspaceRelinkRecovery(id, null)
       }
-      setRelocation(null)
+      closeRelocation(true)
       toast.success(complete ? '工作区位置已更新' : '工作区已更新，未恢复的成果可继续核对')
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
@@ -304,7 +313,7 @@ export function WorkspaceRoots({ onOpenFile }: WorkspaceRootsProps) {
     } finally {
       confirmingRelocation.current = false
     }
-  }, [relocation])
+  }, [relocation, closeRelocation])
 
   const recheckRelocation = useCallback(async () => {
     if (!relocation || relocation.busy) return
@@ -566,12 +575,12 @@ export function WorkspaceRoots({ onOpenFile }: WorkspaceRootsProps) {
           </motion.div>
         )}
       </AnimatePresence>
-      {relocation && createPortal(<div className="gm-settings-mask gm-ai-shortcut-dialog-mask fixed inset-0 z-[1100] flex items-center justify-center p-4" onMouseDown={(event) => { if (event.target === event.currentTarget && !relocation.committing) { relocationSequence.current += 1; setRelocation(null) } }}>
-        <div className="gm-settings-modal gm-ai-shortcut-dialog-panel w-full max-w-[560px]">
-          <div role="dialog" aria-modal="true" aria-labelledby="workspace-relocation-title" className="flex max-h-[calc(100dvh-32px)] flex-col overflow-hidden">
+      {relocation && createPortal(<div data-closing={relocationClosing || undefined} className="gm-settings-mask gm-ai-shortcut-dialog-mask gm-modal-scrim fixed inset-0 z-[1100] flex items-center justify-center p-4" onMouseDown={(event) => { if (event.target === event.currentTarget) closeRelocation() }}>
+        <div className="gm-settings-modal gm-ai-shortcut-dialog-panel gm-modal-panel w-full max-w-[560px]">
+          <div ref={relocationDialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="workspace-relocation-title" className="flex max-h-[calc(100dvh-32px)] flex-col overflow-hidden">
             <header className="flex shrink-0 items-center justify-between border-b border-gm-border-subtle pb-3">
               <h3 id="workspace-relocation-title" className="text-heading font-bold text-gm-text">重新定位工作区</h3>
-              <button type="button" aria-label="关闭工作区迁移" className="rounded-lg px-2 py-1 text-caption text-gm-text-secondary hover:bg-gm-surface-hover disabled:opacity-50" disabled={relocation.committing} onClick={() => { relocationSequence.current += 1; setRelocation(null) }}>关闭</button>
+              <button type="button" aria-label="关闭工作区迁移" className="rounded-lg px-2 py-1 text-caption text-gm-text-secondary hover:bg-gm-surface-hover disabled:opacity-50" disabled={relocation.committing} onClick={() => closeRelocation()}>关闭</button>
             </header>
             <div className="-mx-4 min-h-0 space-y-3 overflow-y-auto px-4 py-4 text-caption">
               <div className="space-y-1 rounded-lg border border-gm-border-subtle bg-gm-canvas p-3 text-gm-text-secondary">
@@ -600,7 +609,7 @@ export function WorkspaceRoots({ onOpenFile }: WorkspaceRootsProps) {
               {relocation.error && <p role="alert" className="text-gm-error">{relocation.error}</p>}
             </div>
             <footer className="flex shrink-0 justify-end gap-2 border-t border-gm-border-subtle pt-3">
-              <Button type="default" size="small" disabled={relocation.committing} onClick={() => { relocationSequence.current += 1; setRelocation(null) }}>取消</Button>
+              <Button type="default" size="small" disabled={relocation.committing} onClick={() => closeRelocation()}>取消</Button>
               {relocation.error && <Button type="default" size="small" disabled={relocation.busy} onClick={() => void recheckRelocation()}>重新核对</Button>}
               <Button type="primary" size="small" disabled={relocation.busy || Boolean(relocation.error) || (relocation.rootReplaced && !relocation.files.some((file) => canRecoverFile(file) && relocation.selected.includes(file.relativePath)))} onClick={() => void confirmRelocation()}>{relocation.rootReplaced ? '重试关联' : '确认迁移'}</Button>
             </footer>

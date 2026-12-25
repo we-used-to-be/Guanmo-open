@@ -93,9 +93,10 @@ describe('KnowledgeBaseManager', () => {
       fireEvent.click(screen.getByRole('button', { name: '关闭知识库管理' }))
       expect(modal.getAttribute('data-closing')).toBe('true')
 
-      act(() => {
-        vi.advanceTimersByTime(160)
-      })
+      act(() => vi.advanceTimersByTime(199))
+      expect(onClose).not.toHaveBeenCalled()
+      expect(modal.getAttribute('data-closing')).toBe('true')
+      act(() => vi.advanceTimersByTime(1))
 
       expect(onClose).toHaveBeenCalledTimes(1)
       expect(modal.hasAttribute('data-closing')).toBe(false)

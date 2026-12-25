@@ -1,3 +1,4 @@
+import { useModalFocus } from '@/hooks/useModalFocus'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Button } from 'animal-island-ui'
 import { ThemePicker } from './ThemePicker'
@@ -121,6 +122,7 @@ export function ThemeManager() {
   const previewingRef = useRef(false)
   const previewBaseThemeIdRef = useRef<string | null>(null)
   const closeTimerRef = useRef<number>()
+  const dialogRef = useRef<HTMLDivElement>(null)
   const hasEmptySlot = appearance.themeSlots.some((slot) => slot === null)
 
   useEffect(() => () => {
@@ -150,8 +152,10 @@ export function ThemeManager() {
       return
     }
     setClosing(true)
-    closeTimerRef.current = window.setTimeout(finishClose, 160)
+    closeTimerRef.current = window.setTimeout(finishClose, 200)
   }
+
+  useModalFocus(Boolean(dialog), dialogRef, closeDialog, closing)
 
   const copyPrompt = async () => {
     try {
@@ -298,9 +302,9 @@ export function ThemeManager() {
         onRemove={(theme) => { setPendingDelete(theme); setDialog('delete') }}
       />
       {dialog === 'add' && (
-        <div className={`gm-settings-mask gm-ai-shortcut-dialog-mask fixed inset-0 z-[1100] flex items-center justify-center p-4 ${closing ? 'is-closing pointer-events-none' : ''}`} onMouseDown={(event) => { if (event.target === event.currentTarget) closeDialog() }}>
-          <div className={`gm-settings-modal gm-ai-shortcut-dialog-panel w-full max-w-[560px] ${closing ? 'is-closing' : ''}`}>
-            <div role="dialog" aria-modal="true" aria-labelledby="theme-import-title" className="max-h-[calc(100vh-32px)] overflow-y-auto">
+        <div className={`gm-settings-mask gm-ai-shortcut-dialog-mask gm-modal-scrim fixed inset-0 z-[1100] flex items-center justify-center p-4 ${closing ? 'is-closing' : ''}`} onMouseDown={(event) => { if (event.target === event.currentTarget) closeDialog() }}>
+          <div className={`gm-settings-modal gm-ai-shortcut-dialog-panel gm-modal-panel w-full max-w-[560px] ${closing ? 'is-closing' : ''}`}>
+            <div ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="theme-import-title" className="max-h-[calc(100vh-32px)] overflow-y-auto">
               <div className="flex items-center justify-between border-b border-gm-border-subtle pb-3">
                 <div>
                   <h2 id="theme-import-title" className="text-heading font-bold text-gm-text">导入主题</h2>
@@ -339,9 +343,9 @@ export function ThemeManager() {
       )}
 
       {dialog === 'edit' && editingTheme && (
-        <div className={`gm-settings-mask gm-ai-shortcut-dialog-mask fixed inset-0 z-[1100] flex items-center justify-center p-4 ${closing ? 'is-closing pointer-events-none' : ''}`} onMouseDown={(event) => { if (event.target === event.currentTarget) closeDialog() }}>
-          <div className={`gm-settings-modal gm-ai-shortcut-dialog-panel w-full max-w-[760px] ${closing ? 'is-closing' : ''}`}>
-            <div role="dialog" aria-modal="true" aria-labelledby="theme-edit-title" className="max-h-[calc(100vh-32px)] overflow-y-auto">
+        <div className={`gm-settings-mask gm-ai-shortcut-dialog-mask gm-modal-scrim fixed inset-0 z-[1100] flex items-center justify-center p-4 ${closing ? 'is-closing' : ''}`} onMouseDown={(event) => { if (event.target === event.currentTarget) closeDialog() }}>
+          <div className={`gm-settings-modal gm-ai-shortcut-dialog-panel gm-modal-panel w-full max-w-[760px] ${closing ? 'is-closing' : ''}`}>
+            <div ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="theme-edit-title" className="max-h-[calc(100vh-32px)] overflow-y-auto">
               <div className="flex items-center justify-between border-b border-gm-border-subtle pb-3">
                 <div>
                   <h2 id="theme-edit-title" className="text-heading font-bold text-gm-text">编辑主题</h2>
@@ -386,9 +390,9 @@ export function ThemeManager() {
       )}
 
       {dialog === 'delete' && pendingDelete && (
-        <div className={`gm-settings-mask gm-ai-shortcut-dialog-mask fixed inset-0 z-[1100] flex items-center justify-center p-4 ${closing ? 'is-closing pointer-events-none' : ''}`} onMouseDown={(event) => { if (event.target === event.currentTarget) closeDialog() }}>
-          <div className={`gm-settings-modal gm-ai-shortcut-dialog-panel w-full max-w-[560px] ${closing ? 'is-closing' : ''}`}>
-            <div role="dialog" aria-modal="true" aria-labelledby="theme-delete-title" className="max-h-[calc(100vh-32px)] overflow-y-auto">
+        <div className={`gm-settings-mask gm-ai-shortcut-dialog-mask gm-modal-scrim fixed inset-0 z-[1100] flex items-center justify-center p-4 ${closing ? 'is-closing' : ''}`} onMouseDown={(event) => { if (event.target === event.currentTarget) closeDialog() }}>
+          <div className={`gm-settings-modal gm-ai-shortcut-dialog-panel gm-modal-panel w-full max-w-[560px] ${closing ? 'is-closing' : ''}`}>
+            <div ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="theme-delete-title" className="max-h-[calc(100vh-32px)] overflow-y-auto">
               <div className="flex items-center justify-between border-b border-gm-border-subtle pb-3">
                 <h2 id="theme-delete-title" className="text-heading font-bold text-gm-text">删除主题</h2>
                 <button

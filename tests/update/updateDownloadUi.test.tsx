@@ -20,6 +20,29 @@ describe('更新详情', () => {
     expect(screen.queryByRole('button',{name:/下载/})).not.toBeInTheDocument()
     expect(api.invoke).not.toHaveBeenCalled()
   })
+  it('退场中切换版本不被旧计时器关闭或锁死', () => {
+    vi.useFakeTimers()
+    try {
+      const first=release('current','1.14.0'), next=release('current','1.14.1')
+      useUpdateStore.getState().showDetails(first)
+      render(<UpdateDetailsModal/>)
+      const retiring = screen.getByRole('dialog')
+      fireEvent.click(screen.getByRole('button',{name:'关闭更新详情'}))
+      expect(retiring.parentElement).toHaveAttribute('data-closing','true')
+      expect(retiring).toHaveAttribute('inert')
+      expect(retiring).toHaveAttribute('aria-hidden','true')
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+      expect(retiring).toBeInTheDocument()
+      // A store update may replace the release while the visual shell is retiring.
+      act(() => useUpdateStore.getState().showDetails(next))
+      expect(screen.getByRole('dialog').parentElement).not.toHaveAttribute('data-closing')
+      act(() => vi.advanceTimersByTime(200))
+      expect(useUpdateStore.getState().selectedRelease).toBe(next)
+      fireEvent.click(screen.getByRole('button',{name:'关闭更新详情'}))
+      act(() => vi.advanceTimersByTime(200))
+      expect(useUpdateStore.getState().selectedRelease).toBeNull()
+    } finally { vi.useRealTimers() }
+  })
   it('一次下载在关闭与重新展开后保留，完成不自动安装', async () => {
     let resolve: () => void = () => {}
     const target = release('update','1.14.1')

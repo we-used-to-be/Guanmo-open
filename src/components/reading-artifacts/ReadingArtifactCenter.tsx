@@ -1,3 +1,4 @@
+import { useModalFocus } from '@/hooks/useModalFocus'
 import { ArtifactFilterMenu } from './ArtifactFilterMenu'
 import { ArrowRight, Check, ChevronDown, ChevronLeft, ChevronRight, CircleMinus, ExternalLink, Files, FileText, Filter, FolderOpen, Link2, X } from 'lucide-react'
 import { Button } from 'animal-island-ui'
@@ -243,7 +244,7 @@ export function ReadingArtifactCenter({
   const relinkSequence = useRef(0)
   const relinkSearchController = useRef<AbortController | null>(null)
   const relinkCloseTimer = useRef<number | null>(null)
-  const relinkReturnFocus = useRef<HTMLElement | null>(null)
+  const relinkDialogRef = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (!active) { relinkSequence.current += 1; relinkSearchController.current?.abort(); relinkSearchController.current = null; setRelink(null); setRelinkClosing(false) }
     return () => {
@@ -679,7 +680,6 @@ export function ReadingArtifactCenter({
     relinkSequence.current += 1
     if (relinkCloseTimer.current !== null) window.clearTimeout(relinkCloseTimer.current)
     relinkCloseTimer.current = null
-    relinkReturnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
     setRelinkClosing(false)
     setRelink({ item, ref, location, searchRootId: ref.workspaceId, busy: false })
   }, [workspaceRoots])
@@ -692,10 +692,9 @@ export function ReadingArtifactCenter({
       setRelink(null)
       setRelinkClosing(false)
       relinkCloseTimer.current = null
-      if (relinkReturnFocus.current?.isConnected) relinkReturnFocus.current.focus()
     }
     if (reducedMotion) finish()
-    else { setRelinkClosing(true); relinkCloseTimer.current = window.setTimeout(finish, 160) }
+    else { setRelinkClosing(true); relinkCloseTimer.current = window.setTimeout(finish, 200) }
   }, [reducedMotion])
   const searchRelink = useCallback(async () => {
     if (!relink || relink.busy || !relink.ref.contentHash || !/^[a-f\d]{64}$/i.test(relink.ref.contentHash)) return
@@ -740,20 +739,9 @@ export function ReadingArtifactCenter({
       if (sequence === relinkSequence.current) setRelink((current) => current ? { ...current, busy: false, error: error instanceof Error ? error.message : String(error) } : current)
     }
   }, [relink, workspaceRoots])
-  useEffect(() => {
-    if (!relink) return
-    const previousOverflow = document.body.style.overflow
-    const handleEscape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !relink.busy && !relinkClosing) {
-        event.preventDefault()
-        event.stopPropagation()
-        closeRelink()
-      }
-    }
-    document.body.style.overflow = 'hidden'
-    document.addEventListener('keydown', handleEscape, true)
-    return () => { document.body.style.overflow = previousOverflow; document.removeEventListener('keydown', handleEscape, true) }
-  }, [closeRelink, relink, relinkClosing])
+  useModalFocus(Boolean(relink), relinkDialogRef, () => {
+    if (!relink?.busy && !relinkClosing) closeRelink()
+  }, relinkClosing)
   const chooseRelink = useCallback(async () => {
     if (!relink?.ref.filePath || relink.busy) return
     const request = ++relinkSequence.current
@@ -1001,9 +989,9 @@ export function ReadingArtifactCenter({
             <button type="button" disabled={documentsLoading} onClick={() => void loadDocuments(true)} className="mt-3 w-full rounded-md border border-gm-border py-2 text-caption text-gm-text-secondary hover:bg-gm-surface-hover disabled:opacity-50">{documentsLoading ? '加载中…' : '加载更多'}</button>
           )}
       </div>
-      {relink && createPortal(<div className={`gm-settings-mask gm-ai-shortcut-dialog-mask fixed inset-0 z-[1100] flex items-center justify-center p-4 ${relinkClosing ? 'is-closing pointer-events-none' : ''}`} onMouseDown={(event) => { if (event.target === event.currentTarget && !relink.busy && !relinkClosing) closeRelink() }}>
-        <div className={`gm-settings-modal gm-ai-shortcut-dialog-panel w-full max-w-[560px] ${relinkClosing ? 'is-closing' : ''}`}>
-          <div role="dialog" aria-modal="true" aria-labelledby="reading-relink-title" className="flex max-h-[calc(100dvh-64px)] flex-col overflow-hidden">
+      {relink && createPortal(<div className={`gm-settings-mask gm-ai-shortcut-dialog-mask gm-modal-scrim fixed inset-0 z-[1100] flex items-center justify-center p-4 ${relinkClosing ? 'is-closing' : ''}`} onMouseDown={(event) => { if (event.target === event.currentTarget && !relink.busy && !relinkClosing) closeRelink() }}>
+        <div className={`gm-settings-modal gm-ai-shortcut-dialog-panel gm-modal-panel w-full max-w-[560px] ${relinkClosing ? 'is-closing' : ''}`}>
+          <div ref={relinkDialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="reading-relink-title" className="flex max-h-[calc(100dvh-64px)] flex-col overflow-hidden">
             <header className="flex shrink-0 items-center justify-between gap-3 border-b border-gm-border-subtle pb-3">
               <div className="flex min-w-0 items-center gap-2.5">
                 <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-gm-primary/10 text-gm-primary"><Link2 size={16} aria-hidden="true" /></span>

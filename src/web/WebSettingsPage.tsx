@@ -1,3 +1,4 @@
+import { useModalTransition } from '@/hooks/useModalFocus'
 import { useSettingsScrollFade } from '@/features/settings/useSettingsScrollFade'
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ChangeEvent, type ReactNode } from 'react'
 import { Button, Collapse, Divider, Footer, Input, Select, Switch, Tabs } from 'animal-island-ui'
@@ -78,6 +79,10 @@ function WebApiKeySettings() {
   const [message, setMessage] = useState('')
   const [showWarning, setShowWarning] = useState(false)
   const [showLegacyBinding, setShowLegacyBinding] = useState(runtime.needsChatBinding)
+  const warningModal = useModalTransition(showWarning, () => setShowWarning(false))
+  const bindingModal = useModalTransition(showLegacyBinding && runtime.needsChatBinding, () => {
+    cancelWebChatBinding(); setShowLegacyBinding(false); setPassword('')
+  })
   const ai = useSettingsStore((state) => state.ai)
   let legacyTarget: string | null = null
   try {
@@ -179,9 +184,9 @@ function WebApiKeySettings() {
         }}>清除已保存 Key</Button>}
         {message && <span className="text-caption text-gm-text-secondary">{message}</span>}
       </div>
-      {showWarning && (
-        <div className="gm-settings-mask fixed inset-0 z-[1200] flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="web-key-warning-title">
-          <div className="gm-settings-modal w-full max-w-md rounded-[var(--gm-radius-floating)] border border-gm-border bg-gm-surface p-5 shadow-lg">
+      {warningModal.visible && (
+        <div data-closing={warningModal.closing || undefined} className="gm-settings-mask gm-modal-scrim fixed inset-0 z-[1200] flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="web-key-warning-title">
+          <div ref={warningModal.ref} tabIndex={-1} className="gm-settings-modal gm-modal-panel w-full max-w-md rounded-[var(--gm-radius-floating)] border border-gm-border bg-gm-surface p-5 shadow-lg">
             <h3 id="web-key-warning-title" className="text-body font-semibold text-gm-text">低安全性存储</h3>
             <p className="mt-2 text-caption text-gm-text-secondary">明文 LocalStorage 可能被同源脚本读取，仅建议用于免费且可随时撤销的 API Key。</p>
             <div className="mt-4 flex justify-end gap-2">
@@ -191,9 +196,9 @@ function WebApiKeySettings() {
           </div>
         </div>
       )}
-      {showLegacyBinding && runtime.needsChatBinding && (
-        <div className="gm-settings-mask fixed inset-0 z-[1200] flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="web-key-binding-title">
-          <div className="gm-settings-modal w-full max-w-md rounded-[var(--gm-radius-floating)] border border-gm-border bg-gm-surface p-5 shadow-lg">
+      {bindingModal.visible && (
+        <div data-closing={bindingModal.closing || undefined} className="gm-settings-mask gm-modal-scrim fixed inset-0 z-[1200] flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="web-key-binding-title">
+          <div ref={bindingModal.ref} tabIndex={-1} className="gm-settings-modal gm-modal-panel w-full max-w-md rounded-[var(--gm-radius-floating)] border border-gm-border bg-gm-surface p-5 shadow-lg">
             <h3 id="web-key-binding-title" className="text-body font-semibold text-gm-text">确认旧版对话 Key 的服务地址</h3>
             <p className="mt-2 break-all text-caption text-gm-text-secondary">{legacyTarget ? resolveWebChatCompletionsUrl(ai.baseUrl) : '请先填写有效的 HTTPS 或本机回环 API 地址。'}</p>
             {runtime.mode === 'encrypted' && <Input aria-label="本地密码" type="password" value={password} onChange={(event) => setPassword(event.target.value)} placeholder="输入刚才用于解锁的本地密码" />}
@@ -329,7 +334,7 @@ function WebAiSettings() {
       <div className="flex items-center gap-2 py-1">
         <Button type="default" size="small" loading={chatTesting} onClick={() => void testChat()}>测试连接</Button>
         {currentChatPreset !== 'custom' && customChatPresets.some((preset) => preset.id === currentChatPreset) && (
-          <Button type="text" size="small" onClick={() => { removeCustomChatPreset(currentChatPreset); toast.success('预设已删除') }}>删除此预设</Button>
+          <Button type="text" danger size="small" onClick={() => { removeCustomChatPreset(currentChatPreset); toast.success('预设已删除') }}>删除此预设</Button>
         )}
         {chatTestResult && <span className={chatTestResult.ok ? 'text-caption text-gm-success' : 'text-caption text-gm-error'}>{chatTestResult.ok ? '连接成功' : chatTestResult.message || '连接失败'}</span>}
       </div>
@@ -479,7 +484,7 @@ function WebGeneralSettings() {
       <div className="rounded-[var(--gm-radius-surface)] border border-gm-border bg-gm-surface-elevated p-3 text-caption text-gm-text-tertiary">网页端不初始化数据库；文件、标签页和聊天消息不会跨刷新保留。</div>
       <div className="mt-3 flex flex-wrap gap-2">
         <Button type="default" size="small" onClick={requestProductTour}>产品导览</Button>
-        <Button type="text" size="small" onClick={() => { reset(); clearChat() }}>恢复快捷操作默认值并清空当前会话</Button>
+        <Button type="text" danger size="small" onClick={() => { reset(); clearChat() }}>恢复快捷操作默认值并清空当前会话</Button>
       </div>
       <Sep />
       <Collapse question="隐私说明" answer={<p className="py-1 text-caption text-gm-text-secondary">API Key 只按上方选择的 Web 存储方式处理，网页端不启用 SQLite、RAG、Embedding 或持久聊天历史。</p>} />

@@ -1,3 +1,4 @@
+import { useModalTransition } from '@/hooks/useModalFocus'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Button, Switch } from 'animal-island-ui'
 import { Settings2 } from 'lucide-react'
@@ -147,12 +148,13 @@ function ClearConfirmDialog({
   onConfirm: () => void
   busy: boolean
 }) {
-  if (!open) return null
+  const modal = useModalTransition(open, () => { if (!busy) onCancel() })
+  if (!modal.visible) return null
 
   return (
-    <div className="gm-usage-dialog-scrim" onClick={busy ? undefined : onCancel}>
-      <div className="gm-usage-dialog-panel" onClick={(e) => e.stopPropagation()}>
-        <div className="gm-usage-dialog-title">清空使用时长记录</div>
+    <div data-closing={modal.closing || undefined} className="gm-usage-dialog-scrim gm-modal-scrim" onClick={busy ? undefined : onCancel}>
+      <div ref={modal.ref} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="clear-usage-title" className="gm-usage-dialog-panel gm-modal-panel" onClick={(e) => e.stopPropagation()}>
+        <div id="clear-usage-title" className="gm-usage-dialog-title">清空使用时长记录</div>
         <div className="gm-usage-dialog-body">
           清空全部使用时长记录？此操作不可恢复，清空后将从当前时刻重新统计。
         </div>

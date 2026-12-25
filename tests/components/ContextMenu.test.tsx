@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { useState } from 'react'
 import { ContextMenu, ContextMenuItem, ContextMenuSubmenu } from '@/components/common/ContextMenu'
@@ -134,4 +134,40 @@ it('opens a submenu to the left near the screen edge, while transferring keyboar
     rect.mockRestore()
     width.mockRestore()
   }
+})
+
+it('only retains an inert visual snapshot while the menu closes',async()=>{
+  vi.useFakeTimers()
+  const original=HTMLElement.prototype.animate
+  HTMLElement.prototype.animate=vi.fn(()=>({cancel:vi.fn()} as unknown as Animation))
+  const reduced=vi.spyOn(window,'matchMedia').mockReturnValue({matches:false} as MediaQueryList)
+  try {
+    function Harness() {
+      const [open,setOpen]=useState(false)
+      return <><button onClick={()=>setOpen(true)}>open fixture</button>{open&&<ContextMenu position={{x:40,y:30}} onClose={()=>setOpen(false)}><ContextMenuItem>fixture item</ContextMenuItem></ContextMenu>}</>
+    }
+    render(<Harness />)
+    fireEvent.click(screen.getByRole('button',{name:'open fixture'}))
+    fireEvent.keyDown(screen.getByRole('menuitem'),{key:'Escape'})
+    expect(screen.queryByRole('menu')).toBeNull()
+    await act(async()=>{})
+    const ghost=document.querySelector<HTMLElement>('[data-menu-exit]')
+    expect(ghost).not.toBeNull()
+    expect(ghost).toHaveAttribute('aria-hidden','true')
+    expect(ghost).toHaveProperty('inert',true)
+    expect(ghost?.style.pointerEvents).toBe('none')
+    fireEvent.click(screen.getByRole('button',{name:'open fixture'}))
+    expect(document.querySelector('[data-menu-exit]')).toBeNull()
+    expect(screen.getByRole('menuitem')).toHaveFocus()
+    fireEvent.keyDown(screen.getByRole('menuitem'),{key:'Escape'})
+    await act(async()=>{})
+    expect(document.querySelector('[data-menu-exit]')).not.toBeNull()
+    act(()=>vi.advanceTimersByTime(100))
+    expect(document.querySelector('[data-menu-exit]')).toBeNull()
+    reduced.mockReturnValue({matches:true} as MediaQueryList)
+    fireEvent.click(screen.getByRole('button',{name:'open fixture'}))
+    fireEvent.keyDown(screen.getByRole('menuitem'),{key:'Escape'})
+    await act(async()=>{})
+    expect(document.querySelector('[data-menu-exit]')).toBeNull()
+  } finally {HTMLElement.prototype.animate=original;reduced.mockRestore();vi.useRealTimers()}
 })

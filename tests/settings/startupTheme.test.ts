@@ -51,9 +51,9 @@ function startupCanvas(themeId: string): string | undefined {
 
 describe('冷启动主题', () => {
   it.each([
-    ['warm', '#f8f4e8', 'light'],
-    ['light', '#ffffff', 'light'],
-    ['dark', '#15130f', 'dark'],
+    ['warm', '#f2eee5', 'light'],
+    ['light', '#fcfcfb', 'light'],
+    ['dark', '#1c1b19', 'dark'],
     ['paper', '#f1eadc', 'light'],
     ['github-light', '#f5f7f9', 'light'],
   ])('在首个模块执行前恢复 %s 主题', (themeId, canvas, colorScheme) => {

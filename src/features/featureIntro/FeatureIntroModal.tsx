@@ -1,3 +1,4 @@
+import { useModalFocus } from '@/hooks/useModalFocus'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FeatureIntroItem } from './featureIntroContent'
 
@@ -14,12 +15,11 @@ export function FeatureIntroModal({
 }: FeatureIntroModalProps) {
   const [step, setStep] = useState(0)
   const [closing, setClosing] = useState(false)
-  const [entering, setEntering] = useState(true)
   const [imageLoading, setImageLoading] = useState(true)
   const [imageLoadingStep, setImageLoadingStep] = useState<number | null>(0)
   const closingRef = useRef(false)
   const closeTimerRef = useRef<number>()
-  const enterTimerRef = useRef<number>()
+  const dialogRef = useRef<HTMLElement>(null)
 
   const totalSteps = features.length
 
@@ -28,20 +28,7 @@ export function FeatureIntroModal({
     if (!open) {
       closingRef.current = false
       setClosing(false)
-      setEntering(true)
       setStep(0)
-    }
-  }, [open])
-
-  // 入场动画
-  useEffect(() => {
-    if (!open) return
-    const raf = requestAnimationFrame(() => {
-      enterTimerRef.current = window.setTimeout(() => setEntering(false), 0)
-    })
-    return () => {
-      cancelAnimationFrame(raf)
-      if (enterTimerRef.current) window.clearTimeout(enterTimerRef.current)
     }
   }, [open])
 
@@ -56,6 +43,8 @@ export function FeatureIntroModal({
     closeTimerRef.current = window.setTimeout(onClose, 200)
   }, [onClose])
 
+  useModalFocus(open, dialogRef, requestClose, closing)
+
   const goPrev = useCallback(() => {
     setStep((s) => (s > 0 ? s - 1 : s))
   }, [])
@@ -68,9 +57,8 @@ export function FeatureIntroModal({
   useEffect(() => {
     if (!open) return
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        requestClose()
-      } else if (event.key === 'ArrowLeft') {
+      if (event.defaultPrevented || closingRef.current) return
+      if (event.key === 'ArrowLeft') {
         goPrev()
       } else if (event.key === 'ArrowRight') {
         goNext()
@@ -81,7 +69,7 @@ export function FeatureIntroModal({
       window.removeEventListener('keydown', handleKeyDown)
       if (closeTimerRef.current) window.clearTimeout(closeTimerRef.current)
     }
-  }, [open, requestClose, goPrev, goNext])
+  }, [open, goPrev, goNext])
 
   // 切换步骤时重置图片加载状态
   useEffect(() => {
@@ -100,7 +88,8 @@ export function FeatureIntroModal({
 
   return (
     <div
-      className={`gm-feature-intro-scrim fixed inset-0 z-[1100] flex items-center justify-center bg-black/45 p-5 transition-opacity duration-200 ${entering || closing ? 'opacity-0' : 'opacity-100'}`}
+      data-closing={closing || undefined}
+      className="gm-modal-scrim fixed inset-0 z-[1100] flex items-center justify-center p-5"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) requestClose()
       }}
@@ -109,7 +98,9 @@ export function FeatureIntroModal({
         role="dialog"
         aria-modal="true"
         aria-label="特性介绍"
-        className={`gm-feature-intro-dialog relative flex w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-gm-border bg-gm-surface shadow-2xl transition-[opacity,transform] duration-200 ${entering || closing ? 'scale-95 opacity-0' : 'scale-100 opacity-100'}`}
+        ref={dialogRef}
+        tabIndex={-1}
+        className="gm-modal-panel relative flex w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-gm-border bg-gm-surface shadow-2xl"
         style={{ minHeight: '480px' }}
       >
         {/* 关闭按钮 */}

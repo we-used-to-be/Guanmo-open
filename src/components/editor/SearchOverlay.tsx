@@ -353,10 +353,10 @@ export function SearchOverlay({ onClose, editorViewRef, editorView, targetKey, s
             placeholder="搜索..."
             className="flex-1 h-8 px-3 text-caption text-gm-text bg-gm-canvas border border-gm-border rounded-lg outline-none focus:border-gm-primary transition-colors"
           />
-          <button onClick={handlePrev} className="p-1.5 rounded-lg text-gm-text-tertiary hover:text-gm-text hover:bg-gm-surface-hover transition-colors" title="上一个 (Shift+Enter)">
+          <button type="button" disabled={matchCount === 0} onClick={handlePrev} className="gm-icon-action p-1.5" aria-label="上一个匹配项" title="上一个 (Shift+Enter)">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M18 15l-6-6-6 6" /></svg>
           </button>
-          <button onClick={handleNext} className="p-1.5 rounded-lg text-gm-text-tertiary hover:text-gm-text hover:bg-gm-surface-hover transition-colors" title="下一个 (Enter)">
+          <button type="button" disabled={matchCount === 0} onClick={handleNext} className="gm-icon-action p-1.5" aria-label="下一个匹配项" title="下一个 (Enter)">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M6 9l6 6 6-6" /></svg>
           </button>
           {query && (
@@ -364,7 +364,7 @@ export function SearchOverlay({ onClose, editorViewRef, editorView, targetKey, s
               {matchCount > 0 ? `${currentMatch + 1}/${matchCount}` : '无'}
             </span>
           )}
-          <button onClick={onClose} className="p-1.5 rounded-lg text-gm-text-tertiary hover:text-gm-text hover:bg-gm-surface-hover transition-colors">
+          <button type="button" aria-label="关闭搜索" title="关闭搜索" onClick={onClose} className="gm-icon-action p-1.5">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M18 6L6 18M6 6l12 12" /></svg>
           </button>
         </div>
@@ -378,10 +378,10 @@ export function SearchOverlay({ onClose, editorViewRef, editorView, targetKey, s
               placeholder="替换..."
               className="flex-1 h-8 px-3 text-caption text-gm-text bg-gm-canvas border border-gm-border rounded-lg outline-none focus:border-gm-primary transition-colors"
             />
-            <button onClick={handleReplace} className="px-2.5 py-1.5 text-micro font-bold text-gm-text-secondary hover:text-gm-text bg-gm-surface-hover hover:bg-gm-surface-overlay rounded-lg transition-colors whitespace-nowrap">
+            <button type="button" disabled={matchCount === 0} onClick={handleReplace} className="gm-icon-action px-2.5 py-1.5 text-micro font-bold bg-gm-surface-hover whitespace-nowrap">
               替换
             </button>
-            <button onClick={handleReplaceAll} className="px-2.5 py-1.5 text-micro font-bold text-gm-text-secondary hover:text-gm-text bg-gm-surface-hover hover:bg-gm-surface-overlay rounded-lg transition-colors whitespace-nowrap">
+            <button type="button" disabled={matchCount === 0} onClick={handleReplaceAll} className="gm-icon-action px-2.5 py-1.5 text-micro border border-gm-border whitespace-nowrap" title="替换全部匹配项">
               全部替换
             </button>
           </motion.div>

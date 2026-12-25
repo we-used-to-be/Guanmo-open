@@ -1,3 +1,4 @@
+import { useModalFocus, MODAL_EXIT_MS } from '@/hooks/useModalFocus'
 import { startTabDrag } from './tabDrag'
 import { useState, useRef, useCallback, useEffect } from 'react'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
@@ -27,7 +28,6 @@ interface TabBarProps {
 
 type ViewMode = 'edit' | 'preview' | 'edit-preview' | 'dual-preview' | 'diff-preview'
 
-const DIALOG_FADE_DURATION = 160
 
 export function TabBar({ onOpenSettings }: TabBarProps) {
   const tabs = useEditorStore((s) => s.tabs)
@@ -47,6 +47,7 @@ export function TabBar({ onOpenSettings }: TabBarProps) {
   const togglePinTab = useEditorStore((s) => s.togglePinTab)
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; tabId: string } | null>(null)
   const [moreMenu, setMoreMenu] = useState<HTMLElement | null>(null)
+  const refreshDialogRef = useRef<HTMLDivElement>(null)
   const [refreshTarget, setRefreshTarget] = useState<Tab | null>(null)
   const [refreshClosing, setRefreshClosing] = useState(false)
   const refreshCloseTimer = useRef<number | null>(null)
@@ -366,11 +367,13 @@ export function TabBar({ onOpenSettings }: TabBarProps) {
         refreshCloseTimer.current = null
         setRefreshTarget(null)
         setRefreshClosing(false)
-      }, DIALOG_FADE_DURATION)
+      }, MODAL_EXIT_MS)
     }
     if (confirmed) void refreshDocument(refreshTarget)
     else releaseRefresh()
   }
+
+  useModalFocus(Boolean(refreshTarget), refreshDialogRef, () => closeRefreshDialog(), refreshClosing)
 
   if (tabs.length === 0) return null
   const showRefresh = !isWebRuntime() || Boolean(activeFilePath && canRefreshBrowserFile(activeFilePath))
@@ -574,21 +577,22 @@ export function TabBar({ onOpenSettings }: TabBarProps) {
 
       {refreshTarget && (
         <div
-          className={`gm-settings-mask gm-ai-shortcut-dialog-mask fixed inset-0 z-[1100] flex items-center justify-center p-4 motion-reduce:!animate-none ${refreshClosing ? 'is-closing' : ''}`}
+          className={`gm-settings-mask gm-ai-shortcut-dialog-mask gm-modal-scrim fixed inset-0 z-[1100] flex items-center justify-center p-4 motion-reduce:!animate-none ${refreshClosing ? 'is-closing' : ''}`}
           onMouseDown={(event) => { if (event.target === event.currentTarget) closeRefreshDialog() }}
         >
-          <div className={`gm-settings-modal gm-ai-shortcut-dialog-panel w-full max-w-md motion-reduce:!animate-none ${refreshClosing ? 'is-closing' : ''}`}>
+          <div className={`gm-settings-modal gm-ai-shortcut-dialog-panel gm-modal-panel w-full max-w-md motion-reduce:!animate-none ${refreshClosing ? 'is-closing' : ''}`}>
             <div
               role="dialog"
               aria-modal="true"
+              ref={refreshDialogRef}
+              tabIndex={-1}
               aria-labelledby="refresh-document-title"
               className="max-h-[calc(100vh-32px)] overflow-y-auto"
-              onKeyDown={(event) => { if (event.key === 'Escape') closeRefreshDialog() }}
             >
               <h2 id="refresh-document-title" className="border-b border-gm-border-subtle pb-3 text-heading font-bold">刷新文档？</h2>
               <p className="py-4 text-gm-text-secondary">当前文档有未保存的修改。刷新将放弃这些修改并重新读取磁盘文件。</p>
               <div className="flex justify-end gap-2 border-t border-gm-border-subtle pt-3">
-                <button autoFocus type="button" disabled={refreshClosing} className="rounded-lg px-4 py-2 text-gm-text hover:bg-gm-surface-hover" onClick={() => closeRefreshDialog()}>取消</button>
+                <button type="button" disabled={refreshClosing} className="rounded-lg px-4 py-2 text-gm-text hover:bg-gm-surface-hover" onClick={() => closeRefreshDialog()}>取消</button>
                 <button type="button" disabled={refreshClosing} className="rounded-lg px-4 py-2 text-gm-error hover:bg-gm-surface-hover" onClick={() => closeRefreshDialog(true)}>刷新并放弃修改</button>
               </div>
             </div>

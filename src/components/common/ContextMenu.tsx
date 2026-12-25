@@ -6,6 +6,29 @@ const MENU_OPTION_FEEDBACK_CLASS = 'gm-menu-option'
 type SubmenuScope = { menuRef: RefObject<HTMLDivElement>; submenuRef: RefObject<HTMLDivElement>; closeSubmenuRef: MutableRefObject<((restoreFocus?: boolean) => void) | null> }
 const MenuScope = createContext<SubmenuScope | null>(null)
 
+// Conditional callers unmount the menu immediately. Retain only a short-lived,
+// inert visual copy, never a live React subtree that could intercept input.
+function exitSnapshot(menu:HTMLDivElement,kind:'root'|'submenu'){
+  if(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches||typeof menu.animate!=='function')return
+  const copy=menu.cloneNode(true) as HTMLDivElement
+  copy.removeAttribute('data-context-menu')
+  copy.removeAttribute('data-context-submenu')
+  copy.classList.remove('animate-context-menu-in','gm-context-submenu-enter')
+  copy.setAttribute('data-menu-exit',kind)
+  copy.setAttribute('aria-hidden','true')
+  copy.inert=true
+  copy.style.pointerEvents='none'
+  for(const item of [copy,...Array.from(copy.querySelectorAll('[id]'))])item.removeAttribute('id')
+  queueMicrotask(()=>{
+    // StrictMode's simulated cleanup isn't a real close. A new surface wins.
+    const selector=kind==='root'?'[data-context-menu]':'[data-context-submenu]'
+    if(menu.isConnected||document.querySelector(selector))return
+    document.body.append(copy)
+    setTimeout(()=>copy.remove(),80)
+    copy.animate([{opacity:1},{opacity:0}],{duration:80,easing:'ease-out',fill:'forwards'})
+  })
+}
+
 export interface ContextMenuPosition {
   x: number
   y: number
@@ -30,6 +53,12 @@ export function ContextMenu({ position, anchor, placement = 'bottom-start', onCl
   const originRef = useRef(anchor ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null))
   const restoreFocusRef = useRef(true)
   const [adjusted, setAdjusted] = useState(position ?? { x: 0, y: 0 })
+
+  useLayoutEffect(()=>{
+    const menu=menuRef.current
+    document.querySelector('[data-menu-exit="root"]')?.remove()
+    return ()=>{if(menu&&menu.getAttribute('role')!=='dialog')exitSnapshot(menu,'root')}
+  },[])
 
   useLayoutEffect(() => {
     const menu = menuRef.current
@@ -171,6 +200,12 @@ export function ContextMenuSubmenu({ label, children }: { label: string; childre
     setOpen(true)
   }
 
+  useLayoutEffect(()=>{
+    if(!open)return
+    const menu=scope?.submenuRef.current
+    document.querySelector('[data-menu-exit="submenu"]')?.remove()
+    return ()=>{if(menu)exitSnapshot(menu,'submenu')}
+  },[open,scope?.submenuRef])
   useEffect(() => () => cancelClose(), [])
   useLayoutEffect(() => {
     if (!open) { entranceRef.current?.cancel(); entranceRef.current = null }

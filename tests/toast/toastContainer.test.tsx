@@ -47,4 +47,24 @@ describe('ToastContainer', () => {
     await waitFor(() => expect(screen.queryByText('First')).not.toBeInTheDocument())
     expect(screen.getByText('Second')).toBeInTheDocument()
   })
+  it('pauses while focus is inside an action toast and announces its content without putting controls in the live region', () => {
+    vi.useFakeTimers()
+    try {
+      render(<><button>Outside</button><ToastContainer /></>)
+      let id=''
+      act(()=>{id=useToastStore.getState().addToast({message:'Keyboard ready',duration:1000,actions:[{label:'Run',onClick:vi.fn()}]})})
+      const action=screen.getByRole('button',{name:'Run'})
+      expect(screen.getByRole('status')).toHaveTextContent('Keyboard ready')
+      expect(screen.getByRole('status').querySelector('button')).toBeNull()
+      const card=action.closest('[aria-hidden]')!
+      fireEvent.mouseEnter(card)
+      fireEvent.focus(action)
+      fireEvent.mouseLeave(card)
+      act(()=>vi.advanceTimersByTime(2000))
+      expect(useToastStore.getState().toasts.some(t=>t.id===id)).toBe(true)
+      fireEvent.blur(action,{relatedTarget:screen.getByRole('button',{name:'Outside'})})
+      act(()=>vi.advanceTimersByTime(1100))
+      expect(useToastStore.getState().toasts.some(t=>t.id===id)).toBe(false)
+    } finally {vi.useRealTimers()}
+  })
 })

@@ -4,11 +4,11 @@
    ============================================ */
 
 [data-theme='dark'] {
-  /* === Primary (保留青绿色系，微调适配深色) === */
-  --animal-primary-color: #58b8ae;
-  --animal-primary-color-hover: #72c8bf;
-  --animal-primary-color-active: #449d94;
-  --animal-primary-color-bg: rgba(88, 184, 174, 0.13);
+  /* === Primary === */
+  --animal-primary-color: #9bafca;
+  --animal-primary-color-hover: #afbfd6;
+  --animal-primary-color-active: #869dbc;
+  --animal-primary-color-bg: #353b43;
 
   /* === Semantic Colors === */
   --animal-success-color: #7bcf9a;
@@ -24,56 +24,56 @@
   --animal-error-color-active: #dc6259;
 
   /* === Neutral (Text) === */
-  --animal-text-color: #eee4d2;
-  --animal-text-color-secondary: #b7aa94;
-  --animal-text-color-muted: #887b66;
-  --animal-text-color-disabled: #625746;
+  --animal-text-color: #e3dfd7;
+  --animal-text-color-secondary: #bab4ab;
+  --animal-text-color-muted: #a59f96;
+  --animal-text-color-disabled: #716b64;
 
   /* === Borders === */
-  --animal-border-color: #3b3327;
-  --animal-border-color-hover: #514532;
-  --animal-border-color-light: #2d271f;
+  --animal-border-color: #3e3b36;
+  --animal-border-color-hover: #56524c;
+  --animal-border-color-light: #33312e;
 
   /* === Backgrounds === */
-  --animal-bg-color: #1d1a15;
-  --animal-bg-color-secondary: #252017;
-  --animal-bg-color-disabled: #15130f;
-  --animal-tabs-bg: #1d1a15;
-  --animal-tabs-border: #3b3327;
-  --animal-tabs-list-bg: rgba(255, 244, 226, 0.04);
-  --animal-tabs-item-text: #b7aa94;
-  --animal-tabs-item-hover-bg: rgba(88, 184, 174, 0.12);
-  --animal-tabs-active-bg: #58b8ae;
-  --animal-tabs-active-text: #eee4d2;
+  --animal-bg-color: #242320;
+  --animal-bg-color-secondary: #2e2c29;
+  --animal-bg-color-disabled: #1c1b19;
+  --animal-tabs-bg: #242320;
+  --animal-tabs-border: #3e3b36;
+  --animal-tabs-list-bg: rgba(227, 223, 215, 0.04);
+  --animal-tabs-item-text: #bab4ab;
+  --animal-tabs-item-hover-bg: rgba(155, 175, 202, 0.12);
+  --animal-tabs-active-bg: var(--gm-primary-subtle);
+  --animal-tabs-active-text: var(--gm-text);
   --animal-tabs-active-shadow: 0 3px 0 0 rgba(0, 0, 0, 0.28);
-  --animal-select-trigger-bg: #1d1a15;
-  --animal-select-trigger-border: #3b3327;
-  --animal-select-trigger-hover-bg: #252017;
-  --animal-select-trigger-hover-border: #514532;
-  --animal-select-dropdown-bg: #252017;
-  --animal-select-pill-bg: #58b8ae;
-  --animal-select-disabled-bg: #15130f;
-  --animal-switch-bg: #30291e;
-  --animal-switch-border: #514532;
-  --animal-switch-hover-border: #6a5a40;
-  --animal-switch-focus: #58b8ae;
-  --animal-switch-handle-bg: #eee4d2;
-  --animal-switch-text: #10211f;
-  --animal-button-primary-text: #10211f;
-  --animal-button-primary-bg: #58b8ae;
-  --animal-button-primary-border: #58b8ae;
-  --animal-button-primary-shadow: #449d94;
-  --animal-button-text-active-bg: #30291e;
-  --animal-table-bg: #1d1a15;
-  --animal-table-divider: #3b3327;
-  --animal-table-text: #b7aa94;
-  --animal-table-text-hover: #eee4d2;
-  --animal-table-text-muted: #887b66;
-  --animal-table-striped-bg: rgba(255, 244, 226, 0.04);
-  --animal-table-hover-stripe-a: rgba(88, 184, 174, 0.18);
-  --animal-table-hover-stripe-b: rgba(88, 184, 174, 0.26);
-  --animal-table-loading-bg: rgba(29, 26, 21, 0.82);
-  --animal-table-loading-color: #58b8ae;
+  --animal-select-trigger-bg: #242320;
+  --animal-select-trigger-border: #3e3b36;
+  --animal-select-trigger-hover-bg: #2e2c29;
+  --animal-select-trigger-hover-border: #56524c;
+  --animal-select-dropdown-bg: #2e2c29;
+  --animal-select-pill-bg: #9bafca;
+  --animal-select-disabled-bg: #1c1b19;
+  --animal-switch-bg: #373430;
+  --animal-switch-border: #56524c;
+  --animal-switch-hover-border: #716c64;
+  --animal-switch-focus: #9bafca;
+  --animal-switch-handle-bg: #e3dfd7;
+  --animal-switch-text: #1c1b19;
+  --animal-button-primary-text: var(--gm-text-on-primary);
+  --animal-button-primary-bg: var(--gm-primary);
+  --animal-button-primary-border: var(--gm-primary);
+  --animal-button-primary-shadow: var(--gm-primary-active);
+  --animal-button-text-active-bg: #373430;
+  --animal-table-bg: #242320;
+  --animal-table-divider: #3e3b36;
+  --animal-table-text: #bab4ab;
+  --animal-table-text-hover: #e3dfd7;
+  --animal-table-text-muted: #a59f96;
+  --animal-table-striped-bg: rgba(227, 223, 215, 0.04);
+  --animal-table-hover-stripe-a: rgba(155, 175, 202, 0.18);
+  --animal-table-hover-stripe-b: rgba(155, 175, 202, 0.26);
+  --animal-table-loading-bg: rgba(36, 35, 32, 0.82);
+  --animal-table-loading-color: #9bafca;
 
   /* === Shadows (深色主题用更柔和的阴影) === */
   --animal-shadow-sm: 0 2px 4px 0 rgba(0, 0, 0, 0.3);
@@ -94,7 +94,7 @@
   --card-color-blue: #6b7fcf;
   --card-color-blue-text: #fff;
   --card-color-yellow: #c9a65a;
-  --card-color-yellow-text: #1d1a15;
+  --card-color-yellow-text: #242320;
   --card-color-orange: #c47a58;
   --card-color-orange-text: #fff;
   --card-color-teal: #5fb89e;
@@ -104,9 +104,9 @@
   --card-color-red: #d4605a;
   --card-color-red-text: #fff;
   --card-color-lime-green: #a8b340;
-  --card-color-lime-green-text: #1d1a15;
+  --card-color-lime-green-text: #242320;
   --card-color-yellow-green: #c4b845;
-  --card-color-yellow-green-text: #1d1a15;
+  --card-color-yellow-green-text: #242320;
   --card-color-brown: #8a7350;
   --card-color-brown-text: #fff;
   --card-color-warm-peach-pink: #c47660;

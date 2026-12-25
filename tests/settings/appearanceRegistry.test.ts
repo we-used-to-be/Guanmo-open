@@ -67,15 +67,15 @@ describe('Appearance Schema 与 Registry', () => {
     syncDocumentTheme('dark')
     expect(document.documentElement.dataset.themeId).toBe('dark')
     expect(document.documentElement.style.colorScheme).toBe('dark')
-    expect(document.documentElement.style.getPropertyValue('--gmss-canvas')).toBe('#15130f')
-    expect(document.documentElement.style.getPropertyValue('--gm-window-frame')).toBe('#15130f')
-    expect(document.documentElement.style.getPropertyValue('--gm-navigation-toolbar')).toBe('#1c1914')
+    expect(document.documentElement.style.getPropertyValue('--gmss-canvas')).toBe('#1c1b19')
+    expect(document.documentElement.style.getPropertyValue('--gm-window-frame')).toBe('#1c1b19')
+    expect(document.documentElement.style.getPropertyValue('--gm-navigation-toolbar')).toBe('#22211f')
   })
 
   it.each([
-    ['warm', '#f5eee0', '#f8f3e6', '#faf6eb'],
-    ['light', '#f3f4f5', '#f8f9fa', '#fafbfc'],
-    ['dark', '#15130f', '#1c1914', '#1d1a15'],
+    ['warm', '#ede8de', '#f6f3ec', '#faf7f0'],
+    ['light', '#f0f1f2', '#f8f9fa', '#f4f5f6'],
+    ['dark', '#1c1b19', '#22211f', '#242320'],
   ])('默认主题 %s 同步窗口、工具栏和辅助面板颜色', (id, frame, toolbar, surface) => {
     syncDocumentTheme(id)
     expect(document.documentElement.style.getPropertyValue('--gm-window-frame')).toBe(frame)

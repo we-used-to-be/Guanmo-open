@@ -1,10 +1,12 @@
 import { nativeModalOwnsShortcuts } from '@/services/nativeModalShortcuts'
-import { lazy, Suspense, useState, useCallback, useRef, useEffect, useLayoutEffect, useMemo } from 'react'
+import { lazy, Suspense, useState, useCallback, useRef, useEffect, useLayoutEffect, useMemo, type ReactNode } from 'react'
 import { useAppStore, type FullscreenAiPosition, type FullscreenAiSize } from '@/stores/appStore'
 import { useEditorStore } from '@/stores/editorStore'
 import { useKeyboardShortcuts } from '@/hooks/useKeyboard'
 import { useFileOperations } from '@/hooks/useFileOperations'
-import { Modal } from 'animal-island-ui'
+import { Cursor } from 'animal-island-ui'
+import { createPortal } from 'react-dom'
+import { useModalTransition } from '@/hooks/useModalFocus'
 import { exportMarkdownAsHtml } from '@/services/markdownExport'
 import { Sidebar } from './Sidebar'
 import { useSidebarContent } from './useSidebarContent'
@@ -65,6 +67,25 @@ const SettingsPage = lazy(() => import('@settings-entry').then((module) => ({ de
 const FeatureIntroModal = lazy(() => import('@/features/featureIntro/FeatureIntroModal').then((module) => ({ default: module.FeatureIntroModal })))
 const ProductTourOverlay = lazy(() => import('@/features/productTour/ProductTourOverlay').then((module) => ({ default: module.ProductTourOverlay })))
 
+function SettingsDialog({ open, cursor, onClose, children }: { open: boolean; cursor: boolean; onClose: () => void; children: ReactNode }) {
+  const { ref, visible, closing } = useModalTransition(open, onClose)
+  if (!visible) return null
+  const system = cursor ? '' : ' gm-system-cursor'
+  return createPortal(
+    <Cursor className={system}>
+      <div className={'gm-settings-mask gm-modal-scrim gm-settings-root-scrim' + system}
+        data-closing={closing} onClick={event => { if (!closing && event.target === event.currentTarget) onClose() }}>
+        <div ref={ref} role="dialog" aria-modal="true" aria-label="设置" tabIndex={-1}
+          className={'gm-settings-modal gm-modal-panel gm-settings-root-panel' + system}>
+          <div className="gm-settings-root-inner">
+            <div className="gm-settings-root-body">{children}</div>
+          </div>
+        </div>
+      </div>
+    </Cursor>,
+    document.body,
+  )
+}
 function EditorSurface({ enabled, databaseReady }: { enabled: boolean; databaseReady: boolean }) {
   const documentId = useEditorStore(state => state.activeTabId)
   return (
@@ -867,20 +888,11 @@ export function AppLayout({ databaseReady }: AppLayoutProps) {
       />
 
       {/* Settings Modal */}
-      <Modal
-        open={settingsOpen}
-        width={860}
-        className={`gm-settings-modal ${customCursorEnabled ? '' : 'gm-system-cursor'}`}
-        maskClassName={`gm-settings-mask ${customCursorEnabled ? '' : 'gm-system-cursor'}`}
-        onClose={() => setSettingsOpen(false)}
-        footer={null}
-        typewriter={false}
-        cursor={customCursorEnabled}
-      >
+      <SettingsDialog open={settingsOpen} cursor={customCursorEnabled} onClose={() => setSettingsOpen(false)}>
         <div className={customCursorEnabled ? undefined : 'gm-system-cursor'} style={{ width: '100%', height: '560px', overflow: 'hidden', padding: '10px 14px', minHeight: 0 }}>
           <Suspense fallback={null}><SettingsPage initialSection={settingsSection} onSectionChange={setSettingsSection} /></Suspense>
         </div>
-      </Modal>
+      </SettingsDialog>
 
       {/* Feature Intro Modal */}
       {featureIntroOpen && <Suspense fallback={null}><FeatureIntroModal

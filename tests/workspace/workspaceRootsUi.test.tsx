@@ -149,7 +149,14 @@ describe('WorkspaceRoots', () => {
     expect(useAppStore.getState().workspaceRoots[0]).toMatchObject({ id: 'root-a', path: 'G:/NewNotes' })
     expect(useAppStore.getState().workspaceRelinkRecovery['root-a']).toEqual({ oldPath: 'D:/Notes', newPath: 'G:/NewNotes' })
 
+    const retiring = screen.getByRole('dialog')
     fireEvent.click(screen.getByRole('button', { name: '关闭工作区迁移' }))
+    expect(retiring).toHaveAttribute('inert')
+    expect(retiring).toHaveAttribute('aria-hidden', 'true')
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(retiring).toBeInTheDocument()
+    // The retained scrim blocks real pointer interaction until exit completes.
+    await waitFor(() => expect(retiring).not.toBeInTheDocument())
     fireEvent.click(screen.getByRole('button', { name: '继续恢复' }))
     await screen.findByText('a.md')
     expect(screen.getByRole('checkbox', { name: /a\.md/ })).toBeChecked()

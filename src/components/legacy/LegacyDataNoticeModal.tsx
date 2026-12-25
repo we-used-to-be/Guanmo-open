@@ -1,3 +1,4 @@
+import { useModalFocus } from '@/hooks/useModalFocus'
 /**
  * Modal to notify user about legacy IndexedDB data.
  * Shown once when legacy data is first detected.
@@ -23,9 +24,11 @@ export function LegacyDataNoticeModal({ detection, onClose }: LegacyDataNoticeMo
   const [closing, setClosing] = useState(false)
   const closingRef = useRef(false)
   const closeTimerRef = useRef<number>()
+  const dialogRef = useRef<HTMLDivElement>(null)
 
   const requestClose = useCallback(async () => {
     if (closingRef.current) return
+    closingRef.current = true
 
     // Mark as noticed before closing
     try {
@@ -39,9 +42,8 @@ export function LegacyDataNoticeModal({ detection, onClose }: LegacyDataNoticeMo
       return
     }
 
-    closingRef.current = true
     setClosing(true)
-    closeTimerRef.current = window.setTimeout(onClose, 160)
+    closeTimerRef.current = window.setTimeout(onClose, 200)
   }, [onClose])
 
   useEffect(() => {
@@ -49,6 +51,8 @@ export function LegacyDataNoticeModal({ detection, onClose }: LegacyDataNoticeMo
       if (closeTimerRef.current) window.clearTimeout(closeTimerRef.current)
     }
   }, [])
+
+  useModalFocus(true, dialogRef, requestClose, closing)
 
   const handleOpenMigrationTool = async () => {
     try {
@@ -62,13 +66,15 @@ export function LegacyDataNoticeModal({ detection, onClose }: LegacyDataNoticeMo
   return (
     <div
       data-closing={closing || undefined}
-      className="gm-legacy-modal-scrim fixed inset-0 z-[1100] flex items-center justify-center bg-black/45 p-5"
+      className="gm-legacy-modal-scrim gm-modal-scrim fixed inset-0 z-[1100] flex items-center justify-center bg-black/45 p-5"
       role="dialog"
       aria-modal="true"
       aria-labelledby="legacy-notice-title"
     >
       <div
-        className="gm-legacy-modal-dialog w-full max-w-md rounded-2xl border border-gm-border bg-gm-surface shadow-2xl"
+        ref={dialogRef}
+        tabIndex={-1}
+        className="gm-legacy-modal-dialog gm-modal-panel w-full max-w-md rounded-2xl border border-gm-border bg-gm-surface shadow-2xl"
       >
         {/* Header */}
         <header className="border-b border-gm-border px-5 py-4">

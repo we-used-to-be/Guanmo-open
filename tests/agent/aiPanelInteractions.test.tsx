@@ -140,9 +140,14 @@ describe('AI 面板视图返回', () => {
     delete (HTMLElement.prototype as { scrollTo?: unknown }).scrollTo
   })
 
-  it.each([false, true])('聊天模式保留今日回顾入口，紧凑模式 %s', compact => {
+  it.each([false, true])('仅普通聊天顶栏显示今日回顾，紧凑模式 %s', compact => {
     render(<AiPanel fullscreenDragHandleProps={compact ? {} : undefined} />)
-    expect(screen.getByRole('button', { name: '今日回顾' })).toBeInTheDocument()
+    const review = () => screen.queryByRole('button', { name: '今日回顾' })
+    if (compact) expect(review()).toBeNull()
+    else expect(review()).toBeInTheDocument()
+    fireEvent(window, new Event(OPEN_READING_ARTIFACTS_EVENT))
+    expect(screen.getByRole('region', { name: '阅读成果内容' })).toBeInTheDocument()
+    expect(review()).toBeNull()
   })
 
   it.each([false, true])('AI 整个面板共享落放区域，消息区引用不改写草稿，紧凑模式 %s', compact => {

@@ -10,9 +10,9 @@ const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const defaultExecutable = join(repoRoot, 'src-tauri', 'target', 'release', 'guanmo.exe')
 const themeIds = ['warm', 'light', 'dark', 'paper', 'github-light']
 const expectedCanvasColors = {
-  warm: 'rgb(248, 244, 232)',
-  light: 'rgb(255, 255, 255)',
-  dark: 'rgb(21, 19, 15)',
+  warm: 'rgb(242, 238, 229)',
+  light: 'rgb(252, 252, 251)',
+  dark: 'rgb(28, 27, 25)',
   paper: 'rgb(241, 234, 220)',
   'github-light': 'rgb(245, 247, 249)',
 }

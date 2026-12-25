@@ -3,8 +3,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { FullscreenControlBar } from '@/components/editor/FullscreenControlBar'
 import { useAppStore } from '@/stores/appStore'
 import { useSettingsStore } from '@/stores/settingsStore'
+import { setThemeWithFade } from '@/services/appearance/quickThemeFade'
 
 const exitFullscreen = vi.hoisted(() => vi.fn())
+vi.mock('@/services/appearance/quickThemeFade', () => ({ setThemeWithFade: vi.fn() }))
 vi.mock('@/hooks/useFullscreen', () => ({
   useFullscreen: () => ({ exitFullscreen }),
 }))
@@ -120,6 +122,8 @@ describe('FullscreenControlBar auto hide', () => {
 
     const options = Array.from(container.querySelectorAll('#fullscreen-theme-card button')).map((button) => button.textContent)
     expect(options).toEqual(['暖色', '浅色', '深色', 'GitHub Light', '海盐蓝'])
+    fireEvent.click(screen.getByText('深色'))
+    expect(setThemeWithFade).toHaveBeenCalledWith('dark')
   })
 
   it('keeps the file action menu open for selection and closes it on Escape', () => {

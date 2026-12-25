@@ -1,3 +1,4 @@
+import { useModalTransition } from '@/hooks/useModalFocus'
 import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { getDatabase, isDatabaseReady } from '@/services/database/db'
@@ -60,6 +61,7 @@ export function MemoryExtractionStatus() {
   const [history, setHistory] = useState<ExtractionHistory[]>([])
   const [error, setError] = useState(false)
   const [open, setOpen] = useState(false)
+  const modal = useModalTransition(open, () => setOpen(false))
   const [selectedKey, setSelectedKey] = useState<string>()
   const pages = [
     ...batches.map(batch => ({ key: batch.key, sources: batch.messages, status: batch.running ? '正在处理' : '等待处理', summary: undefined })),
@@ -107,23 +109,16 @@ export function MemoryExtractionStatus() {
     return () => { cancelled = true }
   }, [open, pageKey, sources])
 
-  useEffect(() => {
-    if (!open) return
-    const onKeyDown = (event: KeyboardEvent) => { if (event.key === 'Escape') setOpen(false) }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [open])
-
   return <>
     <button type="button" disabled={error} onClick={() => setOpen(true)}
       className="mb-4 flex w-full items-center justify-between rounded-[var(--gm-radius-surface)] border border-gm-border bg-gm-surface-elevated p-3 text-left text-caption text-gm-text hover:bg-gm-surface-hover disabled:opacity-60">
       <span>{error ? '记忆提取状态暂不可用' : batches.length ? `记忆提取 · ${batches.filter(batch => batch.running).length} 批处理中，${batches.filter(batch => !batch.running).length} 批等待中` : '记忆提取 · 暂无待处理内容'}</span>
       <span className="text-gm-text-tertiary">查看详情 ›</span>
     </button>
-    {open && createPortal(<div className="gm-settings-mask gm-settings-controls gm-ai-shortcut-dialog-mask fixed inset-0 z-[1100] flex items-center justify-center p-4"
+    {modal.visible && createPortal(<div className={`gm-settings-mask gm-settings-controls gm-ai-shortcut-dialog-mask gm-modal-scrim fixed inset-0 z-[1100] flex items-center justify-center p-4 ${modal.closing ? "is-closing" : ""}`}
       onMouseDown={event => { if (event.target === event.currentTarget) setOpen(false) }}>
-      <div className="gm-settings-modal gm-ai-shortcut-dialog-panel w-full max-w-[800px]">
-        <div role="dialog" aria-modal="true" aria-labelledby="memory-extraction-title" className="flex h-[min(480px,calc(100dvh-80px))] flex-col">
+      <div className="gm-settings-modal gm-ai-shortcut-dialog-panel gm-modal-panel w-full max-w-[800px]">
+        <div ref={modal.ref} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="memory-extraction-title" className="flex h-[min(480px,calc(100dvh-80px))] flex-col">
           <div className="flex shrink-0 items-center justify-between border-b border-gm-border-subtle pb-3">
             <div>
               <h2 id="memory-extraction-title" className="text-heading font-bold text-gm-text">记忆提取队列</h2>

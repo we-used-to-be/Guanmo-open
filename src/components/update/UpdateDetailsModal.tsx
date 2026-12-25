@@ -1,3 +1,4 @@
+import { useModalFocus } from '@/hooks/useModalFocus'
 import { UpdateTransferAction } from './UpdateTransferAction'
 import { motion, useReducedMotion } from 'motion/react'
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
@@ -15,38 +16,31 @@ export function UpdateDetailsModal() {
   const reducedMotion = useReducedMotion()
   const details = useUpdateStore((state) => state.selectedRelease)
   const closeDetails = useUpdateStore((state) => state.closeDetails)
-  const closeButtonRef = useRef<HTMLButtonElement>(null)
+  const dialogRef = useRef<HTMLElement>(null)
   const closeTimerRef = useRef<number>()
   const closingRef = useRef(false)
   const [closing, setClosing] = useState(false)
 
   const requestClose = useCallback(() => {
-    if (closingRef.current) return
+    if (closingRef.current || !details) return
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
       closeDetails()
       return
     }
     closingRef.current = true
     setClosing(true)
-    closeTimerRef.current = window.setTimeout(closeDetails, 160)
-  }, [closeDetails])
+    closeTimerRef.current = window.setTimeout(() => {
+      if (useUpdateStore.getState().selectedRelease === details) closeDetails()
+    }, 200)
+  }, [closeDetails, details])
 
   useEffect(() => {
-    if (!details) {
-      closingRef.current = false
-      setClosing(false)
-      return
-    }
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') requestClose()
-    }
-    window.addEventListener('keydown', handleKeyDown)
-    closeButtonRef.current?.focus()
-    return () => {
-      window.removeEventListener('keydown', handleKeyDown)
-      if (closeTimerRef.current) window.clearTimeout(closeTimerRef.current)
-    }
-  }, [details, requestClose])
+    closingRef.current = false
+    setClosing(false)
+    return () => window.clearTimeout(closeTimerRef.current)
+  }, [details])
+
+  useModalFocus(Boolean(details), dialogRef, requestClose, closing)
 
   if (!details) return null
 
@@ -73,16 +67,18 @@ export function UpdateDetailsModal() {
   return (
     <div
       data-closing={closing || undefined}
-      className="gm-release-modal-scrim fixed inset-0 z-[1050] flex items-center justify-center bg-black/45 p-5"
+      className="gm-release-modal-scrim gm-modal-scrim fixed inset-0 z-[1050] flex items-center justify-center bg-black/45 p-5"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) requestClose()
       }}
     >
       <section
+        ref={dialogRef}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-labelledby="update-details-title"
-        className="gm-release-modal-dialog flex max-h-[82vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-gm-border bg-gm-surface shadow-2xl"
+        className="gm-release-modal-dialog gm-modal-panel flex max-h-[82vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-gm-border bg-gm-surface shadow-2xl"
       >
         <header className="flex shrink-0 items-start justify-between gap-4 border-b border-gm-border px-5 py-4">
           <div>
@@ -99,7 +95,6 @@ export function UpdateDetailsModal() {
             </p>
           </div>
           <button
-            ref={closeButtonRef}
             type="button"
             onClick={requestClose}
             aria-label="关闭更新详情"

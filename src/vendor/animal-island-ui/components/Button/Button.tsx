@@ -62,10 +62,11 @@ export const Button: React.FC<ButtonProps> = ({
         <button
             type={htmlType}
             className={classNames}
-            disabled={disabled}
+            disabled={disabled || loading}
             {...rest}
+            aria-busy={loading || rest['aria-busy']}
         >
-            {icon && !loading && (
+            {icon && (
                 <span className={styles['btn-icon']}>{icon}</span>
             )}
             {children && <span>{children}</span>}

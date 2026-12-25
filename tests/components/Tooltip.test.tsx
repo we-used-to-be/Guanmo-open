@@ -1,0 +1,82 @@
+import { act, fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { Tooltip, GlobalTooltip } from '@/components/common/Tooltip'
+
+const rect=(left:number,top:number,width:number,height:number)=>({left,top,width,height,x:left,y:top,right:left+width,bottom:top+height,toJSON:()=>({})})
+beforeEach(()=>{vi.useFakeTimers();vi.spyOn(HTMLElement.prototype,'offsetWidth','get').mockReturnValue(160);vi.spyOn(HTMLElement.prototype,'offsetHeight','get').mockReturnValue(40)})
+afterEach(()=>{vi.useRealTimers();vi.restoreAllMocks()})
+const wait=()=>act(()=>vi.advanceTimersByTime(330))
+describe('safe tooltip positioning and lifecycle',()=>{
+  it('places component tooltip inside its native dialog and flips above a lower-right edge',()=>{
+    render(<dialog open><Tooltip content="hint"><button>trigger</button></Tooltip></dialog>)
+    const trigger=screen.getByRole('button')
+    vi.spyOn(trigger.parentElement!,'getBoundingClientRect').mockReturnValue(rect(window.innerWidth-35,window.innerHeight-22,30,15))
+    fireEvent.mouseEnter(trigger.parentElement!)
+    wait()
+    const bubble=screen.getByRole('tooltip')
+    expect(bubble.closest('dialog')).not.toBeNull()
+    expect(bubble).toHaveAttribute('data-placement','above')
+    expect(Number.parseFloat(bubble.style.left)+160).toBeLessThanOrEqual(window.innerWidth-8)
+    expect(Number.parseFloat(bubble.style.top)).toBeLessThan(window.innerHeight-60)
+    fireEvent.scroll(window)
+    expect(screen.queryByRole('tooltip')).toBeNull()
+  })
+  it('cancels queued hover and focus timers; Escape cannot leave a stale tooltip',()=>{
+    render(<Tooltip content="hint"><button>trigger</button></Tooltip>)
+    const trigger=screen.getByRole('button')
+    fireEvent.mouseEnter(trigger.parentElement!)
+    fireEvent.focus(trigger)
+    fireEvent.mouseLeave(trigger.parentElement!)
+    wait()
+    expect(screen.queryByRole('tooltip')).toBeNull()
+    fireEvent.mouseEnter(trigger.parentElement!)
+    wait()
+    expect(screen.getByRole('tooltip')).toBeInTheDocument()
+    fireEvent.keyDown(window,{key:'Escape'})
+    expect(screen.queryByRole('tooltip')).toBeNull()
+  })
+  it('global tooltip restores title and stays within modal; resize dismisses pending or visible hints',()=>{
+    render(<><dialog open><button title="dialog hint">trigger</button></dialog><GlobalTooltip /></>)
+    const trigger=screen.getByRole('button')
+    vi.spyOn(trigger,'getBoundingClientRect').mockReturnValue(rect(50,50,50,20))
+    fireEvent.pointerOver(trigger);wait()
+    expect(screen.getByRole('tooltip').closest('dialog')).toBe(trigger.closest('dialog'))
+    expect(trigger).not.toHaveAttribute('title')
+    fireEvent.resize(window)
+    expect(screen.queryByRole('tooltip')).toBeNull()
+    expect(trigger).toHaveAttribute('title','dialog hint')
+  })
+})
+
+
+it('dismisses a global tooltip whose trigger disappears without pointerout',async()=>{
+  const view=render(<><div><button title="hint">trigger</button></div><GlobalTooltip /></>)
+  fireEvent.pointerOver(screen.getByRole('button'));wait()
+  expect(screen.getByRole('tooltip')).toBeInTheDocument()
+  await act(async()=>{view.rerender(<><div/><GlobalTooltip /></>)})
+  expect(screen.queryByRole('tooltip')).toBeNull()
+})
+
+it('clears native dialog tooltips on close and allows a fresh hover after reopen',async()=>{
+  const view=render(<><dialog open><button title="hint">trigger</button></dialog><GlobalTooltip /></>)
+  const trigger=screen.getByRole('button')
+  fireEvent.pointerOver(trigger);wait()
+  expect(screen.getByRole('tooltip')).toBeInTheDocument()
+  await act(async()=>{view.rerender(<><dialog><button title="hint">trigger</button></dialog><GlobalTooltip /></>)})
+  expect(document.querySelector('.gm-tooltip')).toBeNull()
+  expect(trigger).toHaveAttribute('title','hint')
+  view.rerender(<><dialog open><button title="hint">trigger</button></dialog><GlobalTooltip /></>)
+  fireEvent.pointerOver(trigger);wait()
+  expect(screen.getByRole('tooltip')).toBeInTheDocument()
+  await act(async()=>{const dialog=trigger.closest('dialog')!;dialog.removeAttribute('open');dialog.setAttribute('open','')})
+  expect(screen.queryByRole('tooltip')).toBeNull()
+})
+
+it('dismisses a pending component tooltip when its native dialog closes',async()=>{
+  render(<dialog open><Tooltip content="hint"><button>trigger</button></Tooltip></dialog>)
+  const trigger=screen.getByRole('button')
+  fireEvent.mouseEnter(trigger.parentElement!)
+  await act(async()=>{trigger.closest('dialog')!.removeAttribute('open')})
+  wait()
+  expect(document.querySelector('.gm-tooltip')).toBeNull()
+})

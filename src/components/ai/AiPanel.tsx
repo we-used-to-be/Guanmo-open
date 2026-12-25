@@ -1476,14 +1476,6 @@ export function AiPanel({ fullscreenDragHandleProps, productTourActive = false }
               {panelView === 'artifacts' ? '阅读成果' : panelView === 'reminders' ? '阅读提醒' : 'AI 助手'}
             </span>
           )}
-          {(fullscreenDragHandleProps || panelView === 'artifacts') && panelView !== 'reminders' && (
-            <button type="button" title="今日回顾" aria-label="今日回顾" aria-haspopup="dialog"
-              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-gm-text-secondary hover:bg-gm-surface-hover hover:text-gm-text focus-visible:ring-1 focus-visible:ring-gm-primary"
-              onPointerDown={event => event.stopPropagation()} onClick={() => setDailyReviewOpen(true)}>
-              <History size={16} aria-hidden="true" />
-            </button>
-          )}
-
         </div>
         {!fullscreenDragHandleProps && <div className="flex-1" />}
         <div className={`flex items-center ${fullscreenDragHandleProps ? 'gap-1 pointer-events-none ml-auto [&_button]:pointer-events-auto' : 'gap-0'}`} onPointerDown={(e) => e.stopPropagation()}>
@@ -1497,7 +1489,7 @@ export function AiPanel({ fullscreenDragHandleProps, productTourActive = false }
               aria-controls={agentTimelineOpen ? agentTimelineDialogId : undefined}
               title={timeline.length > 0 ? `${agentStatus} · ${timeline[timeline.length - 1].label}` : agentStatus}
               onClick={() => setAgentTimelineOpen((open) => !open)}
-              className={`flex flex-shrink-0 items-center justify-center gap-1.5 rounded-md text-caption text-gm-text-secondary transition-colors hover:bg-gm-surface-hover hover:text-gm-text focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-gm-primary ${fullscreenDragHandleProps ? 'absolute right-0.5 top-0 h-6 w-4' : 'h-7 w-[68px]'} ${agentTimelineOpen ? 'bg-gm-surface-hover' : ''}`}
+              className={`gm-icon-action gap-1.5 text-caption ${fullscreenDragHandleProps ? 'absolute right-0.5 top-0 h-6 w-4' : 'h-7 w-[68px]'} ${agentTimelineOpen ? 'bg-gm-surface-hover' : ''}`}
             >
               <span aria-hidden="true" className={`h-2 w-2 flex-shrink-0 rounded-full ${agentStatus === '异常' ? 'bg-gm-error' : agentStatus === '待确认' ? 'bg-gm-warning' : agentStatus === '已完成' ? 'bg-gm-success' : agentStatus === '已取消' ? 'bg-gm-text-tertiary' : 'bg-gm-primary'}`} />
               <span className={fullscreenDragHandleProps ? 'sr-only' : undefined}>{agentStatus}</span>
@@ -1514,7 +1506,7 @@ export function AiPanel({ fullscreenDragHandleProps, productTourActive = false }
                 cancelStream()
                 clearMessages()
               }}
-              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-gm-text-secondary hover:bg-gm-surface-hover hover:text-gm-text focus-visible:ring-1 focus-visible:ring-gm-primary"
+              className="gm-icon-action gm-icon-action--danger h-7 w-7"
               title="清空对话"
               aria-label="清空对话"
             >
@@ -1525,7 +1517,7 @@ export function AiPanel({ fullscreenDragHandleProps, productTourActive = false }
           )}
           {panelView === 'chat' && (
             <button type="button" title="今日回顾" aria-label="今日回顾" aria-haspopup="dialog"
-              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-gm-text-secondary hover:bg-gm-surface-hover hover:text-gm-text focus-visible:ring-1 focus-visible:ring-gm-primary"
+              className="gm-icon-action h-7 w-7"
               onClick={() => setDailyReviewOpen(true)}>
               <History size={16} aria-hidden="true" />
             </button>
@@ -1533,7 +1525,7 @@ export function AiPanel({ fullscreenDragHandleProps, productTourActive = false }
           <button
             type="button"
             onClick={toggleAiPanel}
-            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-gm-text-secondary hover:bg-gm-surface-hover hover:text-gm-text focus-visible:ring-1 focus-visible:ring-gm-primary"
+            className="gm-icon-action h-7 w-7"
             title="关闭面板"
             aria-label="关闭面板"
           >
@@ -2945,7 +2937,7 @@ function ActionProposalCard({ proposal }: { proposal: ActionProposal }) {
             <button
               onClick={() => void import('@/services/actionProposalCommand')
                 .then(({ confirmActionProposalCommand }) => confirmActionProposalCommand(proposal.id))}
-              className="flex-1 rounded-lg bg-gm-primary px-3 py-1.5 text-caption font-bold text-white transition-opacity hover:opacity-90"
+              className="gm-primary-action flex-1 rounded-lg px-3 py-1.5 text-caption font-bold"
             >
               确认执行
             </button>

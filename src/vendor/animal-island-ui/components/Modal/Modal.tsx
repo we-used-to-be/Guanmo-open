@@ -1,9 +1,10 @@
-import React, { useEffect, useCallback, useState } from 'react';
+import React, { useEffect, useCallback, useState, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { Button } from '../Button';
 import { Cursor } from '../Cursor';
 import { Typewriter } from '../Typewriter';
 import styles from './modal.module.css';
+import { modalExitDelay, useModalFocus } from '@/hooks/useModalFocus';
 
 // Inline SVG clip-path — same organic blob shape as Dialog
 const ClipDef: React.FC = () => (
@@ -60,6 +61,8 @@ export const Modal: React.FC<ModalProps> = ({
     const [playKey, setPlayKey] = useState(0);
     const [isVisible, setIsVisible] = useState(false);
     const [isClosing, setIsClosing] = useState(false);
+    const panelRef = useRef<HTMLDivElement>(null);
+    useModalFocus(isVisible, panelRef, () => onClose?.(), isClosing);
 
     useEffect(() => {
         if (open) {
@@ -67,40 +70,22 @@ export const Modal: React.FC<ModalProps> = ({
             setIsClosing(false);
             setPlayKey((k) => k + 1);
         } else if (isVisible) {
+            const delay = modalExitDelay();
+            if (!delay) { setIsVisible(false); setIsClosing(false); return; }
             // 开始渐出动画
             setIsClosing(true);
             // 动画结束后隐藏
             const timer = setTimeout(() => {
                 setIsVisible(false);
                 setIsClosing(false);
-            }, 200); // 动画时长 0.2s
+            }, delay);
             return () => clearTimeout(timer);
         }
     }, [open, isVisible]);
 
-    // ESC 关闭
-    useEffect(() => {
-        if (!open) return;
-        const handler = (e: KeyboardEvent) => {
-            if (e.key === 'Escape') onClose?.();
-        };
-        document.addEventListener('keydown', handler);
-        return () => document.removeEventListener('keydown', handler);
-    }, [open, onClose]);
-
-    // 禁止滚动
-    useEffect(() => {
-        if (open) {
-            document.body.style.overflow = 'hidden';
-        }
-        return () => {
-            document.body.style.overflow = '';
-        };
-    }, [open]);
-
     const handleMaskClick = useCallback(() => {
-        if (maskClosable) onClose?.();
-    }, [maskClosable, onClose]);
+        if (maskClosable && !isClosing) onClose?.();
+    }, [maskClosable, onClose, isClosing]);
 
     const handleContentClick = useCallback((e: React.MouseEvent) => {
         e.stopPropagation();
@@ -120,13 +105,16 @@ export const Modal: React.FC<ModalProps> = ({
     );
 
     const modalContentBody = (
-        <div className={[styles.mask, maskClassName, isClosing ? styles.closing : ''].filter(Boolean).join(' ')} onClick={handleMaskClick}>
+        <div className={[styles.mask, 'gm-modal-scrim', maskClassName, isClosing ? 'is-closing' : ''].filter(Boolean).join(' ')} onClick={handleMaskClick}>
             <div
-                className={[styles.modal, className, isClosing ? styles.closing : ''].filter(Boolean).join(' ')}
+                className={[styles.modal, 'gm-modal-panel', className, isClosing ? 'is-closing' : ''].filter(Boolean).join(' ')}
+                ref={panelRef}
+                tabIndex={-1}
                 style={{ width }}
                 onClick={handleContentClick}
                 role="dialog"
                 aria-modal="true"
+                aria-label={typeof title === "string" ? title : undefined}
             >
                 <ClipDef />
                 <div className={styles.modalClipped}>

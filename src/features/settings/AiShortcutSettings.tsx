@@ -1,3 +1,4 @@
+import { modalExitDelay, useModalFocus } from '@/hooks/useModalFocus'
 import { Pencil, Trash2 } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
@@ -17,7 +18,6 @@ interface ActionDraft {
   prompt: string
 }
 
-const DIALOG_FADE_DURATION = 160
 
 function createActionId() {
   return `ai-shortcut-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
@@ -32,36 +32,24 @@ export function AiShortcutSettings() {
   const [errors, setErrors] = useState<{ label?: string; prompt?: string }>({})
   const [editorClosing, setEditorClosing] = useState(false)
   const closeTimerRef = useRef<number | null>(null)
+  const dialogRef = useRef<HTMLDivElement>(null)
   const editorOpen = draft !== null
 
   const closeEditor = useCallback(() => {
     if (!editorOpen || editorClosing) return
-    setEditorClosing(true)
-    closeTimerRef.current = window.setTimeout(() => {
+    const finish = () => {
       setDraft(null)
       setErrors({})
       setEditorClosing(false)
       closeTimerRef.current = null
-    }, DIALOG_FADE_DURATION)
+    }
+    const delay = modalExitDelay()
+    if (!delay) { finish(); return }
+    setEditorClosing(true)
+    closeTimerRef.current = window.setTimeout(finish, delay)
   }, [editorClosing, editorOpen])
 
-  useEffect(() => {
-    if (!editorOpen) return
-    const previousOverflow = document.body.style.overflow
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault()
-        event.stopPropagation()
-        closeEditor()
-      }
-    }
-    document.body.style.overflow = 'hidden'
-    document.addEventListener('keydown', handleKeyDown, true)
-    return () => {
-      document.body.style.overflow = previousOverflow
-      document.removeEventListener('keydown', handleKeyDown, true)
-    }
-  }, [closeEditor, editorOpen])
+  useModalFocus(editorOpen, dialogRef, closeEditor, editorClosing)
 
   useEffect(() => () => {
     if (closeTimerRef.current !== null) window.clearTimeout(closeTimerRef.current)
@@ -204,17 +192,19 @@ export function AiShortcutSettings() {
 
       {draft && createPortal(
         <div
-          className={`gm-settings-mask gm-settings-controls gm-ai-shortcut-dialog-mask fixed inset-0 z-[1100] flex items-center justify-center p-4 ${
-            editorClosing ? 'is-closing pointer-events-none' : ''
+          className={`gm-settings-mask gm-settings-controls gm-ai-shortcut-dialog-mask gm-modal-scrim fixed inset-0 z-[1100] flex items-center justify-center p-4 ${
+            editorClosing ? 'is-closing' : ''
           }`}
           onMouseDown={(event) => {
             if (event.target === event.currentTarget) closeEditor()
           }}
         >
-          <div className={`gm-settings-modal gm-ai-shortcut-dialog-panel w-full max-w-[560px] ${
+          <div className={`gm-settings-modal gm-ai-shortcut-dialog-panel gm-modal-panel w-full max-w-[560px] ${
             editorClosing ? 'is-closing' : ''
           }`}>
             <div
+              ref={dialogRef}
+              tabIndex={-1}
               role="dialog"
               aria-modal="true"
               aria-labelledby="ai-shortcut-dialog-title"

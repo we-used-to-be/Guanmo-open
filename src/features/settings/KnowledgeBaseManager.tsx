@@ -1,3 +1,4 @@
+import { useModalFocus } from '@/hooks/useModalFocus'
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { Button, Input } from 'animal-island-ui'
 import {
@@ -32,7 +33,7 @@ export function KnowledgeBaseManager({ open, onClose }: KnowledgeBaseManagerProp
   const [closing, setClosing] = useState(false)
   const closingRef = useRef(false)
   const closeTimerRef = useRef<number>()
-  const closeButtonRef = useRef<HTMLButtonElement>(null)
+  const dialogRef = useRef<HTMLElement>(null)
 
   const autoIndexEnabled = useSettingsStore((s) => s.knowledge.autoIndexEnabled)
 
@@ -55,7 +56,7 @@ export function KnowledgeBaseManager({ open, onClose }: KnowledgeBaseManagerProp
     }
     closingRef.current = true
     setClosing(true)
-    closeTimerRef.current = window.setTimeout(finishClose, 160)
+    closeTimerRef.current = window.setTimeout(finishClose, 200)
   }, [finishClose, showConfirm])
 
   const loadDocuments = useCallback(async () => {
@@ -82,18 +83,10 @@ export function KnowledgeBaseManager({ open, onClose }: KnowledgeBaseManagerProp
     }
   }, [open, loadDocuments])
 
-  useEffect(() => {
-    if (!open) return
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') requestClose()
-    }
-    window.addEventListener('keydown', handleKeyDown)
-    closeButtonRef.current?.focus()
-    return () => {
-      window.removeEventListener('keydown', handleKeyDown)
-      if (closeTimerRef.current) window.clearTimeout(closeTimerRef.current)
-    }
-  }, [open, requestClose])
+  useEffect(() => () => {
+    if (closeTimerRef.current) window.clearTimeout(closeTimerRef.current)
+  }, [])
+  useModalFocus(open, dialogRef, requestClose, closing)
 
   const filtered = useMemo(() => {
     if (!search.trim()) return documents
@@ -156,7 +149,7 @@ export function KnowledgeBaseManager({ open, onClose }: KnowledgeBaseManagerProp
   return (
     <div
       data-closing={closing || undefined}
-      className="gm-kb-modal-scrim gm-settings-controls fixed inset-0 z-[1100] flex items-center justify-center bg-black/45 p-5"
+      className="gm-kb-modal-scrim gm-modal-scrim gm-settings-controls fixed inset-0 z-[1100] flex items-center justify-center bg-black/45 p-5"
       role="dialog"
       aria-modal="true"
       aria-labelledby="kb-manager-title"
@@ -164,14 +157,13 @@ export function KnowledgeBaseManager({ open, onClose }: KnowledgeBaseManagerProp
         if (event.target === event.currentTarget) requestClose()
       }}
     >
-      <section className="gm-kb-modal-dialog flex max-h-[85vh] w-full max-w-xl flex-col overflow-hidden rounded-[var(--gm-radius-floating)] border border-gm-border bg-gm-surface shadow-2xl">
+      <section ref={dialogRef} tabIndex={-1} className="gm-kb-modal-dialog gm-modal-panel flex max-h-[85vh] w-full max-w-xl flex-col overflow-hidden rounded-[var(--gm-radius-floating)] border border-gm-border bg-gm-surface shadow-2xl">
         {/* Header */}
         <header className="flex shrink-0 items-start justify-between gap-4 border-b border-gm-border px-5 py-4">
           <h2 id="kb-manager-title" className="text-heading font-bold text-gm-text">
             知识库文档管理
           </h2>
           <button
-            ref={closeButtonRef}
             type="button"
             onClick={requestClose}
             aria-label="关闭知识库管理"

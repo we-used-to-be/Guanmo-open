@@ -216,11 +216,13 @@ export function PromptComposer({ onSend, streaming, onCancel, onReasoningModeCha
           />
           {streaming ? (
             <button
+              type="button"
               onClick={onCancel}
-              className="flex-shrink-0 w-8 h-8 rounded-xl bg-gm-error/10 flex items-center justify-center hover:bg-gm-error/20"
+              className="gm-icon-action gm-icon-action--danger w-10 h-7 !rounded-xl bg-gm-error/10"
+              aria-label="停止生成"
               title="停止生成"
             >
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="var(--gm-error)" stroke="none">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="var(--gm-error)" stroke="none" aria-hidden="true">
                 <rect x="6" y="6" width="12" height="12" rx="2" />
               </svg>
             </button>

@@ -10,9 +10,9 @@
       (() => {
         // 只内嵌启动首屏所需的可序列化 descriptor 子集；完整定义由运行时 registry 提供。
         const themeBootstrap = {
-          warm: { colorScheme: 'light', startupCanvas: '#f8f4e8' },
-          light: { colorScheme: 'light', startupCanvas: '#ffffff' },
-          dark: { colorScheme: 'dark', startupCanvas: '#15130f' },
+          warm: { colorScheme: 'light', startupCanvas: '#f2eee5' },
+          light: { colorScheme: 'light', startupCanvas: '#fcfcfb' },
+          dark: { colorScheme: 'dark', startupCanvas: '#1c1b19' },
           paper: { colorScheme: 'light', startupCanvas: '#f1eadc' },
           'github-light': { colorScheme: 'light', startupCanvas: '#f5f7f9' },
         }
@@ -74,7 +74,7 @@
          样式改由 main.tsx import（打进入口 CSS，<link> 加载，'self' 放行）；
          body 回退色与原生窗口 backgroundColor 一同兜底首屏底色。 -->
   </head>
-  <body style="margin:0;background:var(--gmss-canvas, #f8f4e8);color:var(--gmss-text, #794f27);">
+  <body style="margin:0;background:var(--gmss-canvas, #f2eee5);color:var(--gmss-text, #393630);">
     <div id="root"></div>
     <div id="guanmo-startup-shell" aria-hidden="true">
       <div class="gmss-title"><span class="gmss-brand">观墨</span></div>

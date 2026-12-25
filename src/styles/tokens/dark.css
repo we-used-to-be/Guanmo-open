@@ -1,43 +1,43 @@
 /* === 观墨 Deep Dark Theme === */
 [data-theme='dark'] {
   /* Canvas & Surfaces (4-step ladder) */
-  --gm-canvas: #15130f;
-  --gm-surface: #1d1a15;
-  --gm-window-frame: #15130f;
-  --gm-navigation-toolbar: #1c1914;
-  --gm-surface-elevated: #252017;
-  --gm-surface-overlay: #30291e;
-  --gm-surface-hover: rgba(224, 190, 132, 0.1);
+  --gm-canvas: #1c1b19;
+  --gm-surface: #242320;
+  --gm-window-frame: #1c1b19;
+  --gm-navigation-toolbar: #22211f;
+  --gm-surface-elevated: #2e2c29;
+  --gm-surface-overlay: #373430;
+  --gm-surface-hover: rgba(227, 223, 215, 0.1);
 
   /* Borders (hairline system) */
-  --gm-border: #3b3327;
-  --gm-border-subtle: #2d271f;
-  --gm-border-strong: #514532;
-  --gm-border-focus: #58b8ae;
+  --gm-border: #3e3b36;
+  --gm-border-subtle: #33312e;
+  --gm-border-strong: #56524c;
+  --gm-border-focus: #9bafca;
 
   /* Brand Primary */
-  --gm-primary: #58b8ae;
-  --gm-primary-hover: #72c8bf;
-  --gm-primary-active: #449d94;
-  --gm-primary-subtle: rgba(88, 184, 174, 0.13);
+  --gm-primary: #9bafca;
+  --gm-primary-hover: #afbfd6;
+  --gm-primary-active: #869dbc;
+  --gm-primary-subtle: #353b43;
 
   /* Accent (AI) */
-  --gm-accent: #e0be84;
-  --gm-accent-subtle: rgba(224, 190, 132, 0.14);
+  --gm-accent: #d6bd99;
+  --gm-accent-subtle: rgba(227, 223, 215, 0.14);
 
   /* Text Hierarchy */
-  --gm-text: #eee4d2;
-  --gm-text-secondary: #b7aa94;
-  --gm-text-tertiary: #887b66;
-  --gm-text-disabled: #625746;
-  --gm-text-on-primary: #10211f;
+  --gm-text: #e3dfd7;
+  --gm-text-secondary: #bab4ab;
+  --gm-text-tertiary: #a59f96;
+  --gm-text-disabled: #716b64;
+  --gm-text-on-primary: #1c1b19;
 
   /* User Message Bubble (柔和低饱和) */
-  --gm-user-bubble-bg: #2b3b46;
-  --gm-user-bubble-text: #e8f0f3;
+  --gm-user-bubble-bg: #34312d;
+  --gm-user-bubble-text: #e3dfd7;
 
   /* Active Indicator (标签下划线、目录高亮) */
-  --gm-active-indicator: #58b8ae;
+  --gm-active-indicator: #9bafca;
 
   /* Semantic */
   --gm-success: #7bcf9a;
@@ -46,33 +46,33 @@
   --gm-info: #8fb7d8;
 
   /* Editor Specific */
-  --gm-editor-bg: #17140f;
-  --gm-editor-gutter: #1d1a15;
-  --gm-editor-line-highlight: rgba(88, 184, 174, 0.07);
-  --gm-editor-selection: rgba(88, 184, 174, 0.2);
-  --gm-editor-heading: #f2d9a8;
-  --gm-editor-quote: #70d7c7;
-  --gm-editor-code: #e0be84;
-  --gm-editor-link: #72c8bf;
-  --gm-editor-list: #d8a95c;
-  --gm-markdown-heading: #f2d9a8;
-  --gm-markdown-quote-bg: rgba(88, 184, 174, 0.1);
-  --gm-code-bg: #211d16;
-  --gm-code-text: #eee4d2;
-  --gm-code-muted: #9c8f79;
-  --gm-code-command: #72c8bf;
+  --gm-editor-bg: #242320;
+  --gm-editor-gutter: #242320;
+  --gm-editor-line-highlight: var(--gm-surface-hover);
+  --gm-editor-selection: rgba(155, 175, 202, 0.2);
+  --gm-editor-heading: #e3dfd7;
+  --gm-editor-quote: var(--gm-text-secondary);
+  --gm-editor-code: #d6bd99;
+  --gm-editor-link: #afbfd6;
+  --gm-editor-list: #d6bd99;
+  --gm-markdown-heading: #e3dfd7;
+  --gm-markdown-quote-bg: rgba(155, 175, 202, 0.1);
+  --gm-code-bg: #2e2c29;
+  --gm-code-text: #e3dfd7;
+  --gm-code-muted: #b3ada4;
+  --gm-code-command: #afbfd6;
   --gm-code-path: #f0c987;
   --gm-code-error: #ff9a91;
   --gm-code-info: #a8c7e6;
 
   /* Settings and nested modal surfaces */
   --gm-settings-mask-bg: rgba(7, 6, 5, 0.72);
-  --gm-settings-modal-bg: #1d1a15;
-  --gm-settings-modal-border: rgba(238, 228, 210, 0.16);
+  --gm-settings-modal-bg: #242320;
+  --gm-settings-modal-border: rgba(227, 223, 215, 0.16);
   --gm-settings-modal-shadow: 0 18px 50px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.04);
 
   /* Scrollbar */
   --gm-scrollbar-track: transparent;
-  --gm-scrollbar-thumb: #514532;
-  --gm-scrollbar-thumb-hover: #6a5a40;
+  --gm-scrollbar-thumb: #56524c;
+  --gm-scrollbar-thumb-hover: #716c64;
 }

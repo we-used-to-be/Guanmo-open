@@ -1,14 +1,4 @@
-import {
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type CSSProperties,
-  type Dispatch,
-  type ReactNode,
-  type RefObject,
-  type SetStateAction,
-} from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 
 interface TooltipProps {
@@ -18,180 +8,136 @@ interface TooltipProps {
   onlyWhenTruncated?: boolean
 }
 
-type TooltipPosition = {
-  left: number
-  top: number
-  arrowLeft: number
-  anchorCenter: number
+function clamp(value:number,min:number,max:number) {
+  return Math.min(Math.max(value,min),Math.max(min,max))
 }
 
-const TOOLTIP_MARGIN = 8
-const TOOLTIP_ARROW_MARGIN = 12
-const TOOLTIP_FALLBACK_WIDTH = 264
-
-function clamp(value: number, min: number, max: number) {
-  return Math.min(Math.max(value, min), max)
+// A native modal is in the browser top layer; body-level z-index cannot cover it.
+function TooltipBubble({trigger,content}:{trigger:HTMLElement;content:ReactNode}) {
+  const ref=useRef<HTMLDivElement>(null)
+  useLayoutEffect(()=>{
+    const element=ref.current
+    if(!element)return
+    const rect=trigger.getBoundingClientRect()
+    const width=element.offsetWidth,height=element.offsetHeight
+    const center=rect.left+rect.width/2
+    const left=clamp(center-width/2,8,window.innerWidth-width-8)
+    const below=rect.bottom+7
+    const above=below+height>window.innerHeight-8 && rect.top-7-height>=8
+    const top=clamp(above?rect.top-height-7:below,8,window.innerHeight-height-8)
+    // A transformed modal may establish the fixed-position containing block.
+    element.style.left=element.style.top='0'
+    const origin=element.getBoundingClientRect()
+    element.style.left=(left-origin.left)+'px'
+    element.style.top=(top-origin.top)+'px'
+    element.style.setProperty('--gm-tooltip-arrow-left',clamp(center-left,12,width-12)+'px')
+    element.dataset.placement=above?'above':'below'
+  },[trigger,content])
+  return createPortal(<div ref={ref} role="tooltip" className="gm-tooltip"
+    style={{maxWidth:Math.max(0,Math.min(264,window.innerWidth-16))}}>{content}</div>,trigger.closest('dialog[open]')??document.body)
 }
 
-function getTooltipPosition(anchorCenter: number, top: number, tooltipWidth = TOOLTIP_FALLBACK_WIDTH): TooltipPosition {
-  const width = Math.min(tooltipWidth, window.innerWidth - TOOLTIP_MARGIN * 2)
-  const left = clamp(anchorCenter - width / 2, TOOLTIP_MARGIN, window.innerWidth - width - TOOLTIP_MARGIN)
-  const arrowLeft = clamp(anchorCenter - left, TOOLTIP_ARROW_MARGIN, width - TOOLTIP_ARROW_MARGIN)
-  return { left, top, arrowLeft, anchorCenter }
-}
-
-function getTriggerTooltipPosition(trigger: HTMLElement) {
-  const rect = trigger.getBoundingClientRect()
-  return getTooltipPosition(rect.left + rect.width / 2, rect.bottom + 7)
-}
-
-function getTooltipStyle(position: TooltipPosition): CSSProperties {
-  return {
-    left: position.left,
-    top: position.top,
-    '--gm-tooltip-arrow-left': `${position.arrowLeft}px`,
-  } as CSSProperties
-}
-
-function useMeasuredTooltipPosition<T extends TooltipPosition>(
-  tooltipRef: RefObject<HTMLDivElement>,
-  position: T | null,
-  setPosition: Dispatch<SetStateAction<T | null>>,
-) {
-  useLayoutEffect(() => {
-    if (!position || !tooltipRef.current) return
-    const next = getTooltipPosition(position.anchorCenter, position.top, tooltipRef.current.offsetWidth)
-    if (next.left === position.left && next.arrowLeft === position.arrowLeft) return
-    setPosition(current => current ? { ...current, left: next.left, arrowLeft: next.arrowLeft } : current)
-  }, [position, setPosition, tooltipRef])
-}
-
-export function Tooltip({ content, children, className = '', onlyWhenTruncated = false }: TooltipProps) {
-  const triggerRef = useRef<HTMLSpanElement>(null)
-  const tooltipRef = useRef<HTMLDivElement>(null)
-  const timerRef = useRef<number | null>(null)
-  const [position, setPosition] = useState<TooltipPosition | null>(null)
-
-  useMeasuredTooltipPosition(tooltipRef, position, setPosition)
-
-  const hide = () => {
-    if (timerRef.current !== null) window.clearTimeout(timerRef.current)
-    timerRef.current = null
-    setPosition(null)
+function listenDismiss(hide:()=>void,element:HTMLElement) {
+  const dialog=element.closest('dialog')
+  // Only observe while a hint is pending/visible. A removed trigger need not emit pointerout.
+  const observer=new MutationObserver(records=>{
+    if(!element.isConnected||(dialog&&(!dialog.open||records.some(record=>record.type==='attributes'&&record.oldValue!==null))))hide()
+  })
+  observer.observe(document.body,{childList:true,subtree:true})
+  if(dialog)observer.observe(dialog,{attributes:true,attributeFilter:['open'],attributeOldValue:true})
+  const key=(event:KeyboardEvent)=>{if(event.key==='Escape')hide()}
+  window.addEventListener('scroll',hide,true)
+  window.addEventListener('resize',hide)
+  window.addEventListener('keydown',key,true)
+  return ()=>{
+    observer.disconnect()
+    window.removeEventListener('scroll',hide,true)
+    window.removeEventListener('resize',hide)
+    window.removeEventListener('keydown',key,true)
   }
-
-  const show = () => {
-    const trigger = triggerRef.current
-    if (!trigger || (onlyWhenTruncated && trigger.scrollWidth <= trigger.clientWidth)) return
-    const nextPosition = getTriggerTooltipPosition(trigger)
-    timerRef.current = window.setTimeout(() => {
-      setPosition(nextPosition)
-    }, 320)
-  }
-
-  useEffect(() => () => {
-    if (timerRef.current !== null) window.clearTimeout(timerRef.current)
-  }, [])
-
-  return (
-    <>
-      <span
-        ref={triggerRef}
-        className={className}
-        onMouseEnter={show}
-        onMouseLeave={hide}
-        onFocus={show}
-        onBlur={hide}
-      >
-        {children}
-      </span>
-      {position && createPortal(
-        <div ref={tooltipRef} role="tooltip" className="gm-tooltip" style={getTooltipStyle(position)}>
-          {content}
-        </div>,
-        document.body,
-      )}
-    </>
-  )
 }
 
-export function GlobalTooltip() {
-  const activeRef = useRef<{ element: HTMLElement; title: string } | null>(null)
-  const tooltipRef = useRef<HTMLDivElement>(null)
-  const timerRef = useRef<number | null>(null)
-  const [tooltip, setTooltip] = useState<(TooltipPosition & { content: string }) | null>(null)
+export function Tooltip({content,children,className='',onlyWhenTruncated=false}:TooltipProps) {
+  const triggerRef=useRef<HTMLSpanElement>(null)
+  const pending=useRef<ReturnType<typeof setTimeout>|undefined>()
+  const dismiss=useRef<(()=>void)|undefined>()
+  const [trigger,setTrigger]=useState<HTMLElement|null>(null)
+  const hide=()=>{
+    clearTimeout(pending.current)
+    pending.current=undefined
+    dismiss.current?.()
+    dismiss.current=undefined
+    setTrigger(null)
+  }
+  const show=()=>{
+    const element=triggerRef.current
+    if(!element||pending.current!==undefined||trigger||
+      (onlyWhenTruncated&&element.scrollWidth<=element.clientWidth))return
+    dismiss.current=listenDismiss(hide,element)
+    pending.current=setTimeout(()=>{
+      pending.current=undefined
+      if(element.isConnected)setTrigger(element)
+      else hide()
+    },320)
+  }
+  useEffect(()=>()=>{clearTimeout(pending.current);dismiss.current?.()},[])
+  return <>
+    <span ref={triggerRef} className={className} onMouseEnter={show} onMouseLeave={hide}
+      onFocus={show} onBlur={hide}>{children}</span>
+    {trigger&&<TooltipBubble trigger={trigger} content={content}/>}
+  </>
+}
 
-  useMeasuredTooltipPosition(tooltipRef, tooltip, setTooltip)
-
-  useEffect(() => {
-    const clear = () => {
-      if (timerRef.current !== null) window.clearTimeout(timerRef.current)
-      timerRef.current = null
+export function GlobalTooltip(){
+  const [tooltip,setTooltip]=useState<{trigger:HTMLElement;content:string}|null>(null)
+  useEffect(()=>{
+    let active:{element:HTMLElement;title:string}|undefined
+    let timer:ReturnType<typeof setTimeout>|undefined
+    let dismiss:(()=>void)|undefined
+    const clear=()=>{
+      dismiss?.()
+      dismiss=undefined
+      clearTimeout(timer)
+      timer=undefined
       setTooltip(null)
-      const active = activeRef.current
-      if (active && active.element.isConnected) active.element.setAttribute('title', active.title)
-      activeRef.current = null
+      // Preserve a title changed by the owner while it was being displayed.
+      if(active?.element.isConnected&&!active.element.hasAttribute('title'))active.element.setAttribute('title',active.title)
+      active=undefined
     }
-
-    const show = (element: HTMLElement) => {
-      if (activeRef.current?.element === element) return
+    const show=(target:EventTarget|null)=>{
+      const element=target instanceof Element?target.closest<HTMLElement>('[title]'):null
+      if(!element||active?.element===element)return
       clear()
-      const title = element.getAttribute('title')
-      if (!title) return
+      const title=element.getAttribute('title')
+      if(!title)return
       element.removeAttribute('title')
-      activeRef.current = { element, title }
-      const nextPosition = getTriggerTooltipPosition(element)
-      timerRef.current = window.setTimeout(() => {
-        setTooltip({
-          content: title,
-          ...nextPosition,
-        })
-      }, 320)
+      active={element,title}
+      dismiss=listenDismiss(clear,element)
+      timer=setTimeout(()=>{
+        if(element.isConnected)setTooltip({trigger:element,content:title})
+        else clear()
+      },320)
     }
-
-    const findTrigger = (target: EventTarget | null) =>
-      target instanceof Element ? target.closest<HTMLElement>('[title]') : null
-
-    const handlePointerOver = (event: PointerEvent) => {
-      const trigger = findTrigger(event.target)
-      if (trigger) show(trigger)
+    const over=(event:PointerEvent)=>show(event.target)
+    const out=(event:PointerEvent)=>{
+      if(active&&!(event.relatedTarget instanceof Node&&active.element.contains(event.relatedTarget)))clear()
     }
-    const handlePointerOut = (event: PointerEvent) => {
-      const active = activeRef.current?.element
-      if (!active || (event.relatedTarget instanceof Node && active.contains(event.relatedTarget))) return
+    const focus=(event:FocusEvent)=>show(event.target)
+    document.addEventListener('pointerover',over)
+    document.addEventListener('pointerout',out)
+    document.addEventListener('focusin',focus)
+    document.addEventListener('focusout',clear)
+    return ()=>{
+      document.removeEventListener('pointerover',over)
+      document.removeEventListener('pointerout',out)
+      document.removeEventListener('focusin',focus)
+      document.removeEventListener('focusout',clear)
       clear()
     }
-    const handleFocusIn = (event: FocusEvent) => {
-      const trigger = findTrigger(event.target)
-      if (trigger) show(trigger)
-    }
-    const handleFocusOut = () => clear()
-
-    document.addEventListener('pointerover', handlePointerOver)
-    document.addEventListener('pointerout', handlePointerOut)
-    document.addEventListener('focusin', handleFocusIn)
-    document.addEventListener('focusout', handleFocusOut)
-    return () => {
-      document.removeEventListener('pointerover', handlePointerOver)
-      document.removeEventListener('pointerout', handlePointerOut)
-      document.removeEventListener('focusin', handleFocusIn)
-      document.removeEventListener('focusout', handleFocusOut)
-      clear()
-    }
-  }, [])
-
-  return tooltip ? createPortal(
-    <div ref={tooltipRef} role="tooltip" className="gm-tooltip" style={getTooltipStyle(tooltip)}>
-      {tooltip.content}
-    </div>,
-    document.body,
-  ) : null
+  },[])
+  return tooltip&&<TooltipBubble trigger={tooltip.trigger} content={tooltip.content}/>
 }
 
-export function TruncatedText({ text, className = '' }: { text: string; className?: string }) {
-  return (
-    <Tooltip content={text} onlyWhenTruncated className={`min-w-0 truncate ${className}`}>
-      {text}
-    </Tooltip>
-  )
+export function TruncatedText({text,className=''}:{text:string;className?:string}) {
+  return <Tooltip content={text} onlyWhenTruncated className={'min-w-0 truncate '+className}>{text}</Tooltip>
 }

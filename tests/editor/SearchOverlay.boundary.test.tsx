@@ -20,6 +20,26 @@ function makeView(doc: string) {
 afterEach(() => { views.splice(0).forEach((view) => view.destroy()) })
 
 describe('搜索会话边界', () => {
+  it('disables impossible actions, enables them when a match exists, and exposes a named close button', () => {
+    const view = makeView('目标 目标')
+    const close = vi.fn()
+    render(<SearchOverlay onClose={close} editorViewRef={{ current: view }} />)
+    const previous = screen.getByRole('button', { name: '上一个匹配项' })
+    const next = screen.getByRole('button', { name: '下一个匹配项' })
+    const replace = screen.getByRole('button', { name: '替换' })
+    const all = screen.getByRole('button', { name: '全部替换' })
+    expect(previous).toBeDisabled()
+    expect(next).toBeDisabled()
+    expect(replace).toBeDisabled()
+    expect(all).toBeDisabled()
+    fireEvent.change(screen.getByPlaceholderText('搜索...'), { target: { value: '目标' } })
+    expect(previous).toBeEnabled()
+    expect(next).toBeEnabled()
+    expect(replace).toBeEnabled()
+    expect(all).toBeEnabled()
+    fireEvent.click(screen.getByRole('button', { name: '关闭搜索' }))
+    expect(close).toHaveBeenCalledTimes(1)
+  })
   it('真实 CodeMirror 重建后保留输入并绑定新实例', () => {
     const viewRef = { current: null as EditorView | null }
     function Harness({ id, content }: { id: string; content: string }) {
