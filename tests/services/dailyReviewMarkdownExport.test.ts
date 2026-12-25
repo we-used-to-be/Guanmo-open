@@ -58,3 +58,33 @@ it('leaves the pre-existing ordinary Markdown export path unchanged', () => {
   expect(doc.querySelector('img')?.getAttribute('src')).toBe('diagram.png')
   expect(doc.querySelector("meta[http-equiv='Content-Security-Policy']")).toBeNull()
 })
+
+it('embeds print math styles without a remote stylesheet and preserves radical SVG sizing', () => {
+  const source = String.raw`$O=AV$
+
+$$
+O=\operatorname{softmax}\left(\frac{QK^T}{\sqrt{d_k}}+M\right)V
+$$`
+  const css = '.katex .katex-mathml { position: absolute; }'
+  const doc = parse(buildMarkdownHtml(source, 'math', [], css))
+  expect(doc.querySelector('link[rel="stylesheet"]')).toBeNull()
+  expect(doc.head.textContent).toContain(css)
+  expect(doc.querySelectorAll('.katex-html')).toHaveLength(2)
+  expect(doc.querySelector('.katex-display .sqrt svg')).not.toBeNull()
+  expect(doc.head.textContent).toContain('svg:not(.katex svg)')
+})
+
+it('renders sanitized raw and fenced SVG in the shared HTML and print document', async () => {
+  vi.mocked(saveFileDialog).mockResolvedValue('C:/sample/diagram.html')
+  const svg = '<svg viewBox="0 0 40 20" onload="bad()"><circle r="5"/><script>bad()</script></svg>'
+  await exportMarkdownAsHtml([svg, '', '```svg', svg, '```'].join('\n'), 'diagram')
+  const doc = parse(vi.mocked(writeFile).mock.calls.at(-1)![1])
+  expect(doc.querySelectorAll('main svg[viewBox] circle')).toHaveLength(2)
+  expect(doc.querySelector('main script, main [onload], main pre')).toBeNull()
+})
+it('matches export anchors to numbered headings with punctuation and duplicate titles', () => {
+  const doc = parse(buildMarkdownHtml('[目录](#01-示例-cnn)\n\n## 01 示例： CNN\n\n## 01 示例： CNN', '索引'))
+  const id = decodeURIComponent(doc.querySelector('a')!.hash.slice(1))
+  expect(doc.getElementById(id)?.tagName).toBe('H2')
+  expect(doc.querySelectorAll('h2')[1].id).toBe(id + '-2')
+})

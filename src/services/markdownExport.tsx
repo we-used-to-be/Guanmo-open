@@ -1,4 +1,6 @@
-import ReactMarkdown from 'react-markdown'
+import ReactMarkdown, { type Options } from 'react-markdown'
+import type { Root, RootContent } from 'hast'
+import { createHeadingId } from '@/services/markdownToc'
 import { renderToStaticMarkup } from 'react-dom/server'
 import remarkGfm from 'remark-gfm'
 import remarkMath from 'remark-math'
@@ -16,13 +18,30 @@ function escapeHtml(text: string): string {
     .replace(/>/g, '&gt;')
 }
 
-function renderBody(markdown: string, offlineReview: boolean): string {
+type ExportPlugins = NonNullable<Options['rehypePlugins']>
+
+function exportHeadingIds() {
+  return (tree: Root) => {
+    const used = new Map<string, number>()
+    function text(node: RootContent): string {
+      if (node.type === 'text') return node.value
+      return node.type === 'element' ? node.children.map(text).join('') : ''
+    }
+    for (const node of tree.children) {
+      if (node.type === 'element' && /^h[1-6]$/.test(node.tagName)) {
+        node.properties.id = createHeadingId(text(node), used)
+      }
+    }
+  }
+}
+
+function renderBody(markdown: string, offlineReview: boolean, plugins: ExportPlugins): string {
   return renderToStaticMarkup(
     <ReactMarkdown
       remarkPlugins={[remarkGfm, remarkMath, remarkStandaloneDisplayMath]}
       rehypePlugins={offlineReview
         ? [[rehypeKatex, { output: 'mathml', trust: false }]]
-        : [rehypeKatex]}
+        : [...plugins, exportHeadingIds, rehypeKatex]}
       skipHtml={offlineReview}
       components={{
         ...(offlineReview && {
@@ -61,10 +80,10 @@ function getDefaultExportPath(title: string, extension: string, sourcePath?: str
   return `${sourcePath.slice(0, separatorIndex + 1)}${fileName}`
 }
 
-export function buildMarkdownHtml(markdown: string, title: string): string {
+export function buildMarkdownHtml(markdown: string, title: string, plugins: ExportPlugins = [], printMathCss?: string): string {
   const safeTitle = escapeHtml(title || 'Markdown Export')
   const offlineReview = isDailyReviewDocument(markdown)
-  const body = renderBody(offlineReview ? inertMarkdown(markdown) : markdown, offlineReview)
+  const body = renderBody(offlineReview ? inertMarkdown(markdown) : markdown, offlineReview, plugins)
   return `<!doctype html>
 <html lang="zh-CN">
 <head>
@@ -73,7 +92,9 @@ export function buildMarkdownHtml(markdown: string, title: string): string {
   <title>${safeTitle}</title>
   ${offlineReview
     ? `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; style-src 'unsafe-inline'" />`
-    : '<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.22/dist/katex.min.css" />'}
+    : printMathCss !== undefined
+      ? `<style>${printMathCss}</style>`
+      : '<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.22/dist/katex.min.css" />'}
   <style>
     body { margin: 0; background: #fbfaf6; color: #4f3520; font: 16px/1.75 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
     main { max-width: 860px; margin: 0 auto; padding: 48px 28px; background: #fffdf8; min-height: 100vh; }
@@ -109,9 +130,23 @@ export function buildMarkdownHtml(markdown: string, title: string): string {
       pre { overflow: visible !important; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; }
       pre code { white-space: inherit; overflow-wrap: inherit; word-break: inherit; }
       table { width: 100%; table-layout: fixed; }
+      h1, h2, h3, h4, h5, h6 { break-after: avoid; }
+      tr, main > svg { break-inside: avoid; }
       th, td { overflow-wrap: anywhere; word-break: break-word; }
-      img, svg, canvas { max-width: 100% !important; height: auto !important; }
+      img, svg:not(.katex svg), canvas { max-width: 100% !important; height: auto !important; }
+      .katex-display { break-inside: avoid; }
+      .katex-display > .katex { text-align: left; }
       .mermaid, .katex-display { max-width: 100%; overflow: visible !important; }
+      .print-preparing main > h1:first-of-type { text-align: center; }
+      .print-preparing .katex-display { margin-block: 1.4em; }
+      .print-preparing .katex-display > .katex { text-align: center; }
+      .print-preparing main > svg, .print-preparing .mermaid svg, .print-preparing table {
+        margin: 1.25rem auto !important;
+      }
+      .print-preparing .mermaid svg { display: block; }
+      .print-preparing table { table-layout: auto; }
+      .print-preparing :is(th, td) { text-align: center; vertical-align: middle; }
+      .print-preparing td.print-prose { text-align: left; }
     }
   </style>
 </head>
@@ -166,7 +201,12 @@ export async function exportMarkdownAsHtml(markdown: string, title: string, sour
 
 export async function exportMarkdownAsPdf(markdown: string, title: string, sourcePath?: string | null): Promise<void> {
   const exportBaseName = getExportBaseName(title, sourcePath)
-  const html = await buildExportHtml(markdown, exportBaseName, sourcePath)
+  // srcdoc inherits the app's CSP. Use the bundled KaTeX styles and fonts
+  // so the MathML accessibility layer stays hidden even when offline.
+  const printMathCss = isDailyReviewDocument(markdown)
+    ? undefined
+    : (await import('katex/dist/katex.min.css?inline')).default
+  const html = await buildExportHtml(markdown, exportBaseName, sourcePath, printMathCss)
   const iframe = document.createElement('iframe')
 
   iframe.style.position = 'fixed'
@@ -225,8 +265,12 @@ export async function exportMarkdownAsPdf(markdown: string, title: string, sourc
   })
 }
 
-async function buildExportHtml(markdown: string, title: string, sourcePath?: string | null): Promise<string> {
-  const html = buildMarkdownHtml(markdown, title)
+async function buildExportHtml(markdown: string, title: string, sourcePath?: string | null, printMathCss?: string): Promise<string> {
+  // Keep the preview sanitizer lazy and leave unrelated raw HTML escaped.
+  const plugins: ExportPlugins = !isDailyReviewDocument(markdown) && /<svg[\s>]/i.test(markdown)
+    ? [(await import('@/services/markdownHtml')).assistantSvg]
+    : []
+  const html = buildMarkdownHtml(markdown, title, plugins, printMathCss)
   // Review export must not open local image paths or contact external font/script hosts.
   if (isDailyReviewDocument(markdown) || !sourcePath || !isTauri()) return html
 
@@ -314,6 +358,12 @@ function fitWidePrintContent(document: Document): void {
   document.documentElement.classList.add('print-preparing')
   const main = document.querySelector<HTMLElement>('main')
   if (!main) return
+  // KaTeX includes both MathML and visual text. Count only surrounding prose.
+  for (const cell of main.querySelectorAll('td')) {
+    const copy = cell.cloneNode(true) as HTMLTableCellElement
+    copy.querySelectorAll('.katex, math').forEach(math => math.remove())
+    if (copy.textContent.trim().length > 16) cell.classList.add('print-prose')
+  }
   const availableWidth = main.clientWidth
   if (availableWidth <= 0) return
 
