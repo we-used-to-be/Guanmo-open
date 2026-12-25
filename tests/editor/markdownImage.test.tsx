@@ -23,6 +23,31 @@ beforeEach(() => {
 })
 afterEach(cleanup)
 
+describe('SVG 图片尺寸', () => {
+  it('为塌缩的自适应 SVG 提供宽度，并将尺寸信息传给放大视图', () => {
+    const onZoom = vi.fn()
+    render(<MarkdownImage src="https://example.com/diagram.svg" alt="示意图" onZoom={onZoom} />)
+    const image = screen.getByAltText('示意图')
+    Object.defineProperties(image, {
+      naturalWidth: { value: 240 }, naturalHeight: { value: 120 }, offsetWidth: { value: 0 },
+      getClientRects: { value: () => [new DOMRect(0, 0, 0, 0)] },
+    })
+    fireEvent.load(image)
+    expect(screen.getByRole('button')).toHaveStyle({ width: '100%' })
+    fireEvent.click(screen.getByRole('button'))
+    expect(onZoom).toHaveBeenCalledWith(expect.objectContaining({ fitSvg: true, src: 'https://example.com/diagram.svg' }))
+  })
+
+  it('保留显式指定的 SVG 宽度', () => {
+    render(<MarkdownImage src="https://example.com/diagram.svg" alt="示意图" width={120} onZoom={vi.fn()} />)
+    const image = screen.getByAltText('示意图')
+    Object.defineProperties(image, { naturalWidth: { value: 240 }, offsetWidth: { value: 0 }, getClientRects: { value: () => [new DOMRect()] } })
+    fireEvent.load(image)
+    expect(screen.getByRole('button')).not.toHaveStyle({ width: '100%' })
+    expect(image).toHaveAttribute('width', '120')
+  })
+})
+
 describe('Markdown image preview authorization', () => {
   it('authorizes a typed Chinese sibling image before emitting an asset URL', async () => {
     let authorize!: (path: string) => void
@@ -65,7 +90,7 @@ describe('Markdown image preview authorization', () => {
   it('does not bypass backend permissions for a parsed absolute image', async () => {
     mocks.prepare.mockRejectedValue(new Error('outside the Markdown directory'))
     render(<MarkdownPreview content="![external](E:/private/figure.png)" filePath="E:/notes/test.md" />)
-    await waitFor(() => expect(screen.getByAltText('external').closest('button')?.title).toContain('无法加载图片'))
+    await waitFor(() => expect(screen.getByAltText('external').closest('button')).toHaveTextContent('无法加载图片'))
     expect(mocks.prepare).toHaveBeenCalledWith('E:/notes/test.md', 'E:/private/figure.png')
     expect(screen.getByAltText('external').getAttribute('src')).toBeNull()
     expect(mocks.convert).not.toHaveBeenCalled()
@@ -115,7 +140,7 @@ describe('Markdown image preview authorization', () => {
     mocks.requestAccess.mockRejectedValue(new Error('请选择原文件以恢复访问权限'))
     render(<MarkdownImage src="E:/figures/figure.png" filePath="E:/reports/test.md" alt="external" onZoom={vi.fn()} />)
     fireEvent.click(await screen.findByText('无法加载图片，点击选择原图片并授权'))
-    await waitFor(() => expect(screen.getByRole('button').title).toBe('请选择原文件以恢复访问权限'))
+    expect(await screen.findByText('请选择原文件以恢复访问权限')).toBeVisible()
     expect(mocks.prepare).toHaveBeenCalledTimes(1)
     expect(mocks.convert).not.toHaveBeenCalled()
   })
@@ -164,7 +189,7 @@ describe('Markdown image preview authorization', () => {
   it('does not issue an asset request when authorization fails', async () => {
     mocks.prepare.mockRejectedValue(new Error('outside the Markdown directory'))
     render(<MarkdownImage src="C:/private/secret.png" filePath="C:/notes/test.md" alt="figure" onZoom={vi.fn()} />)
-    await waitFor(() => expect(screen.getByRole('button').getAttribute('title')).toContain('无法加载图片'))
+    await waitFor(() => expect(screen.getByRole('button')).toHaveTextContent('无法加载图片'))
     expect(screen.getByAltText('figure').getAttribute('src')).toBeNull()
     expect(mocks.convert).not.toHaveBeenCalled()
   })

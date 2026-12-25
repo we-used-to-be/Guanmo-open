@@ -3,6 +3,13 @@ import { convertFileSrc } from '@tauri-apps/api/core'
 import { isTauri, prepareMarkdownImage, requestSelectedPathAccess } from '@/hooks/useTauri'
 import { decodePreviewImagePath } from '@/services/markdownImagePaths'
 
+export interface ZoomImage {
+  src: string
+  alt: string
+  origin?: { left: number; top: number; width: number; height: number; naturalWidth: number; naturalHeight: number }
+  fitSvg?: boolean
+}
+
 interface MarkdownImageProps {
   src?: string
   alt?: string
@@ -11,7 +18,7 @@ interface MarkdownImageProps {
   height?: string | number
   filePath?: string | null
   line?: number
-  onZoom: (image: { src: string; alt: string; origin?: { left: number; top: number; width: number; height: number; naturalWidth: number; naturalHeight: number } }) => void
+  onZoom: (image: ZoomImage) => void
 }
 
 function localImagePath(src: string, filePath?: string | null): string | null {
@@ -44,6 +51,9 @@ export function MarkdownImage({ src = '', alt = '', title, width, height, filePa
 
   const current = prepared && prepared.filePath === filePath && prepared.imagePath === imagePath ? prepared : null
   const resolvedSrc = imagePath ? current?.src : src
+  const [collapsedSvg, setCollapsedSvg] = useState<string>()
+  const autoSizeSvg = width == null && height == null && /\.svg(?:[?#]|$)/i.test(src)
+  const fitSvg = autoSizeSvg && !!resolvedSrc && collapsedSvg === resolvedSrc
   const failed = Boolean(imagePath && current && !current.src)
   const requestKey = `${filePath}\0${imagePath}`
   const busy = requesting === requestKey
@@ -77,6 +87,7 @@ export function MarkdownImage({ src = '', alt = '', title, width, height, filePa
     <button
       type="button"
       className="gm-markdown-image mx-auto my-4 block max-w-full cursor-zoom-in rounded-xl border border-gm-border bg-transparent p-0 text-left"
+      style={fitSvg ? { width: '100%' } : undefined}
       onClick={(event) => {
         if (failed) void authorizeImage()
         else if (resolvedSrc) {
@@ -85,17 +96,25 @@ export function MarkdownImage({ src = '', alt = '', title, width, height, filePa
           const origin = image && rect && image.naturalWidth && image.naturalHeight
             ? { left: rect.left, top: rect.top, width: rect.width, height: rect.height, naturalWidth: image.naturalWidth, naturalHeight: image.naturalHeight }
             : undefined
-          onZoom({ src: resolvedSrc, alt, origin })
+          onZoom({ src: resolvedSrc, alt, origin, ...(fitSvg && { fitSvg }) })
         }
       }}
       disabled={busy}
-      title={failed ? (current?.error || '无法加载图片：请检查路径，点击选择原图片并授权') : '点击放大图片'}
+      title=""
+      aria-label={!alt && !failed ? '放大图片' : undefined}
       data-md-line={line}
     >
       <img
+        key={resolvedSrc}
         src={resolvedSrc || undefined}
+        onLoad={autoSizeSvg ? ({ currentTarget: image }) => {
+          // A viewBox-only SVG can collapse inside a shrink-to-fit button.
+          if (image.naturalWidth && image.offsetWidth === 0 && image.getClientRects().length) {
+            setCollapsedSvg(resolvedSrc)
+          }
+        } : undefined}
         alt={alt}
-        title={title}
+        aria-description={title}
         width={width}
         height={height}
         referrerPolicy="no-referrer"
@@ -106,6 +125,7 @@ export function MarkdownImage({ src = '', alt = '', title, width, height, filePa
       {failed && (
         <span className="block px-3 py-2 text-sm text-gm-text-secondary">
           {busy ? '正在等待图片授权…' : '无法加载图片，点击选择原图片并授权'}
+          {!busy && current?.error && <span className="block">{current.error}</span>}
         </span>
       )}
     </button>

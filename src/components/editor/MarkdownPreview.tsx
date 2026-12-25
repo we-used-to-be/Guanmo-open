@@ -9,7 +9,7 @@ import { Highlighter } from 'lucide-react'
 import { animate, AnimatePresence, motion, useMotionValue, useReducedMotion } from 'motion/react'
 import { createContext, forwardRef, isValidElement, lazy, memo, Suspense, useCallback, useContext, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
-import { MarkdownImage } from './MarkdownImage'
+import { MarkdownImage, type ZoomImage } from './MarkdownImage'
 import { MORPHING_MOTION_TOKENS } from '@/components/common/useMorphingMotion'
 import { rehypeWindowsImagePaths } from '@/services/markdownImagePaths'
 import { rehypeLocalLinkPaths } from '@/services/markdownLinks'
@@ -596,7 +596,7 @@ export const MarkdownPreview = memo(forwardRef(function MarkdownPreview({
   }, [footnoteIdPrefix, footnoteReferences, model])
   const { hasEmbeddedHtml, requiresWholeDocumentRender } = model
   const [htmlRehypePlugins, setHtmlRehypePlugins] = useState<RehypePlugins | null>(null)
-  const [zoomImage, setZoomImage] = useState<{ src: string; alt: string; origin?: { left: number; top: number; width: number; height: number; naturalWidth: number; naturalHeight: number } } | null>(null)
+  const [zoomImage, setZoomImage] = useState<ZoomImage | null>(null)
   const reducedMotion = useReducedMotion()
   const [pendingSelectionUi, setPendingSelectionUi] = useState<PendingSelectionUi | null>(null)
   const textInputRef = useRef<HTMLTextAreaElement | null>(null)
@@ -3406,7 +3406,7 @@ export const MarkdownPreview = memo(forwardRef(function MarkdownPreview({
 }))
 
 function ImageZoom({ image, onClose, reducedMotion }: {
-  image: { src: string; alt: string; origin?: { left: number; top: number; width: number; height: number; naturalWidth: number; naturalHeight: number } }
+  image: ZoomImage
   onClose: () => void
   reducedMotion: boolean
 }) {
@@ -3414,6 +3414,9 @@ function ImageZoom({ image, onClose, reducedMotion }: {
   const targetScale = useRef(1)
   const overlayRef = useRef<HTMLDivElement>(null)
   const imageRef = useRef<HTMLImageElement>(null)
+  const [svgRatio, setSvgRatio] = useState(() => image.fitSvg && image.origin
+    ? image.origin.naturalWidth / image.origin.naturalHeight
+    : undefined)
   const imageScale = useMotionValue(1)
   const x = useMotionValue(0)
   const y = useMotionValue(0)
@@ -3465,16 +3468,26 @@ function ImageZoom({ image, onClose, reducedMotion }: {
       </button>
       <motion.div
         className="flex max-h-full max-w-full items-center justify-center"
-        initial={reducedMotion ? false : getImageZoomOrigin(image.origin)}
+        initial={reducedMotion ? false : getImageZoomOrigin(image.origin, svgRatio)}
         animate={{ x: 0, y: 0, scaleX: 1, scaleY: 1 }}
-        exit={reducedMotion ? {} : getImageZoomOrigin(image.origin)}
+        exit={reducedMotion ? {} : getImageZoomOrigin(image.origin, svgRatio)}
         transition={reducedMotion ? { duration: 0 } : MORPHING_MOTION_TOKENS.surface}
         onClick={(event) => event.stopPropagation()}
       >
         <motion.img
           ref={imageRef} src={image.src} alt={image.alt} referrerPolicy="no-referrer" loading="lazy" decoding="async"
           className="max-h-[calc(100vh-64px)] max-w-[calc(100vw-64px)] rounded-xl bg-gm-surface object-contain shadow-2xl"
-          drag={scale > 1} dragMomentum={false} style={{ x, y, scale: imageScale, cursor: scale > 1 ? 'grab' : 'default' }}
+          onLoad={({ currentTarget: img }) => {
+            // Percentage-sized SVGs can collapse inside the zoom dialog's flex wrapper.
+            if (!img.offsetWidth && img.naturalWidth && img.naturalHeight && /\.svg(?:[?#]|$)/i.test(image.src)) {
+              setSvgRatio(img.naturalWidth / img.naturalHeight)
+            }
+          }}
+          drag={scale > 1} dragMomentum={false}
+          style={{
+            x, y, scale: imageScale, cursor: scale > 1 ? 'grab' : 'default',
+            width: svgRatio ? `min(100vw - 64px, (100vh - 64px) * ${svgRatio})` : undefined,
+          }}
         />
       </motion.div>
       <div className="absolute bottom-5 z-10 flex items-center gap-2 rounded-full bg-gm-surface px-3 py-2 text-gm-text shadow-lg" onClick={(event) => event.stopPropagation()}>
@@ -3486,9 +3499,10 @@ function ImageZoom({ image, onClose, reducedMotion }: {
   )
 }
 
-function getImageZoomOrigin(origin?: { left: number; top: number; width: number; height: number; naturalWidth: number; naturalHeight: number }) {
+function getImageZoomOrigin(origin: ZoomImage['origin'], svgRatio?: number) {
   if (!origin || !origin.width || !origin.height) return { x: 0, y: 0, scaleX: 1, scaleY: 1 }
-  const scale = Math.min(1, (window.innerWidth - 64) / origin.naturalWidth, (window.innerHeight - 64) / origin.naturalHeight)
+  // Match the dialog layout from the first frame, including SVGs without intrinsic dimensions.
+  const scale = Math.min(svgRatio ? Infinity : 1, (window.innerWidth - 64) / origin.naturalWidth, (window.innerHeight - 64) / origin.naturalHeight)
   const width = origin.naturalWidth * scale
   const height = origin.naturalHeight * scale
   return {
