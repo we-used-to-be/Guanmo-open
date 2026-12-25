@@ -1,7 +1,8 @@
 # Agent Router V2
 
 > 历史设计：混合分流已从一般聊天移除；当前实现以 [统一聊天目录与证据契约](agent-contracts/ai-selection.md) 为准。
-
+>
+> 当前普通发送：`useAiChat` → `buildChatTurn`（固定 Agent 模式、目录资格检查）→ `prepareCompressedChatHistory` → `runAgent`。无需工具时直接作答，不前置规则评分、语义分类或隐式记忆预检索；独立路由模型仅保留仍明确调用的入口。以下范围、流程及实验均为历史纪实。
 
 ## 范围与调用链
 

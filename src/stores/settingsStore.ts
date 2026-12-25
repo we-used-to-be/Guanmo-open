@@ -1,3 +1,4 @@
+import { normalizeReviewOverrides, reviewContextChanged, reviewTargetKey, updateReviewOverrides } from '@/services/ai/modelCapabilities'
 import { DEFAULT_STATUS_DISPLAY, normalizeStatusDisplay, type StatusDisplay } from '@/services/statusQuotes'
 import { pendingLegacyCredentials } from '@/services/legacyApiCredentials'
 import { create } from 'zustand'
@@ -95,6 +96,11 @@ interface SettingsState {
   statusDisplay: StatusDisplay
   updateStatusDisplay: (settings: Partial<StatusDisplay>) => void
   ai: AiConfig
+  aiContextOverrides: Record<string, number>
+  setAiContextWindow: (target: AiConfig, value: number | null) => void
+  reviewContextOverrides: Record<string, number>
+  setReviewContextWindow: (target: AiConfig, value: number | null) => void
+  resetReviewContextWindows: () => void
   editor: EditorSettings
   appearance: AppearanceSettings
   webSearch: WebSearchConfig
@@ -242,6 +248,20 @@ export const useSettingsStore = create<SettingsState>()(
       statusDisplay: DEFAULT_STATUS_DISPLAY,
       updateStatusDisplay: (settings) => set((state) => ({ statusDisplay: normalizeStatusDisplay({ ...state.statusDisplay, ...settings }) })),
       ai: DEFAULT_AI_CONFIG,
+      aiContextOverrides: {},
+      setAiContextWindow: (target, value) => {
+        const key = reviewTargetKey(target)
+        if (!key || (value !== null && ![8192,16384,32768,65536,131072,262144].includes(value))) return
+        set(s => ({aiContextOverrides: {...s.aiContextOverrides,[key]:value ?? 0},
+          reviewContextOverrides:updateReviewOverrides(s.reviewContextOverrides,target,null)}))
+        reviewContextChanged()
+      },
+      reviewContextOverrides: {},
+      resetReviewContextWindows: () => { set({ reviewContextOverrides: {}, aiContextOverrides: {} }); reviewContextChanged() },
+      setReviewContextWindow: (target, value) => {
+        set(s => ({ reviewContextOverrides: updateReviewOverrides(s.reviewContextOverrides, target, value) }))
+        reviewContextChanged()
+      },
       editor: DEFAULT_EDITOR_SETTINGS,
       appearance: DEFAULT_APPEARANCE_SETTINGS,
       webSearch: DEFAULT_WEB_SEARCH,
@@ -556,6 +576,8 @@ export const useSettingsStore = create<SettingsState>()(
           ...saved,
           statusDisplay: normalizeStatusDisplay(saved.statusDisplay),
           ai: patchedAi || current.ai,
+          aiContextOverrides: normalizeReviewOverrides(saved.aiContextOverrides, undefined, true),
+          reviewContextOverrides: normalizeReviewOverrides(saved.reviewContextOverrides, patchedAi),
           customChatPresets: patchedChatPresets.length > 0 ? patchedChatPresets : current.customChatPresets,
           customEmbeddingPresets: patchedEmbPresets.length > 0 ? patchedEmbPresets : current.customEmbeddingPresets,
           editor: (() => {

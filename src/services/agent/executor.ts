@@ -38,7 +38,7 @@ import {
   LOCAL_RESEARCH_ANSWER_PROMPT,
   WEB_COMPARISON_ANSWER_PROMPT,
 } from './answerInstructions'
-import { markCurrentTurnStart, markCompactableReadGroup, withContextOverflowRecovery } from '@/services/ai/contextBudget'
+import { markCurrentTurnStart, markCompactableReadGroup, withContextOverflowRecovery, fitModelRequest, estimateRequestTokens } from '@/services/ai/contextBudget'
 import { extractReadingArtifactReferences, mergeReadingArtifactReferences } from './readingArtifactReferences'
 import {
   finishAgentTrace,
@@ -643,7 +643,7 @@ export async function executeTool(
     return { result, rawResult: result, status: 'tool_error' }
   }
 
-  const toolSpanId = startAgentTraceSpan(diagnosticRunId, 'tool', { tool: name })
+  const toolSpanId = import.meta.env.DEV ? startAgentTraceSpan(diagnosticRunId, 'tool', { tool: name }) : undefined
   const diagnosticStartedAt = performance.now()
   let execution: Awaited<ReturnType<typeof runToolWithTimeout>>
   let hasTextOutsideSelection: boolean | undefined
@@ -660,12 +660,12 @@ export async function executeTool(
       signal,
     )
   } catch (error) {
-    finishAgentTraceSpan(diagnosticRunId, toolSpanId, 'error', { result: 'exception' })
+    if (import.meta.env.DEV) finishAgentTraceSpan(diagnosticRunId, toolSpanId, 'error', { result: 'exception' })
     void import('@/services/productionDiagnostics').then(({ recordDiagnostic }) =>
       recordDiagnostic('agent.tool_failed', 'error', performance.now() - diagnosticStartedAt, undefined, name as AgentToolName)).catch(() => undefined)
     throw error
   }
-  finishAgentTraceSpan(
+  if (import.meta.env.DEV) finishAgentTraceSpan(
     diagnosticRunId,
     toolSpanId,
     execution.status === 'success' ? 'success' : execution.status === 'tool_error' ? 'error' : execution.status,
@@ -895,7 +895,43 @@ export function validateSelectionContextReadLevel(completedLevel: 0 | 1 | 2, req
  * Run the agent with a user query.
  * Uses structured JSON tool calling with intent-based tool selection.
  */
+function initialAgentMessages({ query, chatHistory=[], untrustedContext, customPreferencePrompt }: AgentRunRequest,
+  systemPrompt:string, allowsInlineSelectionEdit:boolean, needsInput:string[],hasBlockedTools:boolean,answerInstruction:string|undefined,acceptedAt:number) {
+  const contextMessage = buildUntrustedContextMessage(untrustedContext || '')
+  const turnInstructions = [
+    `设备时钟（本轮发起时）：${new Date(acceptedAt).toISOString()}，时区 ${Intl.DateTimeFormat().resolvedOptions().timeZone}`,
+    allowsInlineSelectionEdit
+      ? '本轮改写工具可选。用户需要唯一一份可直接替换整个选区的稿件时，调用 replace_current_tab_text，newText 只放完整稿件，省略 oldText 和 replaceWholeDocument。调用时正文留空或只重复相同稿件。优先原生调用；文本兼容时只在回答末尾单独使用 ```guanmo-edit 代码块，块内为 {"tool":"replace_current_tab_text","args":{"targetId":"本轮目标 ID","newText":"完整稿件"}}。如果用户只想讨论、解释、比较或查看多个版本，正常回答即可，不调用改写工具。'
+      : '',
+    customPreferencePrompt?.trim() ? `【用户偏好层】\n${customPreferencePrompt.trim()}` : '',
+    needsInput.length ? '部分候选工具缺少本轮授权的必要输入；如回答依赖这些输入，请用户添加目标文件或选区。不得假装已读取或修改。' : '',
+    hasBlockedTools ? '部分候选工具当前不可用或未获授权；请说明限制，不得声称已检索、没有资料或已完成操作。' : '',
+  ].filter(Boolean).join('\n\n')
+  const messages: ModelMessage[] = [
+    { role: 'system', content: systemPrompt },
+    ...chatHistory,
+    ...(turnInstructions ? [{ role: 'user' as const, content: turnInstructions }] : []),
+    ...(contextMessage ? [contextMessage] : []),
+    ...(answerInstruction ? [{ role: 'user' as const, content: answerInstruction }] : []),
+    { role: 'user', content: query },
+  ]
+  markCurrentTurnStart(messages[1 + chatHistory.length])
+
+  return messages
+}
+export function estimateAgentInitialRequest(request:AgentRunRequest,scope:NonNullable<ReturnType<typeof getAgentScopeContext>>) {
+  const eligibility=currentToolEligibilityContext(request.currentUserQuery??request.rawQuery??request.query,scope)
+  const required=request.requiredCapabilities??[]
+  const candidate=qualifyCandidates(CHAT_CATALOG.filter(name=>request.candidateToolNames?.includes(name)),eligibility).available
+  const config={...DEFAULT_CONFIG,systemPrompt:defaultAgentPrompt(request.proactiveSvg),...request.config}
+  return estimateRequestTokens(initialAgentMessages(request,buildSystemPrompt(config),
+    Boolean(getVersionedEditSelection(scope.contextTags) && candidate.includes('replace_current_tab_text')),
+    required.includes('selection_context')&&!eligibility.hasSelection?['selection']:[],
+    required.length>0&&!eligibility.desktop,request.routingDecision?.answerInstruction,scope.acceptedAt??Date.now()),getToolsForLLM(candidate))
+}
+
 async function runAgentInternal({
+  client:preparedClient,
   query,
   chatHistory = [],
   config = {},
@@ -934,7 +970,7 @@ async function runAgentInternal({
   }
 
   const mergedConfig = { ...DEFAULT_CONFIG, systemPrompt: defaultAgentPrompt(proactiveSvg), ...config }
-  const client = getAiClient()
+  const client = preparedClient??getAiClient()
   const userIntent = currentUserQuery ?? rawQuery ?? query
   const editIntent = currentUserQuery ?? userIntent
 
@@ -955,25 +991,8 @@ async function runAgentInternal({
   const systemPrompt = buildSystemPrompt(mergedConfig)
   let llmTools = candidateTools.length > 0 ? getToolsForLLM(activeToolNames) : []
 
-  const contextMessage = buildUntrustedContextMessage(untrustedContext || '')
-  const turnInstructions = [
-    `设备时钟（本轮发起时）：${new Date(getAgentScopeContext()?.acceptedAt ?? Date.now()).toISOString()}，时区 ${Intl.DateTimeFormat().resolvedOptions().timeZone}`,
-    allowsInlineSelectionEdit
-      ? '本轮改写工具可选。用户需要唯一一份可直接替换整个选区的稿件时，调用 replace_current_tab_text，newText 只放完整稿件，省略 oldText 和 replaceWholeDocument。调用时正文留空或只重复相同稿件。优先原生调用；文本兼容时只在回答末尾单独使用 ```guanmo-edit 代码块，块内为 {"tool":"replace_current_tab_text","args":{"targetId":"本轮目标 ID","newText":"完整稿件"}}。如果用户只想讨论、解释、比较或查看多个版本，正常回答即可，不调用改写工具。'
-      : '',
-    customPreferencePrompt?.trim() ? `【用户偏好层】\n${customPreferencePrompt.trim()}` : '',
-    needsInput.length ? '部分候选工具缺少本轮授权的必要输入；如回答依赖这些输入，请用户添加目标文件或选区。不得假装已读取或修改。' : '',
-    hasBlockedTools ? '部分候选工具当前不可用或未获授权；请说明限制，不得声称已检索、没有资料或已完成操作。' : '',
-  ].filter(Boolean).join('\n\n')
-  let messages: ModelMessage[] = [
-    { role: 'system', content: systemPrompt },
-    ...chatHistory,
-    ...(turnInstructions ? [{ role: 'user' as const, content: turnInstructions }] : []),
-    ...(contextMessage ? [contextMessage] : []),
-    ...(answerInstruction ? [{ role: 'user' as const, content: answerInstruction }] : []),
-    { role: 'user', content: query },
-  ]
-  markCurrentTurnStart(messages[1 + chatHistory.length])
+  let messages = initialAgentMessages({query,chatHistory,untrustedContext,customPreferencePrompt},
+    systemPrompt,allowsInlineSelectionEdit,needsInput,hasBlockedTools,answerInstruction,getAgentScopeContext()?.acceptedAt??Date.now())
 
   const steps: AgentStep[] = []
   let toolCalls = 0
@@ -1227,18 +1246,22 @@ async function runAgentInternal({
     setTimeout(resolve, 0)
   })
 
+  let hadSideEffects=false
+  let partialVisibleAnswer = ''
   const requestAgentCompletion = async () => {
+    partialVisibleAnswer = ''
     let hasPublishedContent = false
     let beganToolOutput = false
-    const send = async (currentMessages: ModelMessage[]) => {
+    let receivedText = false
+    const send = async (currentMessages: ModelMessage[], contextRecoveryWindow?: number) => {
       if (signal?.aborted) throw new DOMException('Agent cancelled', 'AbortError')
       if (remainingDeadlineMs() <= 0) throw new DOMException('Agent deadline exceeded', 'TimeoutError')
       const canStreamAnswer = checkRequiredCapabilities(mergedRequired, calledToolNames).length === 0
         && unmetReadCapabilities().length === 0
-      const modelSpanId = startAgentTraceSpan(diagnosticRunId, 'model_request', {
+      const modelSpanId = import.meta.env.DEV ? startAgentTraceSpan(diagnosticRunId, 'model_request', {
         streaming: streamEnabled,
         messageCount: currentMessages.length,
-      })
+      }) : undefined
       try {
         if (!streamEnabled) {
           const response = await client.chat({
@@ -1246,10 +1269,11 @@ async function runAgentInternal({
             signal,
             temperature,
             reasoningMode,
+            contextRecoveryWindow, allowParameterRetry: !hadSideEffects && !contextRecoveryWindow,
             tools: llmTools.length ? llmTools : undefined,
             toolChoice: llmTools.length ? 'auto' : undefined,
           })
-          finishAgentTraceSpan(diagnosticRunId, modelSpanId, 'success')
+          if (import.meta.env.DEV) finishAgentTraceSpan(diagnosticRunId, modelSpanId, 'success')
           return response
         }
 
@@ -1262,6 +1286,7 @@ async function runAgentInternal({
           signal,
           temperature,
           reasoningMode,
+          contextRecoveryWindow, allowParameterRetry: !hadSideEffects && !contextRecoveryWindow,
           tools: llmTools.length ? llmTools : undefined,
           toolChoice: llmTools.length ? 'auto' : undefined,
         })) {
@@ -1277,9 +1302,11 @@ async function runAgentInternal({
             }
           }
           if (chunk.content) {
+            receivedText = true
             content += chunk.content
             if (canStreamAnswer && !signal?.aborted) {
               hasPublishedContent = true
+              partialVisibleAnswer = content
               onStreamContent?.(content)
             }
           }
@@ -1289,7 +1316,7 @@ async function runAgentInternal({
           }
         }
 
-        finishAgentTraceSpan(diagnosticRunId, modelSpanId, 'success')
+        if (import.meta.env.DEV) finishAgentTraceSpan(diagnosticRunId, modelSpanId, 'success')
         return {
           id: '',
           content,
@@ -1311,23 +1338,25 @@ async function runAgentInternal({
         const status = signal?.reason === 'deadline' || error instanceof DOMException && error.name === 'TimeoutError'
           ? 'timeout'
           : signal?.aborted ? 'cancelled' : 'error'
-        finishAgentTraceSpan(diagnosticRunId, modelSpanId, status, { error: status })
+        if (import.meta.env.DEV) finishAgentTraceSpan(diagnosticRunId, modelSpanId, status, { error: status })
         throw error
       }
     }
 
-    const sendWithCapabilityFallback = async (current: ModelMessage[]) => {
-      try { return await send(current) } catch (error) {
-        if (!llmTools.length || !rejectsNativeTools(error) || hasPublishedContent || beganToolOutput || toolCalls || signal?.aborted) throw error
+    const sendWithCapabilityFallback = async (current: ModelMessage[], contextRecoveryWindow?: number) => {
+      try { return await send(current,contextRecoveryWindow) } catch (error) {
+        if (hadSideEffects || contextRecoveryWindow || !llmTools.length || !rejectsNativeTools(error) || hasPublishedContent || beganToolOutput || toolCalls || signal?.aborted) throw error
         unsupportedToolClients.add(client)
         llmTools = []
         candidateTools.length = 0
         if (unmetReadCapabilities().length) throw new Error('当前模型不支持完成本轮必需的工具读取。')
-        return send([...current.slice(0, -1), { role: 'user', content: '当前连接不支持工具。不声称已经读取、写入或创建。' }, ...current.slice(-1)])
+        return send(fitModelRequest([...current.slice(0, -1), { role: 'user', content: '当前连接不支持工具。不声称已经读取、写入或创建。' }, ...current.slice(-1)],{contextWindow:client.contextWindow,maxOutputTokens:client.maxOutputTokens}))
       }
     }
     return withContextOverflowRecovery(messages, sendWithCapabilityFallback, {
+      client,reasoningMode,
       contextWindow: client.contextWindow,
+      canRetry: () => !hadSideEffects && !hasPublishedContent && !receivedText && !beganToolOutput,
       tools: llmTools.length ? llmTools : undefined,
       isCancelled: () => Boolean(signal?.aborted) || remainingDeadlineMs() <= 0,
       onRetry: (reduced) => {
@@ -1471,6 +1500,9 @@ async function runAgentInternal({
       content = response.content
       modelResponseIncomplete = Boolean(response.incomplete)
 
+      if (modelResponseIncomplete) {
+        return { answer: partialVisibleAnswer ? partialVisibleAnswer + '\n\n> 模型回复中断，已保留收到的部分。' : '模型回复中断，请缩小问题或重试。', steps, toolCalls, reason: 'error', ...sourceMetadata() }
+      }
       // 收集所有原生工具调用
       if (response.toolCalls && response.toolCalls.length > 0) {
         hasNativeCalls = true
@@ -1487,7 +1519,7 @@ async function runAgentInternal({
       if (signal?.reason === 'deadline' || remainingDeadlineMs() <= 0) return deadlineResult()
       const msg = err instanceof Error ? err.message : String(err)
       return {
-        answer: `AI 请求失败: ${msg}`,
+        answer: partialVisibleAnswer ? partialVisibleAnswer + '\n\n> 模型回复中断，已保留收到的部分。' : `AI 请求失败: ${msg}`,
         steps,
         toolCalls,
         reason: 'error',
@@ -1655,6 +1687,7 @@ async function runAgentInternal({
       }
       const executed = toolResult.executed !== false
       if (executed) {
+        if(!isReadTool(name))hadSideEffects=true
         calledToolNames.push(name)
         toolCalls++
       }
@@ -1792,8 +1825,8 @@ export async function runAgent(request: AgentRunRequest): Promise<AgentResult> {
   if (parentSignal?.aborted) forwardCancellation()
   else parentSignal?.addEventListener('abort', forwardCancellation, { once: true })
   const timer = setTimeout(() => controller.abort('deadline'), deadlineMs)
-  const ownsDiagnosticTrace = !('diagnosticRunId' in request)
-  const diagnosticRunId = ownsDiagnosticTrace ? startAgentTrace({
+  const ownsDiagnosticTrace = import.meta.env.DEV && !('diagnosticRunId' in request)
+  const diagnosticRunId = import.meta.env.DEV && ownsDiagnosticTrace ? startAgentTrace({
     mode: request.routingDecision?.mode ?? 'agent',
     metadata: {
       candidateToolCount: request.candidateToolNames?.length ?? 0,
@@ -1810,7 +1843,7 @@ export async function runAgent(request: AgentRunRequest): Promise<AgentResult> {
       : result.reason === 'error'
         ? (controller.signal.aborted ? 'cancelled' : 'error')
         : 'completed'
-    if (ownsDiagnosticTrace) {
+    if (import.meta.env.DEV && ownsDiagnosticTrace) {
       finishAgentTrace(diagnosticRunId, status, {
         reason: result.reason,
         toolCalls: result.toolCalls,
@@ -1820,7 +1853,7 @@ export async function runAgent(request: AgentRunRequest): Promise<AgentResult> {
     return result
   } catch (error) {
     const status = controller.signal.reason === 'deadline' ? 'timeout' : controller.signal.aborted ? 'cancelled' : 'error'
-    if (ownsDiagnosticTrace) finishAgentTrace(diagnosticRunId, status, { reason: status })
+    if (import.meta.env.DEV && ownsDiagnosticTrace) finishAgentTrace(diagnosticRunId, status, { reason: status })
     throw error
   } finally {
     clearTimeout(timer)

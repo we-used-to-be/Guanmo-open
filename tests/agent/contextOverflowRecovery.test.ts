@@ -124,7 +124,7 @@ describe('context overflow recovery at production entry points', () => {
     expect(messages.some(m => m.content.includes('old question'))).toBe(true)
   })
 
-  it.each(['agent', 'final'])('clears only the current partial stream before retry (%s)', async (entry) => {
+  it.each(['agent', 'final'])('never replays an already-streamed partial answer (%s)', async (entry) => {
     streamChat.mockImplementationOnce(async function* (request) {
       requests.push(request.messages.slice())
       yield { content: 'partial', done: false }
@@ -133,12 +133,15 @@ describe('context overflow recovery at production entry points', () => {
     responses.push([{ content: 'fresh answer', done: true }])
     const updates: string[] = []
     if (entry === 'agent') {
-      await runAgent({ query: 'current question', chatHistory: history, candidateToolNames: ['read_reading_artifacts'], onStreamContent: content => updates.push(content) })
+      const result=await runAgent({ query: 'current question', chatHistory: history, candidateToolNames: ['read_reading_artifacts'], onStreamContent: content => updates.push(content) })
+      expect(result.reason).toBe('error')
+      expect(result.answer).toContain('partial')
     } else {
-      await streamFinalAnswer({ client, messages: [...history, { role: 'user', content: 'current question' }], streamEnabled: true, onUpdate: content => updates.push(content), isCancelled: () => false })
+      await expect(streamFinalAnswer({ client, messages: [...history, { role: 'user', content: 'current question' }], streamEnabled: true, onUpdate: content => updates.push(content), isCancelled: () => false })).rejects.toThrow('context length exceeded')
     }
-    expect(requests).toHaveLength(2)
-    expect(updates).toEqual(['partial', '', 'fresh answer'])
+    expect(requests).toHaveLength(1)
+    expect(updates).toEqual(['partial'])
+    expect(execute).not.toHaveBeenCalled()
   })
 
   it.each(['agent', 'final'])('does not retry after signal cancellation even with an overflow error (%s)', async (entry) => {
@@ -187,6 +190,19 @@ describe('context overflow recovery at production entry points', () => {
     expect(result.answer).toBe('answer')
   })
 
+  it('does not replay after a side-effect-capable tool was executed',async()=>{
+    const {registerTool,getTool}=await import('@/services/agent/toolRegistry')
+    const original=getTool('save_memory')!
+    const write=vi.fn(async()=> 'synthetic completed effect')
+    registerTool({...original,execute:write})
+    responses.push({...answer,content:'',toolCalls:[{name:'save_memory',args:{content:'匿名偏好',category:'preference'}}]},overflow(),answer)
+    try {
+      const result=await runAgent({query:'请记住我喜欢匿名设置',chatHistory:history,candidateToolNames:['save_memory'],streamEnabled:false})
+      expect(write).toHaveBeenCalledTimes(1)
+      expect(requests).toHaveLength(2)
+      expect(result.reason).toBe('error')
+    } finally { registerTool(original) }
+  })
   it('keeps the current edit target and emits a pending confirmation once after recovery', async () => {
     const filePath = 'C:/Temp/anonymous.md'
     useEditorStore.setState({ tabs: [{ id: 'anonymous-tab', title: 'anonymous', filePath, content: 'anonymous original',
@@ -223,4 +239,26 @@ describe('context overflow recovery at production entry points', () => {
       registerTool(original)
     }
   })
+})
+
+it('applies temporary recovery only to the second request without shrinking the provider hard window',async()=>{
+  const {withContextOverflowRecovery}=await import('@/services/ai/contextBudget')
+  const query:ModelMessage[]=[{role:'user',content:'current question'}]
+  const client={contextWindow:8192,maxOutputTokens:Infinity,observeContextOverflow:vi.fn(()=>4096)}
+  const send=vi.fn<(m:ModelMessage[],window?:number)=>Promise<ChatResponse>>().mockRejectedValueOnce(overflow()).mockResolvedValueOnce(answer)
+  await expect(withContextOverflowRecovery(query,send,{client,isCancelled:()=>false,reasoningMode:'on'})).resolves.toBe(answer)
+  expect(send.mock.calls[0][1]).toBeUndefined()
+  expect(send.mock.calls[1][1]).toBe(4096)
+  expect(client.contextWindow).toBe(8192)
+})
+
+it('final response cannot retry after caller has observed side-effecting tools',async()=>{
+  const {streamChatResponse}=await import('@/services/aiChatFlow')
+  const query:ModelMessage[]=[{role:'user',content:'current question'}]
+  const request=vi.fn().mockRejectedValueOnce(overflow()).mockResolvedValueOnce(answer)
+  const provider={chat:request,contextWindow:8192,maxOutputTokens:Infinity,observeContextOverflow:vi.fn(()=>4096)} as unknown as AiProvider
+  await expect(streamChatResponse({client:provider,messages:query,streamEnabled:false,onUpdate:vi.fn(),isCancelled:()=>false,allowContextRetry:false,allowParameterRetry:false})).rejects.toThrow('context length exceeded')
+  expect(request).toHaveBeenCalledTimes(1)
+  expect(request.mock.calls[0][0]).toMatchObject({allowParameterRetry:false})
+  expect(provider.observeContextOverflow).not.toHaveBeenCalled()
 })

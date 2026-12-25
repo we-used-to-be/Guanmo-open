@@ -1,3 +1,4 @@
+import { readReviewUsage } from './reviewUsage'
 import type { StreamChunk } from './types'
 import { AiError } from './errors'
 
@@ -21,7 +22,7 @@ export function reviewGatewaySignal(value: unknown): {code:string;param?:string}
 
 export async function* parseSSEStream(
   response: Response,
-  options: { strictErrors?: boolean; reviewErrors?: boolean } = {},
+  options: { strictErrors?: boolean; reviewErrors?: boolean; contextErrors?:boolean } = {},
 ): AsyncIterable<StreamChunk> {
   const reader = response.body?.getReader()
   if (!reader) throw new Error('No response body')
@@ -36,14 +37,6 @@ export async function* parseSSEStream(
     .filter(line=>line.startsWith('data:'))
     .map(line=>line.slice(5).trimStart())
     .join('\n')
-
-  const validUsage=(value:unknown):StreamChunk['usage']=>{
-    if(!value||typeof value!=='object')return
-    const {prompt_tokens:prompt,completion_tokens:completion,total_tokens:total}=value as Record<string,unknown>
-    const count=(n:unknown):n is number=>typeof n==='number'&&Number.isSafeInteger(n)&&n>=0
-    if(count(prompt)&&count(completion)&&count(total))
-      return {promptTokens:prompt,completionTokens:completion,totalTokens:total}
-  }
 
   const parseEvent = (eventText: string): StreamChunk | null => {
     const data=payload(eventText)
@@ -75,14 +68,18 @@ export async function* parseSSEStream(
           }))
       : undefined
     const hasError = Boolean(parsed.error || choice?.error)
-    if(hasError && options.reviewErrors){
+    if(hasError && (options.reviewErrors || options.contextErrors)){
       const signal=reviewGatewaySignal(parsed.error||choice?.error)
       if(signal?.code==='content_filter')return {content:'',done:true,incomplete:true,finishReason:'content_filter'}
-      if(signal?.code==='context_length_exceeded')throw new AiError('模型报告上下文超限','context_length_exceeded',400)
+      if(signal?.code==='context_length_exceeded'){
+        const details=parsed.error||choice?.error
+        const window=details?.context_window??details?.max_context_length??details?.context_length
+        throw Object.assign(new AiError('模型报告上下文超限','context_length_exceeded',400),{reportedContextWindow:Number.isSafeInteger(window)?window:undefined})
+      }
     }
     if (hasError && options.strictErrors) throw new Error('API 流式响应返回错误')
     const done = Boolean(choice?.finish_reason) || hasError
-    const usage=options.reviewErrors?validUsage(parsed.usage):undefined
+    const usage=options.reviewErrors?readReviewUsage(parsed.usage):undefined
     return { content, done, toolCallDeltas, ...(usage?{usage}:{}),
       ...(typeof choice?.finish_reason === 'string' ? { finishReason: choice.finish_reason } : {}),
       ...(hasError || isIncompleteFinishReason(choice?.finish_reason) ? { incomplete: true } : {}) }
@@ -103,7 +100,7 @@ export async function* parseSSEStream(
         try {
           const value=JSON.parse(data)
           if(!Array.isArray(value?.choices)||value.choices.length||value.error)return finish
-          const usage=validUsage(value.usage)
+          const usage=readReviewUsage(value.usage)
           if(usage)return {...finish,usage}
         } catch {return finish}
       }

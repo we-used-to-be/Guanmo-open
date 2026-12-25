@@ -2,8 +2,13 @@ import type { ChatMessage, ChatTool, ModelMessage } from './types'
 
 const FALLBACK_CONTEXT_WINDOW = 32_768
 const OUTPUT_TOKEN_RESERVE = 2_048
+export const chatOutputGoal=(reasoningMode?:'off'|'on')=>reasoningMode==='on'?8192:4096
+const safetyReserve=(window:number)=>Math.max(64, Math.ceil(window*.03))
+export function chatOutputSpace(window:number,messages:ModelMessage[],tools?:ChatTool[]) {
+  return window-safetyReserve(window)-estimateRequestTokens(messages,tools)
+}
 const REQUEST_TOKEN_OVERHEAD = 128
-const CONTEXT_TOO_LARGE = '当前上下文材料过大，请缩小问题或引用资料范围后重试。'
+export const CONTEXT_TOO_LARGE = '当前上下文材料过大，请缩小问题或引用资料范围后重试。'
 
 export function estimateModelTokens(text: string): number {
   let ascii = 0
@@ -28,8 +33,30 @@ export function isModelContextOverflowError(error: unknown): boolean {
     if (code === 'context_length_exceeded' || code === 'context_window_exceeded') return true
   }
   const message = error instanceof Error ? error.message : String(error)
-  if (/(?:rate[_ ]limit|tokens? per (?:minute|second|day)|\bTPM\b|\bRPM\b|invalid api key|network error|timed? out|cancelled|canceled)/i.test(message)) return false
+  const structured = contextErrorFields(message)
+  if (structured) {
+    const code = structured.code ?? structured.type
+    if (code === 'context_length_exceeded' || code === 'context_window_exceeded') return true
+    // A structured unrelated error cannot masquerade as overflow through echoed text.
+    if (code && code !== 'invalid_request_error' && code !== 'API_ERROR') return false
+    if (typeof structured.param==='string' && /^(?:max_tokens|max_completion_tokens|max_output_tokens)$/.test(structured.param)) return false
+  }
+  if (/(?:max_(?:completion_|output_)?tokens|(?:maximum|max) (?:output|completion) tokens|rate[_ ]limit|tokens? per (?:minute|second|day)|\bTPM\b|\bRPM\b|invalid api key|network error|timed? out|cancelled|canceled|moderation|content_filter)/i.test(message)) return false
   return /(?:context[_ ]length[_ ]exceeded|context[_ ]window[_ ]exceeded|(?:context length|context window|maximum context).*(?:exceed|too long|too large|reached|limit)|too many tokens|token limit exceeded|上下文.*(?:超限|过长)|输入.*过长)/i.test(message)
+}
+function contextErrorFields(message: string): Record<string, unknown> | undefined {
+  try { return /^\s*\{/.test(message) ? JSON.parse(message).error : undefined } catch { return undefined }
+}
+export function getModelContextOverflowWindow(error: unknown): number | undefined {
+  if (!isModelContextOverflowError(error)) return
+  const message = error instanceof Error ? error.message : String(error)
+  const data = contextErrorFields(message)
+  // Prefer an explicit total context field or a documented provider wording,
+  // never use "requested tokens", completion limits, or free-floating numbers.
+  const value = (error as {reportedContextWindow?:unknown})?.reportedContextWindow ?? data?.context_window ?? data?.max_context_length ?? data?.maximum_context_length
+      ?? Number((typeof data?.message === 'string' ? data.message : message).match(/maximum context (?:length|window) (?:is|of)\s*(\d+)\s*tokens?/i)?.[1])
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 128 && value <= 64*1024*1024 ? value : undefined
+
 }
 
 // 请求副本的对象身份标记；不改变消息字段、Provider payload 或持久化格式。
@@ -119,6 +146,7 @@ export function compactOverflowMessages<T extends ModelMessage>(messages: T[]): 
 interface RequestBudget {
   contextWindow?: number
   tools?: ChatTool[]
+  maxOutputTokens?: number
 }
 
 export function estimateRequestTokens(messages: ModelMessage[], tools?: ChatTool[]): number {
@@ -132,14 +160,14 @@ function estimateRequestMessageTokens(message: ModelMessage): number {
     + (message.role === 'tool' ? estimateModelTokens(message.tool_call_id) : 0)
 }
 
-export function modelInputLimit(configured?: number): number {
+export function modelInputLimit(configured?: number, maxOutputTokens?: number): number {
   const window = configured && Number.isSafeInteger(configured) && configured > 0
     ? configured : FALLBACK_CONTEXT_WINDOW
-  return window - Math.min(OUTPUT_TOKEN_RESERVE, Math.floor(window / 4))
+  return window - Math.min(maxOutputTokens===undefined?OUTPUT_TOKEN_RESERVE:chatOutputGoal(),Math.floor(window/4),maxOutputTokens??Infinity) - (maxOutputTokens===undefined?0:safetyReserve(window))
 }
 
 export function fitModelRequest<T extends ModelMessage>(messages: T[], budget: RequestBudget): T[] {
-  const limit = modelInputLimit(budget.contextWindow)
+  const limit = modelInputLimit(budget.contextWindow,budget.maxOutputTokens)
   let total = estimateRequestTokens(messages, budget.tools)
   if (total <= limit) return messages
 
@@ -160,24 +188,43 @@ export function fitModelRequest<T extends ModelMessage>(messages: T[], budget: R
 
 export async function withContextOverflowRecovery<T, M extends ModelMessage>(
   messages: M[],
-  send: (messages: M[]) => Promise<T>,
-  options: RequestBudget & { isCancelled: () => boolean; onRetry?: (messages: M[]) => void },
+  send: (messages: M[], recoveryWindow?: number) => Promise<T>,
+  options: RequestBudget & {
+    isCancelled: () => boolean
+    canRetry?: () => boolean
+    reasoningMode?: 'off' | 'on'
+    client?: Pick<import('./types').AiProvider, 'contextWindow' | 'maxOutputTokens' | 'observeContextOverflow'>
+    onRetry?: (messages: M[]) => void
+  },
 ): Promise<T> {
   if (options.isCancelled()) throw new DOMException('Request cancelled', 'AbortError')
-  const fitted = fitModelRequest(messages, options)
+  const currentWindow = options.client?.contextWindow ?? options.contextWindow
+  const originalOutput=options.client?.maxOutputTokens
+  const fitted = fitModelRequest(messages, {...options, contextWindow: currentWindow, maxOutputTokens:originalOutput})
   try {
     return await send(fitted)
   } catch (error) {
-    if (!isModelContextOverflowError(error) || options.isCancelled()) throw error
-    const reduced = compactOverflowMessages(fitted)
-    if (reduced.length >= fitted.length) throw new Error(CONTEXT_TOO_LARGE)
+    if (!isModelContextOverflowError(error) || options.isCancelled() || options.canRetry?.() === false) throw error
+    const lowered=options.client?.observeContextOverflow?.(error,currentWindow)
+    let reduced = lowered ? fitModelRequest(fitted,{...options,contextWindow:lowered,maxOutputTokens:options.client?.maxOutputTokens}) : compactOverflowMessages(fitted)
+    const outputAt=(w:number,cap?:number)=>Math.min(chatOutputGoal(options.reasoningMode),cap??Infinity,chatOutputSpace(w,fitted,options.tools))
+    if(lowered&&currentWindow&&reduced.length===fitted.length&&outputAt(currentWindow,originalOutput)===outputAt(lowered,options.client?.maxOutputTokens)) {
+      reduced=compactOverflowMessages(fitted)
+      if(reduced.length===fitted.length)throw new Error(CONTEXT_TOO_LARGE)
+    }
+    // Never replay the same request against the same budget; a downgraded window
+    // may still permit the current messages with a smaller output allowance.
+    if (reduced.length >= fitted.length && !lowered) throw new Error(CONTEXT_TOO_LARGE)
     if (options.isCancelled()) throw error
     options.onRetry?.(reduced)
     if (options.isCancelled()) throw error
     try {
-      return await send(reduced)
+      return await send(reduced, lowered)
     } catch (retryError) {
-      if (isModelContextOverflowError(retryError) && !options.isCancelled()) throw new Error(CONTEXT_TOO_LARGE)
+      if (isModelContextOverflowError(retryError) && !options.isCancelled() && options.canRetry?.() !== false) {
+        options.client?.observeContextOverflow?.(retryError,lowered??currentWindow)
+        throw new Error(CONTEXT_TOO_LARGE)
+      }
       throw retryError
     }
   }

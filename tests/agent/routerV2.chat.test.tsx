@@ -340,3 +340,26 @@ describe('Router V2 real chat orchestration', () => {
     expect(getAgentScopeContext()).toBeNull()
   })
 })
+
+it('keeps the actual Web send path below its hard input limit free of proactive extraction',async()=>{
+  vi.spyOn(nativeFile,'isTauri').mockReturnValue(false)
+  const { buildMessagesForModel }=await import('@/services/aiChatMessages')
+  const { estimateRequestTokens, modelInputLimit }=await import('@/services/ai/contextBudget')
+  const messages=Array.from({length:24},(_,i)=>[
+    {role:'user' as const,id:'web-u'+i,content:i===0?'Keep the red result.':'Question '+i},
+    {role:'assistant' as const,id:'web-a'+i,parentId:'web-u'+i,content:'Answer '+i+' '+ 'x'.repeat(3600)},
+  ]).flat()
+  const estimate=()=>estimateRequestTokens(buildMessagesForModel({history:messages,userMessage:{role:'user',content:'匿名问题'}}))
+  messages.at(-1)!.content+='x'.repeat((26422-estimate())*4)
+  expect(estimate()).toBe(26422)
+  expect(modelInputLimit(undefined)).toBe(30720)
+  useChatStore.setState({messages})
+  mocks.classify.mockResolvedValue({content:JSON.stringify({goals:[],constraints:['Keep the red result.'],corrections:[],conclusions:[],pending:[],evidence:[]}),id:'extract-result',role:'assistant'})
+  const {result,unmount}=renderHook(()=>useAiChat())
+  await act(async()=>{await result.current.sendMessage('匿名问题')})
+  expect(mocks.agent).toHaveBeenCalledOnce()
+  expect(mocks.classify).not.toHaveBeenCalled()
+  expect(mocks.agent.mock.calls[0][0].chatHistory?.map(m=>m.content)).toEqual(messages.map(m=>m.content))
+  expect(useChatStore.getState().messages.at(-1)?.content).toContain('anonymous direct answer')
+  unmount()
+})

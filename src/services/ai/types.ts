@@ -242,6 +242,9 @@ export interface ChatRequest {
   stream?: boolean
   temperature?: number
   maxTokens?: number
+  /** Request-local overflow budget and replay guard; never serialized. */
+  contextRecoveryWindow?: number
+  allowParameterRetry?: boolean
   /** Optional host for consent for this request only; never serialized to the API. */
   authorizationHost?: HTMLDialogElement
   signal?: AbortSignal
@@ -249,6 +252,8 @@ export interface ChatRequest {
   onReasoningUnavailable?: (reason: 'unsupported' | 'fallback') => void
   /** Strict review only: do not discard explicit reasoning parameters and resend. */
   reviewReasoningRetry?: boolean
+  /** Numeric accounting hook, never serialized to the provider. */
+  onReviewCompatibilityRetry?: () => void
   tools?: ChatTool[]
   toolChoice?: 'auto' | 'none'
   /** 深度思考模式：'off' 关闭 | 'on' 开启 */
@@ -266,6 +271,7 @@ export interface ChatResponse {
     promptTokens: number
     completionTokens: number
     totalTokens: number
+    promptCacheHitTokens?: number
   }
 }
 
@@ -304,6 +310,8 @@ export interface ValidateResult {
 export interface AiProvider {
   readonly agentToolResultMode?: 'text'
   readonly contextWindow?: number
+  readonly maxOutputTokens?: number
+  observeContextOverflow?(error: unknown, attemptedWindow?: number): number | undefined
   chat(request: ChatRequest): Promise<ChatResponse>
   streamChat(request: ChatRequest): AsyncIterable<StreamChunk>
   embedding(text: string, signal?: AbortSignal): Promise<EmbeddingResponse>

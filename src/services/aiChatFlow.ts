@@ -235,14 +235,17 @@ export interface StreamAnswerOptions {
   onUsage?: (usage: NonNullable<ChatResponse['usage']>) => void
   onRequest?: () => void
   requireCompleteAnswer?: boolean
+  allowParameterRetry?: boolean
+  allowContextRetry?: boolean
 }
 
 /** Shared text streaming, native tool-call collection and one context-overflow retry. */
 export async function streamChatResponse(options: StreamAnswerOptions): Promise<ChatResponse> {
   const filter = options.filterToolJson ?? false
   let hasPublishedContent = false
+  let receivedOutput = false
 
-  const sendOnce = async (messages: ModelMessage[]): Promise<ChatResponse> => {
+  const sendOnce = async (messages: ModelMessage[], contextRecoveryWindow?: number): Promise<ChatResponse> => {
     options.onRequest?.()
     if (options.streamEnabled) {
       const stream = options.client.streamChat({
@@ -250,6 +253,7 @@ export async function streamChatResponse(options: StreamAnswerOptions): Promise<
         signal: options.signal,
         temperature: options.temperature,
         reasoningMode: options.reasoningMode,
+        contextRecoveryWindow, allowParameterRetry: !contextRecoveryWindow && options.allowParameterRetry !== false,
         ...(options.tools?.length ? { tools: options.tools, toolChoice: 'auto' as const } : {}),
       })
       let accumulated = ''
@@ -271,6 +275,7 @@ export async function streamChatResponse(options: StreamAnswerOptions): Promise<
             const call = calls.get(delta.index) || { name: '', arguments: '' }
             calls.set(delta.index, { id: delta.id || call.id, name: call.name + (delta.name || ''), arguments: call.arguments + (delta.arguments || '') })
           }
+          receivedOutput ||= Boolean(chunk.content || chunk.toolCallDeltas?.length)
           accumulated += chunk.content
           // A tool action is provisional; do not keep its text as the final answer.
           if (!options.tools?.length || !calls.size) flusher.schedule(accumulated)
@@ -283,12 +288,12 @@ export async function streamChatResponse(options: StreamAnswerOptions): Promise<
         throw new Error('模型回复中断，请重试。')
       }
       if (usage) options.onUsage?.(usage)
-      return { id: '', role: 'assistant', content: accumulated, usage,
-        toolCalls: [...calls.values()].map(call => {
+      return { id: '', role: 'assistant', content: accumulated, usage, incomplete:!completed,
+        toolCalls: completed ? [...calls.values()].map(call => {
           let args: Record<string, unknown> = {}
           try { args = JSON.parse(call.arguments) } catch { /* validated before dispatch */ }
           return { id: call.id, name: call.name, args }
-        }) }
+        }) : [] }
     }
 
     const response = await options.client.chat({
@@ -296,6 +301,7 @@ export async function streamChatResponse(options: StreamAnswerOptions): Promise<
       signal: options.signal,
       temperature: options.temperature,
       reasoningMode: options.reasoningMode,
+      contextRecoveryWindow, allowParameterRetry: !contextRecoveryWindow && options.allowParameterRetry !== false,
       ...(options.tools?.length ? { tools: options.tools, toolChoice: 'auto' as const } : {}),
     })
     if (response.usage) options.onUsage?.(response.usage)
@@ -307,7 +313,9 @@ export async function streamChatResponse(options: StreamAnswerOptions): Promise<
   }
 
   return withContextOverflowRecovery(options.messages, sendOnce, {
+    client:options.client,reasoningMode:options.reasoningMode,
     contextWindow: options.client.contextWindow,
+    canRetry:()=>options.allowContextRetry!==false&&!hasPublishedContent&&!receivedOutput,
     tools: options.tools,
     isCancelled: () => options.isCancelled() || Boolean(options.signal?.aborted),
     onRetry: () => {
@@ -318,5 +326,5 @@ export async function streamChatResponse(options: StreamAnswerOptions): Promise<
 }
 
 export async function streamFinalAnswer(options: StreamAnswerOptions): Promise<void> {
-  await streamChatResponse(options)
+  await streamChatResponse({...options,requireCompleteAnswer:true})
 }

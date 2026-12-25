@@ -1,4 +1,4 @@
-import type { ChatMessage, ChatMessageSource, InlineSelectionEdit, ModelMessage, ReadingArtifactMessageReference, ReadingScope } from '@/services/ai/types'
+import type { AiProvider, ChatMessage, ChatMessageSource, InlineSelectionEdit, ModelMessage, ReadingArtifactMessageReference, ReadingScope } from '@/services/ai/types'
 import type { SourceReferenceId, SourceReferenceRegistry } from '@/services/ai/sourceReferences'
 import type { AgentScopeContext } from '@/services/aiScope'
 import type { Capability, IntentScore, SelectionRequestKind } from './intentDetector'
@@ -96,6 +96,7 @@ export interface AgentConfig {
 }
 
 export interface AgentRunRequest {
+  client?:AiProvider
   query: string
   chatHistory?: ChatMessage[]
   config?: Partial<AgentConfig>

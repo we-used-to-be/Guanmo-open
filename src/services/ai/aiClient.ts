@@ -1,5 +1,6 @@
 import type { AiProvider, AiConfig, ChatProtocol, EmbeddingConfig, ProviderId, ValidateResult } from './types'
 import type { AiServiceStatus } from '../../stores/appStore'
+import { isLocalApi } from './modelCapabilities'
 import { AiConfigError } from './errors'
 import { OpenAICompatibleProvider } from './providers/openaiCompatible'
 import { normalizeRequestTimeoutMs } from '@/services/requestTimeout'
@@ -87,26 +88,10 @@ export function getChatProtocolCapabilities(protocol: ChatProtocol): ChatProtoco
   }
 }
 
-/** 判断是否为本地 API（Ollama 等），本地 API 不需要 API Key */
-export function isLocalApi(baseUrl: string): boolean {
-  try {
-    const { hostname } = new URL(baseUrl)
-    return (
-      hostname === 'localhost' ||
-      hostname === '127.0.0.1' ||
-      hostname === '::1' ||
-      hostname === '[::1]' ||
-      /^10\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(hostname) ||
-      /^172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}$/.test(hostname) ||
-      /^192\.168\.\d{1,3}\.\d{1,3}$/.test(hostname)
-    )
-  } catch {
-    return false
-  }
-}
+export { isLocalApi } from './modelCapabilities'
 
 /** 根据协议类型创建对话 Provider */
-export function createChatProvider(config: AiConfig): AiProvider {
+export function createChatProvider(config: AiConfig, independent=false): AiProvider {
   const capabilities = getChatProtocolCapabilities(config.protocol)
   if (!capabilities.implemented) {
     throw new AiConfigError(capabilities.unsupportedReason || `不支持的协议类型: ${config.protocol}`)
@@ -114,7 +99,7 @@ export function createChatProvider(config: AiConfig): AiProvider {
 
   switch (config.protocol) {
     case 'openai-chat':
-      return new OpenAICompatibleProvider(config)
+      return new OpenAICompatibleProvider(config,'chat',independent)
     default:
       throw new AiConfigError(`不支持的协议类型: ${(config as AiConfig).protocol}`)
   }

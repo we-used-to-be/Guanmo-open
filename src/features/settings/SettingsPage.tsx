@@ -1,3 +1,5 @@
+import { useModalTransition } from '@/hooks/useModalFocus'
+import { ReviewContextSetting } from '@/features/settings/ReviewContextSetting'
 import { PendingUpdateAction } from '@/components/update/UpdateTransferAction'
 import { useSettingsScrollFade } from './useSettingsScrollFade'
 import { createPortal } from 'react-dom'
@@ -264,6 +266,7 @@ function WebApiKeySettings() {
   const [password, setPassword] = useState('')
   const [message, setMessage] = useState('')
   const [showPlaintextWarning, setShowPlaintextWarning] = useState(false)
+  const warningModal = useModalTransition(showPlaintextWarning, () => setShowPlaintextWarning(false))
 
   useEffect(() => {
     if (runtime.unlocked) {
@@ -335,9 +338,9 @@ function WebApiKeySettings() {
         }}>清除已保存 Key</Button>}
         {message && <span className="text-caption text-gm-text-secondary">{message}</span>}
       </div>
-      {showPlaintextWarning && (
-        <div className="gm-settings-mask fixed inset-0 z-[1200] flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="web-key-warning-title">
-          <div className="gm-settings-modal w-full max-w-md rounded-[var(--gm-radius-floating)] border border-gm-border bg-gm-surface p-5 shadow-lg">
+      {warningModal.visible && (
+        <div className={`gm-settings-mask gm-modal-scrim fixed inset-0 z-[1200] flex items-center justify-center p-4 ${warningModal.closing ? "is-closing" : ""}`} role="dialog" aria-modal="true" aria-labelledby="web-key-warning-title">
+          <div ref={warningModal.ref} tabIndex={-1} className="gm-settings-modal gm-modal-panel w-full max-w-md rounded-[var(--gm-radius-floating)] border border-gm-border bg-gm-surface p-5 shadow-lg">
             <h3 id="web-key-warning-title" className="text-body font-semibold text-gm-text">低安全性存储</h3>
             <p className="mt-2 text-caption text-gm-text-secondary">明文 LocalStorage 可能被同源脚本读取，仅建议用于免费且可随时撤销的 API Key。</p>
             <div className="mt-4 flex justify-end gap-2">
@@ -360,11 +363,13 @@ function AiSpritePreviewModal({
   onClose: () => void
   visualId?: string | null
 }) {
-  if (!open) return null
+  const modal = useModalTransition<HTMLElement>(open, onClose)
+  if (!modal.visible) return null
 
   return (
     <div
-      className="gm-ai-sprite-preview-scrim gm-settings-controls fixed inset-0 z-[1110] flex items-center justify-center bg-black/45 p-5"
+      data-closing={modal.closing || undefined}
+      className="gm-modal-scrim gm-ai-sprite-preview-scrim gm-settings-controls fixed inset-0 z-[1110] flex items-center justify-center bg-black/45 p-5"
       role="dialog"
       aria-modal="true"
       aria-labelledby="ai-sprite-preview-title"
@@ -372,7 +377,7 @@ function AiSpritePreviewModal({
         if (event.target === event.currentTarget) onClose()
       }}
     >
-      <section className="gm-ai-sprite-preview-dialog w-full max-w-lg overflow-hidden rounded-[var(--gm-radius-floating)] border border-gm-border bg-gm-surface shadow-2xl">
+      <section ref={modal.ref} tabIndex={-1} className="gm-modal-panel gm-ai-sprite-preview-dialog w-full max-w-lg overflow-hidden rounded-[var(--gm-radius-floating)] border border-gm-border bg-gm-surface shadow-2xl">
         <header className="flex items-start justify-between gap-4 border-b border-gm-border px-5 py-4">
           <div>
             <h2 id="ai-sprite-preview-title" className="text-heading font-bold text-gm-text">
@@ -851,6 +856,9 @@ function AiSettings({ onOpenKnowledgeManager }: { onOpenKnowledgeManager: () => 
       <SettingField label="对话模型">
         <Input aria-label="对话模型" value={ai.chatModel} onChange={(e) => updateAiConfig({ chatModel: e.target.value })} placeholder="gpt-4o-mini" />
       </SettingField>
+      <SettingField label="上下文窗口" description="对话和今日回顾共用；各功能单独预留输出空间。">
+        <ReviewContextSetting config={ai} />
+      </SettingField>
       {/* 测试连接 */}
       <div className="py-1 flex items-center gap-2">
         <Button
@@ -863,7 +871,7 @@ function AiSettings({ onOpenKnowledgeManager }: { onOpenKnowledgeManager: () => 
           测试连接
         </Button>
         {currentChatPreset !== 'custom' && customChatPresets.some(p => p.id === currentChatPreset) && (
-          <Button type="text" size="small" className="text-gm-text-tertiary hover:text-gm-error"
+          <Button type="text" danger size="small"
             onClick={() => { removeCustomChatPreset(currentChatPreset); toast.success('预设已删除') }}>
             删除此预设
           </Button>
@@ -970,7 +978,7 @@ function AiSettings({ onOpenKnowledgeManager }: { onOpenKnowledgeManager: () => 
           测试连接
         </Button>
         {currentEmbeddingPreset !== 'custom' && customEmbeddingPresets.some(p => p.id === currentEmbeddingPreset) && (
-          <Button type="text" size="small" className="text-gm-text-tertiary hover:text-gm-error"
+          <Button type="text" danger size="small"
             onClick={() => { removeCustomEmbeddingPreset(currentEmbeddingPreset); toast.success('预设已删除') }}>
             删除此预设
           </Button>
@@ -1494,6 +1502,7 @@ function GeneralSettings() {
   }
 
   const handleRestoreDefaults = () => {
+    useSettingsStore.getState().resetReviewContextWindows()
     updateAiConfig({
       protocol: 'openai-chat',
       provider: 'custom',
@@ -1806,14 +1815,14 @@ function GeneralSettings() {
       <div>
         <SettingField label="清理数据" description="清空候选记忆或已保存会话。">
           <div className="flex flex-wrap justify-end gap-2">
-            <Button type="default" size="small" disabled={!databaseEnabled} loading={busy} onClick={handleClearCandidates}>清空候选记忆</Button>
-            <Button type="default" size="small" disabled={!databaseEnabled} loading={busy} onClick={handleClearSessions}>清空已保存会话</Button>
+            <Button type="default" danger size="small" disabled={!databaseEnabled} loading={busy} onClick={handleClearCandidates}>清空候选记忆</Button>
+            <Button type="default" danger size="small" disabled={!databaseEnabled} loading={busy} onClick={handleClearSessions}>清空已保存会话</Button>
           </div>
         </SettingField>
       </div>
       <div>
         <SettingField label="恢复默认设置" description="将设置恢复为默认值。">
-          <Button type="default" size="small" onClick={handleRestoreDefaults}>恢复默认设置</Button>
+          <Button type="default" danger size="small" onClick={handleRestoreDefaults}>恢复默认设置</Button>
         </SettingField>
       </div>
       <Sep />
@@ -1882,25 +1891,10 @@ export function MemorySettings() {
   const [queryLoading, setQueryLoading] = useState(false)
   const [showForm, setShowForm] = useState(false)
   const [showMemoryFilters, setShowMemoryFilters] = useState(false)
-  const filterTriggerRef = useRef<HTMLDivElement>(null)
+  const filterModal = useModalTransition(showMemoryFilters, () => setShowMemoryFilters(false))
   const [newContent, setNewContent] = useState('')
   const [newCategory, setNewCategory] = useState('preference')
   const normalizedWorkspace = normalizeMemoryScopeKey('project', workspacePath)
-
-  useEffect(() => {
-    if (!showMemoryFilters) return
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return
-      event.preventDefault()
-      event.stopPropagation()
-      setShowMemoryFilters(false)
-    }
-    window.addEventListener('keydown', handleKeyDown, true)
-    return () => {
-      window.removeEventListener('keydown', handleKeyDown, true)
-      filterTriggerRef.current?.querySelector('button')?.focus()
-    }
-  }, [showMemoryFilters])
 
   const scopeOptions = useMemo(() => {
     if (scopeFilter === 'global') return { scopeType: 'global' as const }
@@ -2098,7 +2092,7 @@ export function MemorySettings() {
         </div>
         <div className="flex items-center gap-2">
           <button type="button" className="gm-settings-icon-button" title="刷新" aria-label="刷新" onClick={refresh} disabled={!databaseEnabled || queryLoading}><RefreshCw size={16} /></button>
-          <div ref={filterTriggerRef}>
+          <div>
             <button type="button" className="gm-settings-icon-button" title="筛选记忆" aria-label="筛选记忆" onClick={() => setShowMemoryFilters(true)} disabled={!databaseEnabled}><Filter size={16} /></button>
           </div>
           <Button type="primary" size="small" onClick={() => setShowForm(!showForm)} disabled={!databaseEnabled}>
@@ -2239,13 +2233,13 @@ export function MemorySettings() {
         </div>
       )}
 
-      {showMemoryFilters && createPortal(
-        <div className="gm-settings-mask gm-settings-controls gm-ai-shortcut-dialog-mask fixed inset-0 z-[1100] flex items-center justify-center p-4" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowMemoryFilters(false) }}>
-          <div className="gm-settings-modal gm-ai-shortcut-dialog-panel w-full max-w-[560px]">
-            <div role="dialog" aria-modal="true" aria-labelledby="memory-filter-title" className="max-h-[calc(100vh-32px)] overflow-y-auto">
+      {filterModal.visible && createPortal(
+        <div data-closing={filterModal.closing || undefined} className="gm-settings-mask gm-settings-controls gm-ai-shortcut-dialog-mask gm-modal-scrim fixed inset-0 z-[1100] flex items-center justify-center p-4" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowMemoryFilters(false) }}>
+          <div className="gm-settings-modal gm-ai-shortcut-dialog-panel gm-modal-panel w-full max-w-[560px]">
+            <div ref={filterModal.ref} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="memory-filter-title" className="max-h-[calc(100vh-32px)] overflow-y-auto">
               <div className="flex items-center justify-between border-b border-gm-border-subtle pb-3">
                 <h2 id="memory-filter-title" className="text-heading font-bold text-gm-text">筛选记忆</h2>
-                <button type="button" autoFocus aria-label="关闭筛选记忆" onClick={() => setShowMemoryFilters(false)} className="rounded-[var(--gm-radius-control)] px-2 py-1 text-body text-gm-text-secondary hover:bg-gm-surface-hover">×</button>
+                <button type="button" aria-label="关闭筛选记忆" onClick={() => setShowMemoryFilters(false)} className="rounded-[var(--gm-radius-control)] px-2 py-1 text-body text-gm-text-secondary hover:bg-gm-surface-hover">×</button>
               </div>
               <div className="space-y-4 py-4">
         <div>

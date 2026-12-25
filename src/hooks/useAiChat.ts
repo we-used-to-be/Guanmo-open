@@ -1,3 +1,6 @@
+import {estimateRequestTokens} from '@/services/ai/contextBudget'
+import {getToolsForLLM} from '@/services/agent/toolRegistry'
+import {isReadTool} from '@/services/agent/toolSelector'
 import { createSourceReferenceRegistry } from '@/services/ai/sourceReferences'
 import { streamDirectChat as streamReadOnlyRetry } from '@/services/agent/directChat'
 import { buildChatTurn } from '@/services/agent/chatTurn'
@@ -12,7 +15,7 @@ import { SYSTEM_TEMPERATURE } from '@/services/ai/types'
 import { initAgent, runAgent } from '@/services/agent'
 import type { AgentRunRequest, AgentStep, AgentTaskContext } from '@/services/agent/types'
 import { invoke } from '@tauri-apps/api/core'
-import { executeTool, prepareAgentToolResultForModel } from '@/services/agent/executor'
+import { executeTool, prepareAgentToolResultForModel, estimateAgentInitialRequest } from '@/services/agent/executor'
 import { useReadingArtifactsStore } from '@/stores/readingArtifactsStore'
 import { createAgentTaskContext, decodeAgentStepEvent, decodeKnowledgeSearchOutcome } from '@/services/agent/session'
 import { createActionProposal } from '@/services/agent/actionProposal'
@@ -389,14 +392,6 @@ export function useAiChat() {
       if (!await ensureClient(isCurrent) || !isCurrent()) throw new Error(useChatStore.getState().error || 'AI 配置未就绪')
       const client = getAiClient()
       const earlier = visible.slice(0, visible.findIndex(message => message.id === parent.id))
-      const modelHistory = await prepareCompressedChatHistory({
-        client, messages: earlier, userMessage: parent, sessionId,
-        loadEarly: async () => (await loadEarlyChatMessages(sessionId)).filter(row => row.id !== parent.id && row.id !== answerId),
-        readOpenDocuments: () => useEditorStore.getState().tabs,
-        getLiveHistoryVersion: () => useChatStore.getState().messages.filter(message => message.id !== parent.id && message.id !== answerId),
-        isCurrent, signal, cache: summaryCache,
-      })
-      if (!isCurrent()) return
       let registry = createSourceReferenceRegistry()
       const prepared = prepareAgentToolResultForModel(registry, 'read_selection_context', read.result)
       registry = prepared.registry
@@ -406,14 +401,28 @@ export function useAiChat() {
         registry = expanded.registry
         contextParts.push(`选区上下文 Level 2：\n${expanded.result}`)
       }
-      const modelMessages = buildMessagesForModel({ history: modelHistory, userMessage: parent,
+      const buildRetryMessages = (history: ChatMessage[]) => {
+        const modelMessages = buildMessagesForModel({ history, userMessage: parent,
         supplementalContext: contextParts.join('\n\n'),
         proactiveSvg: ai.proactiveSvg,
         customPreferencePrompt: ai.customPreferencePrompt })
-      modelMessages.splice(modelMessages.length - 1, 0, { role: 'user',
+        modelMessages.splice(modelMessages.length - 1, 0, { role: 'user',
         content: levelTwoResult === undefined
           ? '用户选择了读取邻文后重答。请结合已提供的 Level 1 结果回答原问题，证据不足时可沿原方向读取 Level 2。'
           : '用户选择了读取邻文后重答。请结合已提供的两级上下文回答原问题。' })
+        return modelMessages
+      }
+      const modelHistory = await prepareCompressedChatHistory({
+        proactive: !isWebRuntime(),
+        estimateHistory: isWebRuntime()?undefined:history=>estimateRequestTokens(buildRetryMessages(history),levelTwoResult===undefined?getToolsForLLM(['read_selection_context']):undefined),
+        client, messages: earlier, userMessage: parent, sessionId,
+        loadEarly: async () => (await loadEarlyChatMessages(sessionId)).filter(row => row.id !== parent.id && row.id !== answerId),
+        readOpenDocuments: () => useEditorStore.getState().tabs,
+        getLiveHistoryVersion: () => useChatStore.getState().messages.filter(message => message.id !== parent.id && message.id !== answerId),
+        isCurrent, signal, cache: summaryCache,
+      })
+      if (!isCurrent()) return
+      const modelMessages=buildRetryMessages(modelHistory)
       let answerText = ''
       addTimelineItem({ type: 'answer_streaming', label: '生成回答' })
       await streamReadOnlyRetry({ client, messages: modelMessages, query: parent.displayContent || parent.content,
@@ -626,6 +635,13 @@ export function useAiChat() {
 
       const activeClient = getAiClient()
       const modelHistory = await prepareCompressedChatHistory({
+        proactive: !isWebRuntime(),
+        estimateHistory: isWebRuntime()?undefined:history=>estimateAgentInitialRequest(buildAgentRunRequest({
+          content,messages,modelHistory:history,contextTags,tagContext,memoryContext:'',
+          routingDecision,hasRecentEditContext,hasPrefetchedMemoryLookup:false,signal,
+          proactiveSvg:ai.proactiveSvg,customPreferencePrompt:ai.customPreferencePrompt,
+          temperature:ai.temperature,streamEnabled:ai.streamEnabled,onStep:()=>{},
+        }).request,turnScope),
         client: activeClient,
         messages,
         userMessage: userMsg,
@@ -646,7 +662,7 @@ export function useAiChat() {
         candidateToolCount: candidateToolNames.length,
         streamEnabled: ai.streamEnabled,
       }
-      const agentDiagnosticRunId = startAgentTrace({ mode: 'agent', metadata: diagnosticMetadata })
+      const agentDiagnosticRunId = import.meta.env.DEV ? startAgentTrace({ mode: 'agent', metadata: diagnosticMetadata }) : undefined
 
       const executeAgentRequest = async () => {
         let diagnosticStatus: AgentTraceStatus = 'completed'
@@ -785,6 +801,7 @@ export function useAiChat() {
           setAgentScopeContext(turnScope)
           const result = await runAgent({
             ...agentRequest.request,
+            client:activeClient,
             fullFileReceipts,
             partialFileReceipts,
             reasoningMode,
@@ -828,25 +845,27 @@ export function useAiChat() {
           }
 
           if (result.finalMessages) {
-            const client = getAiClient()
+            const client = activeClient
             const finalAnswerMessages = buildAgentFinalAnswerMessages(result.finalMessages)
             streamedMessage.current = null
             updateRequestMessage('正在生成最终回答...')
             addTimelineItem({ type: 'answer_streaming', label: '生成最终回答' })
 
-            const finalAnswerSpanId = startAgentTraceSpan(agentDiagnosticRunId, 'final_answer', { streaming: ai.streamEnabled })
+            const finalAnswerSpanId = import.meta.env.DEV ? startAgentTraceSpan(agentDiagnosticRunId, 'final_answer', { streaming: ai.streamEnabled }) : undefined
             let finalAnswerFirstText = false
             streamedAnswer = ''
+            const mayReplay = !result.steps.some(step => step.type === 'observation' && step.toolName && !isReadTool(step.toolName))
             await streamFinalAnswer({
               client,
               messages: finalAnswerMessages,
+              allowParameterRetry: mayReplay, allowContextRetry: mayReplay,
               streamEnabled: ai.streamEnabled,
               onUpdate: (answer) => {
                 const visible = stripToolCallJson(answer)
                 if (ai.streamEnabled && visible && !finalAnswerFirstText && isCurrentRequest()) {
                   streamedMessage.current = assistantMessageId
                   finalAnswerFirstText = true
-                  finishAgentTraceSpan(agentDiagnosticRunId, finalAnswerSpanId, 'success')
+                  if (import.meta.env.DEV) finishAgentTraceSpan(agentDiagnosticRunId, finalAnswerSpanId, 'success')
                 }
                 streamedAnswer = visible
                 updateRequestMessage(visible)
@@ -857,7 +876,7 @@ export function useAiChat() {
               temperature: SYSTEM_TEMPERATURE.agentAnswer,
               reasoningMode,
             })
-            finishAgentTraceSpan(agentDiagnosticRunId, finalAnswerSpanId, isCurrentRequest() ? 'skipped' : 'cancelled')
+            if (import.meta.env.DEV) finishAgentTraceSpan(agentDiagnosticRunId, finalAnswerSpanId, isCurrentRequest() ? 'skipped' : 'cancelled')
 
             if (!isCurrentRequest()) return
             updateAgentSourceMetadata()
@@ -887,7 +906,7 @@ export function useAiChat() {
             && (result.reason !== 'completed' || streamedAnswer !== presentation.answer)))) {
             streamedMessage.current = null
           }
-          addTimelineItem({ type: 'done', label: '生成回答完成' })
+          addTimelineItem(result.reason==='error'?{type:'error',label:'模型回复中断'}:{ type: 'done', label: '生成回答完成' })
           // 异步提取候选记忆（Agent 模式）
           if (isCurrentRequest()) {
             trackAnswerPersistence(assistantMessageId, persistAndQueueMemory())
@@ -913,7 +932,7 @@ export function useAiChat() {
           addTimelineItem({ type: 'error', label: 'Agent 执行失败', detail: msg })
         } finally {
           if (getAgentScopeContext() === turnScope) setAgentScopeContext(null)
-          finishAgentTrace(
+          if (import.meta.env.DEV) finishAgentTrace(
             agentDiagnosticRunId,
             signal.aborted ? 'cancelled' : diagnosticStatus,
             { reason: diagnosticReason, toolCalls: diagnosticToolCalls, stepCount: diagnosticStepCount },

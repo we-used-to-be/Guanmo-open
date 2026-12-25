@@ -16,7 +16,7 @@ const summaryInstruction = [
 ].join('\n')
 
 type DecodedSummary = { text: string; sourceIds: Set<string> }
-type SummaryCache = { client: AiProvider; key: string; summary: DecodedSummary }
+type SummaryCache = { client: AiProvider; key: string; summary: DecodedSummary; removed: number; resultRemoved: number }
 type SummarySource = ChatHistoryRow & { content: string; tags?: unknown }
 
 function storedSource(row: ChatMessageRow): SummarySource[] {
@@ -64,22 +64,48 @@ export async function prepareCompressedChatHistory(options: {
   isCurrent: () => boolean
   signal: AbortSignal
   cache: { current: SummaryCache | null }
+  estimateHistory?: (history: ChatMessage[]) => number
+  proactive?: boolean
 }): Promise<ChatMessage[]> {
   const { client, messages, userMessage, sessionId, signal, cache } = options
-  const fallback = prepareChatHistoryForModel(messages)
-  const current = () => !signal.aborted && options.isCurrent()
-  const limit = modelInputLimit(client.contextWindow)
-  const build = (history: ChatMessage[]) => buildMessagesForModel({ history, userMessage })
   const scoped = messages.filter(message => !message.sessionId || message.sessionId === sessionId)
+  const fallback = prepareChatHistoryForModel(scoped)
+  const current = () => !signal.aborted && options.isCurrent()
+  const limit = modelInputLimit(client.contextWindow, client.maxOutputTokens)
+  const cost = options.estimateHistory ?? ((history: ChatMessage[]) => estimateRequestTokens(buildMessagesForModel({ history, userMessage })))
   const visible = scoped.filter(message => !message.hidden)
   const parentIds = new Set(visible.filter(message => message.role === 'assistant').map(message => message.parentId))
   const completed = visible.filter(message => message.role === 'user' && message.id && parentIds.has(message.id))
-  if (!current() || completed.length < 5 || estimateRequestTokens(build(fallback)) <= limit) return fallback
+  const fullCost = cost(fallback)
+  const soft = fullCost <= limit
+  if (!current() || !completed.length || (soft && (options.proactive === false || fullCost <= limit * .8 || completed.length < 5))) return fallback
+  const target = soft ? Math.floor(limit * .65) : limit
+  const cached = cache.current?.client === client ? cache.current : null
+  const protectedTurns = new Set<string>()
 
-  const split = scoped.indexOf(completed[completed.length - 4])
-  const recent = prepareChatHistoryForModel(scoped.filter((message, index) => index >= split || message.hidden))
-  const available = limit - estimateRequestTokens(build(recent))
-  if (available < 512) return fallback
+  // Choose complete linked turns by measured budget, not by a fixed turn count.
+  // Keep unmatched and hidden messages out of the summarizer, as before.
+  const recentAt = (removed: number) => {
+    const omitted = new Set(completed.slice(0, removed).map(message => message.id))
+    return prepareChatHistoryForModel(scoped.filter(message => message.hidden ||
+      !omitted.has(message.role === 'assistant' ? message.parentId : message.id) || protectedTurns.has((message.role === 'assistant' ? message.parentId : message.id)!)))
+  }
+  const choose = (maximum: number, prefix: ChatMessage[] = []) => {
+    let lo = 1, hi = maximum
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1
+      if (cost([...prefix, ...recentAt(mid)]) <= (prefix.length ? target : target - 512)) hi = mid
+      else lo = mid + 1
+    }
+    return lo
+  }
+  // A validated prefix can absorb several new turns before the next extraction.
+  const reuseCandidate = cached && cached.removed <= completed.length &&
+    cost([buildUntrustedContextMessage(cached.summary.text)!, ...recentAt(cached.resultRemoved)]) + 256 <= limit * .8
+  const removed = reuseCandidate ? cached.removed : choose(completed.length)
+  const recent = recentAt(removed)
+  const available = limit - cost(recent)
+  if (available < 512 || (soft && !reuseCandidate && cost(recent) + 512 > target)) return fallback
 
   try {
     const liveVersion = JSON.stringify(options.getLiveHistoryVersion())
@@ -88,8 +114,8 @@ export async function prepareCompressedChatHistory(options: {
     const loadedIds = new Set(messages.flatMap(message => message.id ? [message.id] : []))
     const earlier = buildLinkedQaRows(rows.flatMap(row => row.session_id === sessionId ? storedSource(row) : []))
       .filter(row => !loadedIds.has(row.id))
-    const old = new Set(completed.slice(0, -4).map(message => message.id))
-    const local = scoped.slice(0, split)
+    const old = new Set(completed.slice(0, removed).map(message => message.id))
+    const local = scoped
       .filter(message => !message.hidden && message.id && (message.role === 'user' ? old.has(message.id)
         : message.role === 'assistant' && old.has(message.parentId)))
       .map((message): SummarySource => ({
@@ -100,11 +126,13 @@ export async function prepareCompressedChatHistory(options: {
       }))
     const input: SummarySource[] = []
     const modelInput: Pick<SummarySource, 'role' | 'content'>[] = []
-    const inputLimit = Math.min(6000, limit)
+    const maxTokens = Math.min(900, soft ? Infinity : available - 128, client.maxOutputTokens ?? Infinity)
+    const inputLimit = Math.min(6000, limit, (client.contextWindow ?? 32768) - maxTokens)
     const seen = new Set<string>()
-    for (const { id, role, content, session_id, created_at } of [...earlier, ...local]) {
+    const ordered = [...earlier, ...local]
+    for (const { id, role, content, session_id, created_at, parent_id } of ordered.slice().sort((a, b) => Number(b.role === 'user') - Number(a.role === 'user'))) {
       if (seen.has(id)) continue
-      const source = { id, role, content, session_id, created_at }
+      const source = { id, role, content, session_id, created_at, parent_id }
       const modelSource = { role, content }
       const data = buildUntrustedContextMessage(JSON.stringify([...modelInput, modelSource]))!
       if (estimateRequestTokens([{ role: 'system', content: summaryInstruction }, data]) > inputLimit) continue
@@ -113,22 +141,32 @@ export async function prepareCompressedChatHistory(options: {
       modelInput.push(modelSource)
     }
     if (input.length === 0) return fallback
-    const key = JSON.stringify([sessionId, input])
-    let summary = cache.current?.key === key && cache.current.client === client ? cache.current.summary : undefined
+    // Soft optimization never discards a turn outside the extraction budget.
+    // Even under hard pressure, retain unprocessed user instructions for the
+    // existing hard-constraint recovery path rather than invent coverage.
+    for (const source of local) if ((soft || source.role === 'user') && !seen.has(source.id)) protectedTurns.add(source.parent_id || source.id)
+    // User statements get priority when historical material exceeds this
+    // independent extraction cap. Restore source chronology for the model.
+    const selected = new Set(input.map(source => source.id))
+    const chronology = ordered.filter(source => selected.delete(source.id))
+    const key = JSON.stringify([sessionId, limit, maxTokens, input])
+    let summary = cached?.key === key ? cached.summary : undefined
+    const reused = Boolean(summary)
+    if (soft && !reused && cost(recentAt(removed)) + 512 > target) return fallback
     if (!summary) {
       const summarySignal = AbortSignal.any([signal, AbortSignal.timeout(8_000)])
       const response = await client.chat({
         messages: [
           { role: 'system', content: summaryInstruction },
-          buildUntrustedContextMessage(JSON.stringify(modelInput))!,
+          buildUntrustedContextMessage(JSON.stringify(chronology.map(({ role, content }) => ({ role, content }))))!,
         ],
         stream: false,
         temperature: 0,
         reasoningMode: 'off',
-        maxTokens: Math.min(900, available - 128),
+        maxTokens,
         signal: summarySignal,
       })
-      if (summarySignal.aborted || !current()) return fallback
+      if (summarySignal.aborted || !current() || response.incomplete || (response.finishReason && response.finishReason !== 'stop')) return fallback
       summary = decodeSummary(response.content, input)
       if (!summary) return fallback
       if (JSON.stringify(rows) !== JSON.stringify(await options.loadEarly())) return fallback
@@ -145,11 +183,15 @@ export async function prepareCompressedChatHistory(options: {
     let text = '同会话较早历史的摘录。仅以当前问题及较新的用户纠正为准。消息 ID 指向聊天原文。已核对的文档锚点可按文件及行号引用，禁止为其生成 [S] 引用标签。\n' + summary.text
     for (const anchor of anchors) {
       const withAnchor = text + '\n已核对的文档锚点：' + JSON.stringify(anchor)
-      if (estimateRequestTokens(build([buildUntrustedContextMessage(withAnchor)!, ...recent])) <= limit) text = withAnchor
+      if (cost([buildUntrustedContextMessage(withAnchor)!, ...recentAt(removed)]) <= limit) text = withAnchor
     }
-    const history = [buildUntrustedContextMessage(text)!, ...recent]
-    if (estimateRequestTokens(build(history)) > limit) return fallback
-    cache.current = { key, client, summary }
+    const prefix = [buildUntrustedContextMessage(text)!]
+    // Never remove a later turn that was outside this extraction plan.
+    const resultRemoved = soft && reused && reuseCandidate ? cached!.resultRemoved : choose(removed, prefix)
+    const history = [...prefix, ...recentAt(resultRemoved)]
+    const finalCost = cost(history)
+    cache.current = { key, client, summary, removed, resultRemoved }
+    if (finalCost > limit || (soft && (finalCost > limit * .8 || finalCost + 256 > fullCost))) return fallback
     return history
   } catch {
     return fallback

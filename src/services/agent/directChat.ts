@@ -189,7 +189,7 @@ export async function streamDirectChat(options: DirectChatOptions): Promise<void
       }) ? [selectionName] : []
     }
     let batches = 0
-    while (!cancelled() && response.toolCalls?.length && batches < 3) {
+    while (!cancelled() && !response.incomplete && response.toolCalls?.length && batches < 3) {
       if (!offeredNames.length) break
       const calls = response.toolCalls.map((call, index) => ({ ...call, id: call.id || `direct-call-${batches}-${index}` }))
       if (new Set(calls.map(call => call.id)).size !== calls.length) throw new Error('模型返回了重复的工具调用标识，请重试。')

@@ -8,7 +8,7 @@ export function routingModelChat(model: string, request: ChatRequest) {
   const config = getAiConfig()
   if (!config || !model || model === config.chatModel) return getAiClient().chat(request)
   if (cached?.source !== config || cached.model !== model) {
-    cached = { source: config, model, client: createChatProvider({ ...config, chatModel: model }) }
+    cached = { source: config, model, client: createChatProvider({ ...config, chatModel: model },true) }
   }
   return cached.client.chat(request)
 }
