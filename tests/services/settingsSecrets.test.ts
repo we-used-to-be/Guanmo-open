@@ -111,6 +111,31 @@ describe('desktop credential metadata and compatible migration', () => {
     expect(native.records.get(connectionIdentity(desktopConnection('chat')))).toBe('synthetic-replacement')
   })
 
+  it('keeps a key mutation version pending for its own canonical recipient after switching A→B→A', async () => {
+    const a = 'http://127.0.0.1:1234/v1', b = 'http://127.0.0.1:2345/v1'
+    useSettingsStore.setState(state => ({ ai: { ...state.ai, baseUrl: a, chatModel: 'fixture' } }))
+    const original = connectionIdentity(desktopConnection('chat'))
+    native.records.set(original, 'synthetic-old-key')
+    await syncDesktopCredential('chat')
+    const epochA = useSettingsStore.getState().ai.credentialVersion
+    native.pending = () => {}
+    const remove = syncDesktopCredential('chat', { remove: true })
+    await vi.waitFor(() => expect(native.invoke).toHaveBeenCalledTimes(2))
+    const release = native.pending!
+    useSettingsStore.setState(state => ({ ai: { ...state.ai, baseUrl: b, apiKeyConfigured: false } }))
+    native.pending = null
+    release()
+    expect(await remove).toBe(false)
+    expect(native.records.get(original)).toBe('')
+    await syncDesktopCredential('chat')
+    expect(useSettingsStore.getState().ai.credentialVersion).toBe(epochA)
+    // Cosmetic slash change still identifies the native A connection.
+    useSettingsStore.setState(state => ({ ai: { ...state.ai, baseUrl: a + '/', apiKeyConfigured: false } }))
+    await syncDesktopCredential('chat')
+    expect(useSettingsStore.getState().ai.credentialVersion).not.toBe(epochA)
+    expect(useSettingsStore.getState().ai.apiKeyConfigured).toBe(false)
+  })
+
   it('does not count a delayed metadata result for a previous target as synchronized', async () => {
     native.records.set(connectionIdentity(desktopConnection('chat')), 'synthetic-current-chat')
     native.pending = () => {}

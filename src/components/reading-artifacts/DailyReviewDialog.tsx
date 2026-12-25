@@ -6,7 +6,7 @@ import { reviewCacheRecipient, sessionReviewSummaryCache } from '@/services/dail
 import type { AiConfig } from '@/services/ai/types'
 import { AnimatePresence, motion, useIsPresent, useReducedMotion } from 'motion/react'
 import { BookOpen, History, X } from 'lucide-react'
-import { useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 import { ReviewMaterialItem } from './ReviewMaterialItem'
 import { SegmentedTabs } from '@/components/common/SegmentedTabs'
@@ -16,8 +16,8 @@ import {
 import { createChatProvider, isLocalApi } from '@/services/ai/aiClient'
 import { normalizeRequestTimeoutMs } from '@/services/requestTimeout'
 import { hasApiCredential } from '@/services/apiConnection'
-import { ensureSettingsSecretsHydrated } from '@/services/settingsSecrets'
-import { useSettingsStore } from '@/stores/settingsStore'
+import { ensureChatSecretsHydrated } from '@/services/settingsSecrets'
+import { isChatCredentialWritePending, subscribeChatCredentialMutation, useSettingsStore } from '@/stores/settingsStore'
 import { openFile } from '@/services/fileSystem'
 import { formatFileSize, parseFileTooLargeError, readMarkdownFileForOpen } from '@/services/markdownFileOpenPolicy'
 import { useEditorStore } from '@/stores/editorStore'
@@ -99,8 +99,15 @@ function availableReviewConfig(ai: AiConfig | null): AiConfig | null {
 function reviewConfig(): AiConfig | null {
   return availableReviewConfig(getReviewSettingsSnapshot())
 }
-const subscribeReviewSettings = (notify: () => void) => useSettingsStore.subscribe?.(notify) ?? (() => {})
-const getReviewSettingsSnapshot = () => useSettingsStore.getState().ai ?? null
+const subscribeReviewSettings = (notify: () => void) => {
+  const unsubscribe = useSettingsStore.subscribe?.(notify)
+  const unsubscribeCredential = subscribeChatCredentialMutation(notify)
+  return () => { unsubscribe?.(); unsubscribeCredential() }
+}
+// Native requests resolve the current stored Key at dispatch time; even a
+// no-Key loopback destination must wait for a pending credential mutation.
+const getReviewSettingsSnapshot = () => isTauri() && isChatCredentialWritePending()
+  ? null : useSettingsStore.getState().ai ?? null
 
 function recipientOf(config: AiConfig | null): Destination | null {
   if (!config?.chatModel || !config.baseUrl) return null
@@ -195,6 +202,7 @@ export function DailyReviewDialog({ onClose }: { onClose: () => void }) {
   const control = useRef<AbortController | null>(null)
   const supplementControl = useRef<AbortController | null>(null)
   const mounted = useRef(false)
+  const credentialHydration = useRef<'pending' | 'ready' | 'failed'>('pending')
   const [initial] = useState(getPreferences)
   const [initialDraft] = useState(getRememberedReviewDialogDraft)
   const sourceChoicesToRestore = useRef(initialDraft?.sources)
@@ -329,23 +337,27 @@ export function DailyReviewDialog({ onClose }: { onClose: () => void }) {
     return () => { supplementControl.current?.abort() }
   }, [supplementScope])
 
+  const hydrateReviewConfig = useCallback(() => {
+    credentialHydration.current = 'pending'
+    void ensureChatSecretsHydrated().then(() => {
+      if (!mounted.current) return
+      credentialHydration.current = 'ready'
+      setDisplayConfig(previous => previous.recipient ? previous : reviewDestination(reviewConfig()))
+      setStatus(previous => previous === '正在核对 AI 配置，请稍后再生成。' ? 'AI 配置已核对，请再次点击生成。' : previous)
+    }).catch(() => {
+      if (!mounted.current) return
+      credentialHydration.current = 'failed'
+      setStatus(previous => previous === '正在核对 AI 配置，请稍后再生成。' ? '' : previous)
+      setError('无法加载 AI 配置，请检查设置后重试。')
+    })
+  }, [])
   useEffect(() => {
     mounted.current = true
     const dialog = dlg.current
     const active = document.activeElement
     if (active instanceof HTMLElement && !dialog?.contains(active)) returnFocus.current = active
     dialog?.showModal()
-    if (isTauri()) {
-      void ensureSettingsSecretsHydrated().then(() => {
-        if (mounted.current) setDisplayConfig(previous => {
-          if (previous.recipient) return previous
-          const config = reviewConfig()
-          return reviewDestination(config)
-        })
-      }).catch(() => {
-        if (mounted.current) setError('无法加载 AI 配置，请检查设置后重试。')
-      })
-    }
+    if (isTauri()) hydrateReviewConfig()
     return () => {
       mounted.current = false
       if (closeTimer.current !== null) window.clearTimeout(closeTimer.current)
@@ -355,7 +367,7 @@ export function DailyReviewDialog({ onClose }: { onClose: () => void }) {
       if (!dialog?.isConnected && target?.isConnected && document.activeElement === document.body &&
           !document.querySelector('dialog[open]')) target.focus({ preventScroll: true })
     }
-  }, [])
+  }, [hydrateReviewConfig])
   useEffect(() => {
     try { localStorage.setItem(PREFS, JSON.stringify({ mode, length, cutoff: savedCutoff, suggestSupplements })) } catch { /* preferences are optional */ }
   }, [mode, length, savedCutoff, suggestSupplements])
@@ -647,6 +659,15 @@ export function DailyReviewDialog({ onClose }: { onClose: () => void }) {
   async function generate() {
     if (control.current || running || loading || restoringDocuments || pendingFile || preparingSupplements || !range || !materials.length) return
     setError('')
+    if (isTauri() && isChatCredentialWritePending()) {
+      setError('AI 凭据正在更新，请稍后重试。')
+      return
+    }
+    if (isTauri() && credentialHydration.current !== 'ready') {
+      if (credentialHydration.current === 'failed') hydrateReviewConfig()
+      setStatus('正在核对 AI 配置，请稍后再生成。')
+      return
+    }
     const config = reviewConfig()
     const budget = reviewDestination(config)
     const currentRecipient = budget.recipient

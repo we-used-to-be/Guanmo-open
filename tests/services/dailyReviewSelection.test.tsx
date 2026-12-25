@@ -22,8 +22,8 @@ vi.mock('@/services/ai/aiClient', () => ({
   getAiConfig: () => null, getAiClient: () => ({}), isAiReady: () => false,
   createChatProvider: () => ({}),
 }))
-vi.mock('@/services/settingsSecrets', () => ({ensureSettingsSecretsHydrated: async () => {}}))
-vi.mock('@/stores/settingsStore', () => ({useSettingsStore:{getState:()=>({ai:fixture.ai})}}))
+vi.mock('@/services/settingsSecrets', () => ({ensureChatSecretsHydrated: async () => {}}))
+vi.mock('@/stores/settingsStore', () => ({ isChatCredentialWritePending: () => false, subscribeChatCredentialMutation: () => () => {},useSettingsStore:{getState:()=>({ai:fixture.ai})}}))
 vi.mock('@/hooks/useTauri', () => ({isTauri:()=>true,reviewDocumentAccessible:async()=>true}))
 vi.mock('@/services/fileSystem', () => ({openFile:async()=>null}))
 vi.mock('@/stores/editorStore', () => ({useEditorStore:Object.assign((fn:(s:{recentFiles:never[]})=>unknown)=>fn({recentFiles:[]}),{getState:()=>({})})}))

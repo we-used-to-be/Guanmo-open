@@ -8,7 +8,8 @@ import { consumePendingPanelNavigation, OPEN_AI_CHAT_EVENT, OPEN_READING_ARTIFAC
 import type { TimelineItem } from '@/stores/chatStore'
 import { useChatStore } from '@/stores/chatStore'
 import { useAppStore } from '@/stores/appStore'
-import { useSettingsStore } from '@/stores/settingsStore'
+import { useSettingsStore, syncDesktopCredential } from '@/stores/settingsStore'
+import * as secureStorage from '@/services/secureStorage'
 import { AI_SHORTCUT_SUBMIT_EVENT, setAiShortcutPrompt } from '@/services/aiContext'
 import { aiDropTarget, dropIntoComposer } from '@/services/internalDrag'
 
@@ -172,6 +173,32 @@ describe('AI 面板视图返回', () => {
     fireEvent.drop(composer, { dataTransfer })
     expect(panel).not.toHaveAttribute('data-gm-drop')
     expect(useChatStore.getState().contextTags).toHaveLength(2)
+  })
+
+  it('凭据写入未确认时点击发送不会吞掉输入草稿或附件', async () => {
+    const previous = useSettingsStore.getState().ai
+    useSettingsStore.setState({ ai: { ...previous, baseUrl: 'https://fixture-draft.invalid/v1', chatModel: 'fixture', apiKeyConfigured: true, credentialVersion: 1 } })
+    let complete!: (value: { configId: string; configured: boolean }) => void
+    const gate = new Promise<{ configId: string; configured: boolean }>(resolve => { complete = resolve })
+    const native = vi.spyOn(secureStorage, 'configureApiConnection').mockReturnValueOnce(gate)
+    const fixture = { id: 'draft-tag', type: 'selection' as const, title: '匿名选区', content: '待发选区', preview: '待发选区' }
+    useChatStore.setState({ draftInput: '待发草稿', contextTags: [fixture] })
+    render(<AiPanel />)
+    let mutation!: Promise<boolean>
+    try {
+      act(() => { mutation = syncDesktopCredential('chat', { value: 'synthetic-nonsecret' }) })
+      fireEvent.click(screen.getByRole('button', { name: '发送' }))
+      expect(aiChat.sendMessage).not.toHaveBeenCalled()
+      expect(useChatStore.getState().draftInput).toBe('待发草稿')
+      expect(useChatStore.getState().contextTags).toEqual([fixture])
+    } finally {
+      await act(async () => { complete({ configId: 'fixture', configured: true }); await mutation })
+      native.mockRestore()
+      useSettingsStore.setState({ ai: previous })
+    }
+    fireEvent.click(screen.getByRole('button', { name: '发送' }))
+    expect(aiChat.sendMessage).toHaveBeenCalledTimes(1)
+    expect(useChatStore.getState().draftInput).toBe('')
   })
 
   it('空会话发送首条长消息时不主动滚到底部', () => {

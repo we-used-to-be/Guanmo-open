@@ -1,5 +1,6 @@
 import { webcrypto } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { estimateModelTokens } from '../../src/services/ai/contextBudget'
 import { DEFAULT_AI_CONFIG, type ChatRequest, type ChatResponse } from '../../src/services/ai/types'
 import { origins, type Evidence } from '../../src/services/dailyReview/context'
 import { bindReviewDocument } from '../../src/services/dailyReview/documentLinks'
@@ -143,6 +144,57 @@ describe('session-only extraction reuse',()=>{
     expect(calls.slice(used).some(extract)).toBe(true)
     cache.clear()
   })
+
+  it.each(['endpoint', 'model', 'web-binding', 'window', 'output-cap'] as const)(
+    'reextracts the exact same selection after %s changes and reuses only the new identity',
+    async change => {
+      let fresh = false
+      const { rt, calls, cache } = fixture(req => success(extract(req)
+        ? fresh ? '新接收范围摘要' : '旧接收范围摘要'
+        : final))
+      const config = { ...DEFAULT_AI_CONFIG, credentialVersion: 1 }
+      const binding = change === 'web-binding' ? {} : undefined
+      const base = { ...rt, summaryReuse: { cache, recipient: reviewCacheRecipient(config, binding) } }
+      const next: ReviewRuntime = {
+        ...base,
+        window: change === 'window' ? 7168 : base.window,
+        maxOutputTokens: change === 'output-cap' ? 900 : base.maxOutputTokens,
+        summaryReuse: { cache, recipient: reviewCacheRecipient({
+          ...config,
+          baseUrl: change === 'endpoint' ? 'https://other-fixture.invalid/v1' : config.baseUrl,
+          chatModel: change === 'model' ? 'new-fixture-model' : config.chatModel,
+        }, change === 'web-binding' ? {} : binding) },
+      }
+      const selection = options()
+      const run = () => ({ ...selection, signal: new AbortController().signal, onUpdate: vi.fn() })
+      try {
+        await runDailyReview(run(), base)
+        expect(calls.filter(extract).length).toBeGreaterThan(0)
+        const old = calls.length
+        await runDailyReview(run(), base)
+        expect(calls.slice(old).map(extract)).toEqual([false])
+        expect(calls[old].messages[1].content).toContain('旧接收范围摘要')
+
+        fresh = true
+        const changed = calls.length
+        await runDailyReview(run(), next)
+        const requests = calls.slice(changed)
+        expect(requests.some(extract)).toBe(true)
+        expect(requests.at(-1)?.messages[1].content).toContain('新接收范围摘要')
+        expect(JSON.stringify(requests)).not.toContain('旧接收范围摘要')
+        for (const r of requests) {
+          const input = r.messages.reduce((n, m) => n + 8 + estimateModelTokens(m.content), 128)
+          expect(r.maxTokens).toBeGreaterThan(0)
+          expect(input + r.maxTokens!).toBeLessThanOrEqual(next.window - 128)
+          if (next.maxOutputTokens) expect(r.maxTokens!).toBeLessThanOrEqual(next.maxOutputTokens)
+        }
+        const warm = calls.length
+        await runDailyReview(run(), next)
+        expect(calls.slice(warm).map(extract)).toEqual([false])
+        expect(calls[warm].messages[1].content).toBe(requests.at(-1)?.messages[1].content)
+      } finally { cache.clear() }
+    },
+  )
   it('honors output caps during extraction, generation and continuation',async()=>{
     let finals=0
     const {rt,calls,cache}=fixture(req=>{

@@ -90,6 +90,12 @@ describe('daily review regeneration, 9 documents / 75 chapters, 24 QA pairs, 3 a
           }
           const estimateIn = req.messages.reduce((sum, msg) => sum + 8 + estimateModelTokens(msg.content), 128)
           const estimateOut = estimateModelTokens(content)
+          // Validate the actual dispatched envelope, not just planner estimates.
+          // Provider-reported input can adjust conservative estimates but never
+          // spend the final 128 tokens of the model window.
+          expect(req.maxTokens).toBeGreaterThan(0)
+          expect(estimateIn + req.maxTokens!).toBeLessThanOrEqual(window - 128)
+          if (Array.isArray(payload)) expect(req.reasoningMode).toBe('off')
           current.estimatedInput += estimateIn
           current.estimatedOutput += estimateOut
           // The third trial tests the accounting of explicit *simulated* usage.

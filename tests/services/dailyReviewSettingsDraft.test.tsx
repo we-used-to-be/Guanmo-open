@@ -16,8 +16,8 @@ const fixture = vi.hoisted(() => {
 })
 vi.mock('motion/react', async importOriginal => ({ ...await importOriginal<typeof import('motion/react')>(), useReducedMotion: () => true }))
 vi.mock('@/hooks/useTauri', () => ({isTauri:()=>true,reviewDocumentAccessible:async()=>true}))
-vi.mock('@/services/settingsSecrets', () => ({ensureSettingsSecretsHydrated:async()=>{}}))
-vi.mock('@/stores/settingsStore', () => ({useSettingsStore:{getState:()=>({ai:fixture.ai})}}))
+vi.mock('@/services/settingsSecrets', () => ({ensureChatSecretsHydrated:async()=>{}}))
+vi.mock('@/stores/settingsStore', () => ({ isChatCredentialWritePending: () => false, subscribeChatCredentialMutation: () => () => {},useSettingsStore:{getState:()=>({ai:fixture.ai})}}))
 vi.mock('@/services/fileSystem', () => ({openFile:fixture.open}))
 vi.mock('@/services/markdownFileOpenPolicy', () => ({readMarkdownFileForOpen:fixture.read,formatFileSize:()=>'',parseFileTooLargeError:()=>null}))
 vi.mock('@/services/dailyReview/collector', async importOriginal => {

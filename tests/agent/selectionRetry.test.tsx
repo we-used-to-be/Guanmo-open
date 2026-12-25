@@ -57,7 +57,7 @@ vi.mock('@/services/ai/aiClient', async importOriginal => ({
   isLocalApi: () => true, isEmbeddingReady: () => false, getEmbeddingConfig: () => null,
   getAiClient: () => ({ chat: mocks.answer }), initAiClient: () => ({}),
 }))
-vi.mock('@/services/settingsSecrets', () => ({ ensureSettingsSecretsHydrated: async () => {} }))
+vi.mock('@/services/settingsSecrets', () => ({ ensureChatSecretsHydrated: async () => {} }))
 vi.mock('@/services/markdownFileOpenPolicy', () => ({
   readMarkdownFileForOpen: async () => mocks.fileContent,
   readRememberedMarkdownFileForOpen: async () => mocks.fileContent,

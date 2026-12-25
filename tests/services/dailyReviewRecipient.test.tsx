@@ -10,10 +10,10 @@ vi.mock('@/services/ai/aiClient', () => ({
   createChatProvider: () => mock.client,
 }))
 vi.mock('@/web/webAiClient', () => ({canUseWebReviewConnection: () => mock.webAllowed}))
-vi.mock('@/services/settingsSecrets', () => ({ ensureSettingsSecretsHydrated: async () => {} }))
+vi.mock('@/services/settingsSecrets', () => ({ ensureChatSecretsHydrated: async () => {} }))
 // These tests check recipient locking/abort, not the animation clock.
 vi.mock('motion/react', async importOriginal => ({ ...await importOriginal<typeof import('motion/react')>(), useReducedMotion: () => true }))
-vi.mock('@/stores/settingsStore', () => ({ useSettingsStore: { getState: () => ({ ai: mock.current }), subscribe: (fn: () => void) => { mock.listeners.add(fn); return () => mock.listeners.delete(fn) } } }))
+vi.mock('@/stores/settingsStore', () => ({ isChatCredentialWritePending: () => false, subscribeChatCredentialMutation: () => () => {}, useSettingsStore: { getState: () => ({ ai: mock.current }), subscribe: (fn: () => void) => { mock.listeners.add(fn); return () => mock.listeners.delete(fn) } } }))
 vi.mock('@/services/dailyReview/runner', () => ({ runDailyReview: mock.run, canDisableReviewReasoning: () => false, getDailyReviewError: () => '生成失败', estimateReviewInput: () => ({tokens:10,limit:100,requiresCompaction:false}) }))
 vi.mock('@/services/dailyReview/collector', () => ({ collectReviewMaterials: async () => ({materials:[],warnings:[]}), recentReviewSuggestions: () => [] }))
 vi.mock('@/services/fileSystem', () => ({ openFile: mock.open }))

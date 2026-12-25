@@ -11,7 +11,7 @@ import { updateSearchConfig } from '@/services/webSearch'
 import { DEFAULT_REQUEST_TIMEOUT_MS, normalizeRequestTimeoutMs } from '@/services/requestTimeout'
 import { isTauri } from '@/hooks/useTauri'
 import { configureApiConnection } from '@/services/secureStorage'
-import { chatConnection, embeddingConnection, searchConnection, connectionIdentity, type ApiConnection } from '@/services/apiConnection'
+import { chatConnection, embeddingConnection, searchConnection, connectionIdentity, type ApiConnection, type ApiConnectionStatus } from '@/services/apiConnection'
 import { toast } from '@/services/toast'
 import {
   createDefaultAiShortcutActions,
@@ -713,6 +713,25 @@ export function desktopConnection(kind: ApiConnection['kind']): ApiConnection {
     : kind === 'embedding' ? embeddingConnection(state.ai.embedding) : searchConnection(state.webSearch)
 }
 
+// Explicit native key writes can change the credential before their metadata
+// response arrives. Keep the transition process-local and never persist a key
+// or pretend that an unacknowledged write is configured.
+const chatCredentialMutations = new Set<() => void>()
+let pendingChatCredentialWrites = 0
+const uncertainChatCredentials = new Set<string>()
+const pendingChatChanges = new Set<string>()
+const chatCredentialIdentity = (connection: ApiConnection) =>
+  reviewTargetKey({ ...connection, protocol: connection.protocol as AiConfig['protocol'], chatModel: 'credential' })
+  ?? connectionIdentity(connection)
+const notifyChatCredentialMutation = () => chatCredentialMutations.forEach(listener => listener())
+export const isChatCredentialWritePending = () => pendingChatCredentialWrites > 0
+  || uncertainChatCredentials.has(chatCredentialIdentity(desktopConnection('chat')))
+  || pendingChatChanges.has(chatCredentialIdentity(desktopConnection('chat')))
+export function subscribeChatCredentialMutation(listener: () => void) {
+  chatCredentialMutations.add(listener)
+  return () => { chatCredentialMutations.delete(listener) }
+}
+
 const credentialQueues = new Map<ApiConnection['kind'], Promise<unknown>>()
 const credentialRevisions = { chat: 0, embedding: 0, search: 0 }
 // A newer metadata probe must still invalidate clients after a queued key write.
@@ -727,21 +746,58 @@ export function syncDesktopCredential(
   try { validAddress = Boolean(new URL(connection.baseUrl).hostname) } catch { /* Address may still be being edited. */ }
   if (!validAddress) return change.value || change.remove
     ? Promise.reject(new Error('请先配置 API 地址')) : Promise.resolve(false)
+  const mutatingChat = kind === 'chat' && (Boolean(change.value) || change.remove === true)
+  if (mutatingChat) {
+    pendingChatCredentialWrites++
+    notifyChatCredentialMutation()
+  }
   const identity = connectionIdentity(connection)
-  const revision = ++credentialRevisions[kind]
+  const currentConfig = useSettingsStore.getState()
+  const priorVersion = kind === 'chat' ? currentConfig.ai.credentialVersion
+    : kind === 'embedding' ? currentConfig.ai.embedding.credentialVersion : currentConfig.webSearch.credentialVersion
+  const revision = credentialRevisions[kind] = Math.max(credentialRevisions[kind], priorVersion ?? 0) + 1
   const task = (credentialQueues.get(kind) || Promise.resolve()).catch(() => undefined).then(async () => {
-    const status = await configureApiConnection(connection, change)
-    if (identity !== connectionIdentity(desktopConnection(kind))) return false
-    if (change.value || change.remove || change.migrateLegacy) pendingCredentialChanges.add(kind)
-    if (revision !== credentialRevisions[kind]) return false
+    let status: ApiConnectionStatus
+    let writeError: unknown, failed = false
+    try {
+      status = await configureApiConnection(connection, change)
+    } catch (error) {
+      if (!mutatingChat) throw error
+      failed = true
+      writeError = error
+      // IPC errors can be ambiguous even though rejected native writes are atomic.
+      // Re-read the connection before permitting another request; if unavailable
+      // keep just this destination blocked until a later successful metadata probe.
+      uncertainChatCredentials.add(chatCredentialIdentity(connection))
+      status = await configureApiConnection(connection).catch(() => { throw error })
+    }
+    // A native write may finish after the current preset changed. Preserve its
+    // invalidation marker until that same canonical recipient is next probed.
+    if (kind === 'chat' && (change.value || change.remove || change.migrateLegacy)) pendingChatChanges.add(chatCredentialIdentity(connection))
+    if (identity !== connectionIdentity(desktopConnection(kind))) {
+      if (failed) throw writeError
+      return false
+    }
+    if (kind !== 'chat' && (change.value || change.remove || change.migrateLegacy)) pendingCredentialChanges.add(kind)
+    if (revision !== credentialRevisions[kind]) {
+      if (failed) throw writeError
+      return false
+    }
+    const changed = kind === 'chat' && pendingChatChanges.delete(chatCredentialIdentity(connection))
+    const uncertain = kind === 'chat' && uncertainChatCredentials.delete(chatCredentialIdentity(connection))
     const current = useSettingsStore.getState()
     const metadata = kind === 'chat' ? current.ai : kind === 'embedding' ? current.ai.embedding : current.webSearch
-    if (!pendingCredentialChanges.has(kind) && metadata.credentialVersion !== undefined && metadata.apiKeyConfigured === status.configured) return true
+    if (!changed && !uncertain && !pendingCredentialChanges.has(kind) && metadata.credentialVersion !== undefined && metadata.apiKeyConfigured === status.configured) return true
     if (kind !== 'search') resetAiClient(kind)
     current.applyDesktopCredentialStatus(kind, status.configured, revision)
     pendingCredentialChanges.delete(kind)
+    if (failed) throw writeError
     return true
   })
-  credentialQueues.set(kind, task)
-  return task
+  const settled = kind === 'chat' ? task.finally(() => {
+    if (mutatingChat) pendingChatCredentialWrites--
+    notifyChatCredentialMutation()
+  }) : task
+  credentialQueues.set(kind, settled)
+  return settled
 }

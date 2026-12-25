@@ -1,4 +1,5 @@
 import {estimateRequestTokens} from '@/services/ai/contextBudget'
+import {reviewTargetKey} from '@/services/ai/modelCapabilities'
 import {getToolsForLLM} from '@/services/agent/toolRegistry'
 import {isReadTool} from '@/services/agent/toolSelector'
 import { createSourceReferenceRegistry } from '@/services/ai/sourceReferences'
@@ -9,7 +10,7 @@ import { hasApiCredential } from '@/services/apiConnection'
 import { useCallback, useRef } from 'react'
 import { useChatStore } from '@/stores/chatStore'
 import { useEditorStore } from '@/stores/editorStore'
-import { useSettingsStore } from '@/stores/settingsStore'
+import { useSettingsStore, isChatCredentialWritePending, subscribeChatCredentialMutation } from '@/stores/settingsStore'
 import { getAiClient, getEmbeddingConfig, initAiClient, initEmbeddingClient, isAiReady, isEmbeddingReady, isLocalApi } from '@/services/ai/aiClient'
 import { SYSTEM_TEMPERATURE } from '@/services/ai/types'
 import { initAgent, runAgent } from '@/services/agent'
@@ -35,7 +36,7 @@ import { loadEarlyChatMessages, persistChatMessage } from '@/services/database/p
 import { getDatabase, isDatabaseReady } from '@/services/database/db'
 import { requestsProjectMemoryScope, CHAT_GLOBAL_MEMORY_NOTICE } from '@/services/memory/memoryPolicy'
 import type { ManualCapability } from '@/components/ai/ManualToolToggle'
-import { ensureSettingsSecretsHydrated } from '@/services/settingsSecrets'
+import { ensureChatSecretsHydrated } from '@/services/settingsSecrets'
 import { isWebRuntime } from '@/services/runtimeCapabilities'
 import { encodeChatMessageMetadata } from '@/stores/chatStore'
 import { singletonManager, SINGLETON_IDS } from '@/services/singletonPromise'
@@ -164,6 +165,7 @@ type ForegroundRequest = {
   sessionId: string
   signal: AbortSignal
   isCurrent: () => boolean
+  lockRecipient: () => void
   cancel: (reason: 'user_cancelled' | 'scope_changed') => boolean
   finish: (replacement?: ChatMessage) => void
 }
@@ -172,6 +174,10 @@ let activeRequest: ForegroundRequest | null = null
 
 function beginForegroundRequest(sessionId: string, retryAnswerId?: string, isCommitting?: () => boolean): ForegroundRequest {
   const controller = new AbortController()
+  let recipient = useSettingsStore.getState().ai
+  const target = reviewTargetKey(recipient)
+  const windowOverride = target ? useSettingsStore.getState().aiContextOverrides[target] : undefined
+  let recipientLocked = false
   const id = `ai-request-${Date.now()}-${Math.random().toString(36).slice(2)}`
   const isCurrent = () => {
     const state = useChatStore.getState()
@@ -181,6 +187,7 @@ function beginForegroundRequest(sessionId: string, retryAnswerId?: string, isCom
   }
   const request: ForegroundRequest = {
     id, sessionId, signal: controller.signal, isCurrent,
+    lockRecipient: () => { recipientLocked = true },
     cancel: (reason) => {
       if (activeRequest !== request || controller.signal.aborted || (reason === 'user_cancelled' && isCommitting?.())) return false
       controller.abort(reason)
@@ -193,6 +200,8 @@ function beginForegroundRequest(sessionId: string, retryAnswerId?: string, isCom
     finish: (replacement) => {
       if (activeRequest !== request) return
       unsubscribe()
+      unsubscribeSettings()
+      unsubscribeCredential()
       if (!retryAnswerId) setAgentScopeContext(null)
       setWindowSchedulerForegroundBusy(false)
       activeRequest = null
@@ -204,6 +213,31 @@ function beginForegroundRequest(sessionId: string, retryAnswerId?: string, isCom
   activeRequest = request
   const unsubscribe = useChatStore.subscribe(() => {
     if (!isCurrent()) request.cancel('scope_changed')
+  })
+  const recipientChanged = () => {
+    // Once an answer replacement has been submitted for persistence it must
+    // finish its atomic commit; no model requests occur in that phase.
+    if (!isCommitting?.() && request.cancel('scope_changed')) {
+      useChatStore.getState().setError('AI 配置已变化，请重新发送。')
+    }
+  }
+  const unsubscribeCredential = subscribeChatCredentialMutation(() => { if (isChatCredentialWritePending()) recipientChanged() })
+  const unsubscribeSettings = useSettingsStore.subscribe(state => {
+    const next = state.ai
+    const changed = next.baseUrl !== recipient.baseUrl || next.protocol !== recipient.protocol
+      || next.chatModel !== recipient.chatModel || next.provider !== recipient.provider
+      || next.maxContextLength !== recipient.maxContextLength
+      || (target ? state.aiContextOverrides[target] : undefined) !== windowOverride
+      || next.apiKey !== recipient.apiKey
+    const credentialChanged = next.credentialVersion !== recipient.credentialVersion
+      || next.apiKeyConfigured !== recipient.apiKeyConfigured
+    // Initialization may hydrate previously unknown credential metadata for the
+    // exact same destination. Once known or bound, it is part of the identity.
+    if (!changed && credentialChanged && !recipientLocked && recipient.credentialVersion === undefined) {
+      recipient = next
+      return
+    }
+    if (changed || credentialChanged) recipientChanged()
   })
   setWindowSchedulerForegroundBusy(true)
   if (retryAnswerId) useChatStore.getState().startSelectionRetry(retryAnswerId)
@@ -265,17 +299,22 @@ export function useAiChat() {
 
   const ensureClient = useCallback(async (isCurrentRequest: () => boolean): Promise<boolean> => {
     try {
-      await ensureSettingsSecretsHydrated()
+      await ensureChatSecretsHydrated()
     } catch (err) {
-      console.warn('[AI] Settings secret hydration retry failed:', err)
+      if (isCurrentRequest()) setError(err instanceof Error ? err.message : '无法确认当前 AI 对话凭据。')
+      return false
     }
     if (!isCurrentRequest()) return false
     const currentAi = useSettingsStore.getState().ai
 
     // 初始化对话客户端（本地 API 无需 apiKey）
     const chatReady = (hasApiCredential(currentAi) || isLocalApi(currentAi.baseUrl)) && currentAi.baseUrl && currentAi.chatModel
-    if (chatReady) {
-      const configKey = `${currentAi.baseUrl}|${currentAi.credentialVersion ?? currentAi.apiKey}|${currentAi.chatModel}`
+    if (!chatReady) {
+      setError('请先在设置中配置 API Key 或选择本地模型（如 Ollama）')
+      return false
+    }
+    {
+      const configKey = JSON.stringify([currentAi.baseUrl, currentAi.protocol, currentAi.credentialVersion ?? currentAi.apiKey, currentAi.chatModel, currentAi.maxContextLength])
       if (configKey !== lastConfigRef.current || !isAiReady()) {
         // 提升 AI 客户端初始化优先级（如果正在闲时加载）
         promoteTask(SINGLETON_IDS.CHAT_AI)
@@ -298,6 +337,7 @@ export function useAiChat() {
           if (!isCurrentRequest()) return false
           const msg = err instanceof Error ? err.message : String(err)
           setError(`AI 初始化失败：${msg}`)
+          return false
         }
       }
     }
@@ -351,6 +391,7 @@ export function useAiChat() {
   const retrySelectionAnswer = useCallback(async (answerId: string) => {
     const state = useChatStore.getState()
     if (state.streaming || activeRequest || isWebRuntime() || !isDatabaseReady()) return
+    if (isChatCredentialWritePending()) { setError('AI 凭据正在更新，请稍后重试。'); return }
     const visible = state.messages.filter(message => !message.hidden && (!message.sessionId || message.sessionId === state.currentSessionId))
     const answer = visible[visible.length - 1]
     const parent = visible.find(message => message.id === answer?.parentId && message.role === 'user')
@@ -390,6 +431,7 @@ export function useAiChat() {
         levelTwoResult = expanded.result
       }
       if (!await ensureClient(isCurrent) || !isCurrent()) throw new Error(useChatStore.getState().error || 'AI 配置未就绪')
+      request.lockRecipient()
       const client = getAiClient()
       const earlier = visible.slice(0, visible.findIndex(message => message.id === parent.id))
       let registry = createSourceReferenceRegistry()
@@ -633,6 +675,7 @@ export function useAiChat() {
       const mergedRequired = routingDecision.required
       clearAgentSteps()
 
+      request.lockRecipient()
       const activeClient = getAiClient()
       const modelHistory = await prepareCompressedChatHistory({
         proactive: !isWebRuntime(),
@@ -949,6 +992,7 @@ export function useAiChat() {
   const sendMessage = useCallback(async (content: string, forceAgent?: boolean, contextTags?: ContextTag[], manualCapabilities?: ManualCapability[], reasoningMode?: 'off' | 'on') => {
     const state = useChatStore.getState()
     if ((!content.trim() && !contextTags?.length) || state.streaming || activeRequest) return
+    if (isChatCredentialWritePending()) { setError('AI 凭据正在更新，请稍后重试。'); return }
     const request = beginForegroundRequest(state.currentSessionId)
     try {
       if (!request.isCurrent()) return

@@ -39,7 +39,7 @@ vi.mock('@/services/ai/aiClient', () => ({
   getEmbeddingConfig: () => null, isLocalApi: () => true, resetAiClient: () => {},
   createChatProvider: () => client,
 }))
-vi.mock('@/services/settingsSecrets', () => ({ ensureSettingsSecretsHydrated: mocks.hydrate }))
+vi.mock('@/services/settingsSecrets', () => ({ ensureChatSecretsHydrated: mocks.hydrate }))
 vi.mock('@/services/memory/memoryIntake', () => ({ persistGlobalMemoryMessage: async () => true }))
 vi.mock('@/services/memory/memoryWindowScheduler', () => ({
   setWindowSchedulerForegroundBusy: mocks.foreground, scheduleGlobalWindowExtraction: async () => {},
@@ -124,12 +124,12 @@ describe('Router V2 real chat orchestration', () => {
     await waitFor(() => expect(releaseA).toBeTypeOf('function'))
     act(() => result.current.cancelStream())
     vi.mocked(prepareConversationContext).mockImplementationOnce(() => new Promise(resolve => { releaseB = () => resolve(prepared) }))
-    act(() => { taskB = result.current.sendMessage('匿名请求 B') })
-    await waitFor(() => expect(releaseB).toBeTypeOf('function'))
     if (stage === 'client-unconfigured') {
       mocks.aiReady.mockReturnValue(false)
       act(() => useSettingsStore.setState({ ai: { ...DEFAULT_AI_CONFIG } }))
     }
+    act(() => { taskB = result.current.sendMessage('匿名请求 B') })
+    await waitFor(() => expect(releaseB).toBeTypeOf('function'))
     await act(async () => { releaseA(); await taskA })
     expect(useChatStore.getState().streaming).toBe(true)
     expect(mocks.foreground).toHaveBeenLastCalledWith(true)

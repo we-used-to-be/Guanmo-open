@@ -17,8 +17,8 @@ vi.mock('@/services/dailyReview/collector', async importOriginal => {
   const original = await importOriginal<typeof import('@/services/dailyReview/collector')>()
   return {...original,collectReviewMaterials:async()=>({materials:[],warnings:[]}),recentReviewSuggestions:()=>fake.recent}
 })
-vi.mock('@/services/settingsSecrets', () => ({ensureSettingsSecretsHydrated:async()=>{}}))
-vi.mock('@/stores/settingsStore', () => ({useSettingsStore:{getState:()=>({ai:fake.ai})}}))
+vi.mock('@/services/settingsSecrets', () => ({ensureChatSecretsHydrated:async()=>{}}))
+vi.mock('@/stores/settingsStore', () => ({ isChatCredentialWritePending: () => false, subscribeChatCredentialMutation: () => () => {},useSettingsStore:{getState:()=>({ai:fake.ai})}}))
 vi.mock('@/services/fileSystem', () => ({openFile:fake.open}))
 vi.mock('@/stores/editorStore', () => ({useEditorStore:Object.assign((fn:(s:{recentFiles:typeof fake.recent})=>unknown)=>fn({recentFiles:fake.recent}),{getState:()=>({})})}))
 import { DailyReviewDialog } from '@/components/reading-artifacts/DailyReviewDialog'

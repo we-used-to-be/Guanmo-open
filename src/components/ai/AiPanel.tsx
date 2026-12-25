@@ -7,7 +7,7 @@ import { createPortal, flushSync } from 'react-dom'
 import { motion } from 'motion/react'
 import { useAppStore } from '@/stores/appStore'
 import { useChatStore } from '@/stores/chatStore'
-import { useSettingsStore } from '@/stores/settingsStore'
+import { useSettingsStore, isChatCredentialWritePending } from '@/stores/settingsStore'
 import type { RagSource, TimelineItem, PendingEdit } from '@/stores/chatStore'
 import { canRetrySelectionAnswer, useAiChat } from '@/hooks/useAiChat'
 import { useDebugBridgeCommands } from '@/hooks/useDebugBridgeCommands'
@@ -844,6 +844,7 @@ export function AiPanel({ fullscreenDragHandleProps, productTourActive = false }
     const currentDraft = chatState.draftInput
     const currentContextTags = chatState.contextTags
     if ((!currentDraft.trim() && currentContextTags.length === 0) || chatState.streaming) return
+    if (isChatCredentialWritePending()) { chatState.setError('AI 凭据正在更新，请稍后重试。'); return }
     if (sendAnimationRef.current) clearSendAnimation()
     if (source && !document.hidden && sendMessageAnimationEnabled && !prefersReducedMotion()) {
       const sourceRect = source.getBoundingClientRect()
