@@ -22,6 +22,17 @@ describe('AI 回复滚动', () => {
   let height: number
   let container: HTMLElement
   let reply: HTMLElement
+  const renderedHeight = () => Math.max(height, parseFloat(reply.style.minHeight) || 0)
+  // JSDOM has no layout: model browser scroll-range clamping from the live
+  // row height, the message-list's 12px bottom inset and composer reservation.
+  const composerPadding = () => parseFloat(container.style.paddingBottom)
+  const maxScrollTop = () => Math.max(0, 200 + renderedHeight() + 12 + composerPadding() - container.clientHeight)
+  const expectNaturalTail = () => {
+    expect(reply.getBoundingClientRect().height).toBe(height)
+    expect(container.scrollHeight - (reply.getBoundingClientRect().bottom + container.scrollTop))
+      .toBe(12 + composerPadding())
+    expect(container.scrollHeight).toBe(Math.max(container.clientHeight, 200 + height + 12 + composerPadding()))
+  }
   const flush = () => act(() => { const pending = frames; frames = []; pending.forEach((frame) => frame(0)) })
   const update = (content: string) => act(() => useChatStore.setState({ messages: [
     { id: 'question', role: 'user', content: '问题', timestamp: 1 },
@@ -47,18 +58,27 @@ describe('AI 回复滚动', () => {
     render(<AiPanel />)
     container = document.querySelector<HTMLElement>('[data-chat-streaming]')!.parentElement!.parentElement!
     reply = container.querySelector<HTMLElement>('[data-chat-streaming]')!
-    Object.defineProperty(container, 'clientHeight', { configurable: true, value: 300 })
+    let position = 0
+    Object.defineProperties(container, {
+      clientHeight: { configurable: true, value: 300 },
+      scrollHeight: { configurable: true, get: () => container.clientHeight + maxScrollTop() },
+      scrollTop: {
+        configurable: true,
+        get: () => (position = Math.min(position, maxScrollTop())),
+        set: (value: number) => { position = Math.max(0, Math.min(value, maxScrollTop())) },
+      },
+    })
     vi.spyOn(container, 'getBoundingClientRect').mockReturnValue({ top: 0, bottom: 300 } as DOMRect)
     vi.spyOn(reply, 'getBoundingClientRect').mockImplementation(() => {
       const top = 200 - container.scrollTop
-      const actualHeight = Math.max(height, parseFloat(reply.style.minHeight) || 0)
+      const actualHeight = renderedHeight()
       return { top, bottom: top + actualHeight, height: actualHeight } as DOMRect
     })
     flush()
   })
   afterEach(() => { window.ResizeObserver = originalResizeObserver; vi.unstubAllGlobals() })
 
-  it('随增长向上移动，到顶后停止；缩高及完成时保持位置', () => {
+  it('随增长到顶后停止；缩高完成时自然收缩并受真实滚动范围限制', () => {
     height = 160
     act(() => observers.forEach((callback) => callback()))
     flush()
@@ -72,11 +92,12 @@ describe('AI 回复滚动', () => {
     update('最终回复')
     act(() => observers.forEach((callback) => callback()))
     flush()
-    expect(container.scrollTop).toBe(200)
-    expect(reply.style.minHeight).toBe('400px')
+    expectNaturalTail()
+    expect(container.scrollTop).toBe(200 + height + 12 + composerPadding() - container.clientHeight)
+    expect(container.scrollTop).toBeLessThan(200)
   })
 
-  it('未到顶部时渲染缩高和完成也保留位置与空白', () => {
+  it('未到顶部时回复缩高及完成保留可达位置，不遗留历史高度空白', () => {
     height = 160
     act(() => observers.forEach((callback) => callback()))
     flush()
@@ -86,7 +107,7 @@ describe('AI 回复滚动', () => {
     update('最终回复')
     flush()
     expect(container.scrollTop).toBe(92)
-    expect(reply.style.minHeight).toBe('160px')
+    expectNaturalTail()
   })
 
   it('流式高度变化直接安排滚动，不重渲染整个面板', () => {

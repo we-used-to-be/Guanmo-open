@@ -31,6 +31,7 @@ function invokeMock(command: string, args?: Record<string, unknown>) {
       case 'plugin:window|is_fullscreen': return native.fullscreen
       case 'plugin:window|set_fullscreen': native.fullscreen = Boolean(args?.value); return undefined
       case 'plugin:app|version': return '0.0.0-smoke'
+      case 'get_update_channel': return 'manual'
       case 'get_system_memory_snapshot': return { availablePhysicalMb: 4096, totalPhysicalMb: 8192, availableCommitMb: 4096, commitLimitMb: 12288 }
       case 'plugin:path|join': return (args?.paths as string[]).join('\\')
       case 'plugin:dialog|open': return (args?.options as { directory?: boolean })?.directory ? 'C:\\smoke' : native.selectedPath
@@ -408,10 +409,46 @@ describe('Core Smoke（真实 Desktop React Tree，隔离原生 I/O）', () => {
     native.selectedPath = 'C:\\smoke\\beta.md'
     await user.click(screen.getByTitle('打开文件'))
     await checkpoint(() => expect(screen.getByRole('heading', { name: 'Smoke Beta' })).toBeInTheDocument())
+    const tabButton = (name: string) => screen.getAllByRole('button', { name }).find(element => element.hasAttribute('data-drag-tab'))!
+    const alpha = tabButton('alpha.md')
+    const beta = tabButton('beta.md')
+    expect(alpha).toBeDefined()
+    expect(beta).toBeDefined()
+    const originalOrder = useEditorStore.getState().tabs.map(tab => tab.title)
+    expect([...originalOrder].sort()).toEqual(['alpha.md', 'beta.md'])
+    const alphaLeft = originalOrder.indexOf('alpha.md') * 84
+    const betaLeft = originalOrder.indexOf('beta.md') * 84
+    const alphaBounds = vi.spyOn(alpha, 'getBoundingClientRect').mockReturnValue(new DOMRect(alphaLeft, 0, 80, 28))
+    const betaBounds = vi.spyOn(beta, 'getBoundingClientRect').mockReturnValue(new DOMRect(betaLeft, 0, 80, 28))
+    alpha.setPointerCapture = vi.fn()
+    alpha.hasPointerCapture = () => false
+    const hit = Object.getOwnPropertyDescriptor(document, 'elementFromPoint')
+    Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: () => beta })
+    const pointer = (type: 'pointermove' | 'pointerup') => fireEvent(window, Object.assign(
+      new MouseEvent(type, { clientX: betaLeft + 40, buttons: type === 'pointermove' ? 1 : 0 }),
+      { pointerType: 'mouse', isPrimary: true, pointerId: 1 },
+    ))
+    try {
+      fireEvent.mouseDown(alpha, { clientX: alphaLeft + 40 })
+      pointer('pointermove')
+      expect(alpha).toHaveAttribute('data-gm-dragging')
+      expect(beta.style.translate).toBe((alphaLeft - betaLeft) + 'px')
+      pointer('pointerup')
+      fireEvent.click(alpha) // Pointer capture delivers one click after the drop.
+      expect(alpha).not.toHaveAttribute('data-gm-dragging')
+      expect(beta.style.translate).toBe('')
+      expect(useEditorStore.getState().tabs.map(tab => tab.title)).toEqual([...originalOrder].reverse())
+      expect(screen.getByRole('heading', { name: 'Smoke Beta' })).toBeInTheDocument()
+    } finally {
+      if (hit) Object.defineProperty(document, 'elementFromPoint', hit)
+      else Reflect.deleteProperty(document, 'elementFromPoint')
+      alphaBounds.mockRestore()
+      betaBounds.mockRestore()
+    }
     for (const name of ['alpha.md', 'beta.md', 'alpha.md']) {
-      const tab = screen.getAllByText(name).find((element) => element.closest('[role="button"][draggable]'))
+      const tab = tabButton(name)
       expect(tab).toBeDefined()
-      await user.click(tab!)
+      await user.click(tab)
       await checkpoint(() => expect(screen.getByRole('heading', { name: name === 'alpha.md' ? 'Smoke Alpha' : 'Smoke Beta' })).toBeInTheDocument())
     }
     await user.click(screen.getByTitle('切换到编辑模式'))

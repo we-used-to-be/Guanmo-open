@@ -1614,10 +1614,18 @@ mod tests {
     fn review_never_probes_unrequested_unc_or_device_paths() {
         use super::is_local_review_probe_path;
         assert!(is_local_review_probe_path(Path::new(r"C:\notes\sample.md")));
-        assert!(is_local_review_probe_path(Path::new(r"\\?\C:\notes\sample.md")));
-        assert!(!is_local_review_probe_path(Path::new(r"\\server\share\sample.md")));
-        assert!(!is_local_review_probe_path(Path::new(r"\\?\UNC\server\share\sample.md")));
-        assert!(!is_local_review_probe_path(Path::new(r"\\.\C:\notes\sample.md")));
+        assert!(is_local_review_probe_path(Path::new(
+            r"\\?\C:\notes\sample.md"
+        )));
+        assert!(!is_local_review_probe_path(Path::new(
+            r"\\server\share\sample.md"
+        )));
+        assert!(!is_local_review_probe_path(Path::new(
+            r"\\?\UNC\server\share\sample.md"
+        )));
+        assert!(!is_local_review_probe_path(Path::new(
+            r"\\.\C:\notes\sample.md"
+        )));
         assert!(!is_local_review_probe_path(Path::new(r"C:sample.md")));
     }
 

@@ -1343,7 +1343,14 @@ describe('preview visibility regression: restoredPreviewKeysRef race', () => {
         fireEvent.wheel(el, {deltaY:1}); el.scrollTop=200; fireEvent.scroll(el)
         expect(close()).toBe(true); expect(saved()).toBe(200)
         act(() => vi.advanceTimersByTime(1100))
-        fireEvent.click(view.getByRole('button', {name:'toc-fixture-80'}))
+        const expandToc = view.getByRole('button', { name: '展开目录' })
+        fireEvent.click(expandToc)
+        expect(expandToc).toHaveAttribute('aria-expanded', 'true')
+        const navigation = vi.fn()
+        el.addEventListener('guanmo:reading-navigation', navigation)
+        fireEvent.click(view.getByRole('button', { name: 'H1 toc-fixture-80' }))
+        expect(navigation).toHaveBeenCalledTimes(1)
+        el.removeEventListener('guanmo:reading-navigation', navigation)
         el.scrollTop=890; fireEvent.scroll(el)
         expect(close()).toBe(true); expect(saved()).toBe(890)
       } finally { fileHistoryRuntime.desktop=false }
@@ -1737,7 +1744,10 @@ describe('editor TOC jump settling', () => {
     })
     const scrollIntoViewSpy = vi.spyOn(EditorView, 'scrollIntoView')
 
-    fireEvent.click(view.getByRole('button', { name: '远端标题' }))
+    const expandToc = view.getByRole('button', { name: '展开目录' })
+    fireEvent.click(expandToc)
+    expect(expandToc).toHaveAttribute('aria-expanded', 'true')
+    fireEvent.click(view.getByRole('button', { name: 'H2 远端标题' }))
     act(() => vi.advanceTimersByTime(260))
 
     const terminalSteps = scrollTopWrites
@@ -1751,6 +1761,6 @@ describe('editor TOC jump settling', () => {
     expect(finalFourSteps[3]).toBeLessThan(finalFourSteps[2])
     expect(scrollTop).toBeCloseTo(1_000 - 32, 0)
     expect(scrollIntoViewSpy).toHaveBeenCalledTimes(1)
-    expect(scrollIntoViewSpy).toHaveBeenCalledWith(expect.any(Number), { y: 'start', yMargin: 32 })
+    expect(scrollIntoViewSpy).toHaveBeenCalledWith(content.lastIndexOf('## 远端标题'), { y: 'start', yMargin: 32 })
   })
 })
