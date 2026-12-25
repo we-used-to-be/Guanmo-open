@@ -202,8 +202,8 @@ export function Sidebar({ collapsed, width, onResizeStart, onOpenSettings }: Sid
       ref={contentRef}
       aria-hidden={collapsed}
       data-product-tour={collapsed ? undefined : 'sidebar-panel'}
-      className="gm-layout-sidebar-content relative h-full flex flex-col overflow-hidden bg-gm-surface"
-      style={{ width: width - 1, pointerEvents: collapsed ? 'none' : undefined }}
+      className="gm-layout-sidebar-content relative h-full flex flex-col overflow-hidden"
+      style={{ width: width - 1, backgroundColor: 'inherit', pointerEvents: collapsed ? 'none' : undefined }}
     >
       <div
         className="absolute right-0 top-0 bottom-0 w-1 cursor-col-resize z-10 hover:bg-gm-primary/30 transition-colors"

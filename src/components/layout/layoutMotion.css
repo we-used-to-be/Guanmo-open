@@ -96,3 +96,30 @@ body.gm-layout-resizing .gm-layout-ai-panel {
     animation: none !important;
   }
 }
+
+/* Capture final colors together, keeping layout motion independent. */
+:root.gm-theme-fade,
+:root.gm-theme-fade *,
+:root.gm-theme-fade *::before,
+:root.gm-theme-fade *::after {
+  transition-property: transform, translate, opacity, width, height, grid-template-columns !important;
+}
+
+:root.gm-theme-fade::view-transition-group(root) {
+  animation: none;
+}
+
+:root.gm-theme-fade::view-transition-old(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+:root.gm-theme-fade::view-transition-new(root) {
+  animation: gm-theme-reveal 200ms ease-in-out both;
+  mix-blend-mode: normal;
+}
+
+@keyframes gm-theme-reveal {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}

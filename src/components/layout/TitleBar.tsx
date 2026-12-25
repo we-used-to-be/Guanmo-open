@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { resolveThemeDefinition } from '@/services/appearance/appearanceDom'
+import { toggleQuickTheme } from '@/services/appearance/quickThemeFade'
 import { useFullscreen } from '@/hooks/useFullscreen'
 
 import { isTauri } from '@/hooks/useTauri'
@@ -61,12 +62,6 @@ export function TitleBar() {
   }, [])
 
   const themeId = useSettingsStore((s) => s.appearance.themeId)
-  const lastLightThemeId = useSettingsStore((s) => s.appearance.lastLightThemeId)
-  const toggleTheme = useCallback(() => {
-    const next = resolveThemeDefinition(themeId).colorScheme === 'dark' ? lastLightThemeId : 'dark'
-    useSettingsStore.getState().updateAppearanceSettings({ themeId: next })
-  }, [lastLightThemeId, themeId])
-
   return (
     <div className="h-[38px] flex items-center bg-gm-window-frame border-b border-gm-border-subtle select-none flex-shrink-0">
       {/* App branding */}
@@ -89,7 +84,7 @@ export function TitleBar() {
       <div className="flex items-center h-full flex-shrink-0">
         {/* Theme toggle */}
         <button
-          onClick={toggleTheme}
+          onClick={toggleQuickTheme}
           className="mx-0.5 flex h-8 w-8 items-center justify-center rounded-md text-gm-text-secondary transition-colors hover:bg-gm-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-gm-primary/40"
           title={resolveThemeDefinition(themeId).colorScheme === 'dark' ? '切换为上次浅色主题' : '切换为深色主题'}
         >

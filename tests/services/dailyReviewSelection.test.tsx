@@ -105,3 +105,39 @@ it('shows reading results beneath a section header and divider, without an extra
     expect(screen.getByLabelText('本次回顾')).toHaveTextContent('阅读成果 1 项')
   } finally { fixture.materials.splice(2) }
 })
+
+it('returns control to the form immediately when generation completes', async () => {
+  let finish!: (value: string) => void
+  fixture.run.mockReset().mockImplementation(() => new Promise<string>(resolve => { finish = resolve }))
+  render(<DailyReviewDialog onClose={() => {}} />)
+  fireEvent.click(await screen.findByRole('checkbox', { name: '选用 匿名提问' }))
+  await waitFor(() => expect(screen.getByRole('button', { name: '生成回顾' })).toBeEnabled())
+  fireEvent.click(screen.getByRole('button', { name: '生成回顾' }))
+  await waitFor(() => expect(fixture.run).toHaveBeenCalledOnce())
+  expect(screen.getByRole('button', { name: '停止生成' })).toBeEnabled()
+  await act(async () => finish('# 回顾'))
+  expect(screen.getByRole('button', { name: '重新生成' })).toBeEnabled()
+  expect(screen.queryByRole('button', { name: '停止生成' })).not.toBeInTheDocument()
+})
+
+it('allows retry before the cancelled request settles and ignores its late result', async () => {
+  let finishOld!: (value: string) => void
+  let finishNew!: (value: string) => void
+  fixture.run.mockReset()
+    .mockImplementationOnce(() => new Promise<string>(resolve => { finishOld = resolve }))
+    .mockImplementationOnce(() => new Promise<string>(resolve => { finishNew = resolve }))
+  render(<DailyReviewDialog onClose={() => {}} />)
+  fireEvent.click(await screen.findByRole('checkbox', { name: '选用 匿名提问' }))
+  const generate = () => screen.getByRole('button', { name: '生成回顾' })
+  await waitFor(() => expect(generate()).toBeEnabled())
+  fireEvent.click(generate())
+  fireEvent.click(await screen.findByRole('button', { name: '停止生成' }))
+  expect(fixture.run.mock.calls[0][0].signal.aborted).toBe(true)
+  expect(generate()).toBeEnabled()
+  fireEvent.click(generate())
+  await act(async () => finishOld('# 旧结果'))
+  expect(screen.getByRole('button', { name: '停止生成' })).toBeEnabled()
+  expect(screen.queryByText(/已停止/)).toBeNull()
+  await act(async () => finishNew('# 新结果'))
+  expect(screen.getByRole('button', { name: '重新生成' })).toBeEnabled()
+})

@@ -1,4 +1,5 @@
 import { nativeModalOwnsShortcuts } from '@/services/nativeModalShortcuts'
+import { motion, useReducedMotion } from 'motion/react'
 import { useState, useRef, useEffect, useLayoutEffect } from 'react'
 import { Decoration, DecorationSet, EditorView, ViewPlugin, ViewUpdate } from '@codemirror/view'
 import { StateField, StateEffect, Range, Compartment, Text } from '@codemirror/state'
@@ -120,6 +121,7 @@ interface SearchBinding {
 }
 
 export function SearchOverlay({ onClose, editorViewRef, editorView, targetKey, searchRequest, previewSources = [] }: SearchOverlayProps) {
+  const reducedMotion = useReducedMotion()
   const isEditor = !!editorViewRef
   const [query, setQuery] = useState(searchRequest?.initialQuery ?? '')
   const queryRef = useRef(query)
@@ -332,10 +334,13 @@ export function SearchOverlay({ onClose, editorViewRef, editorView, targetKey, s
   })
 
   return (
-    <div
+    <motion.div
+      initial={reducedMotion ? false : { opacity: .75, y: -4 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: reducedMotion ? 0 : .1, ease: 'easeOut' }}
       data-editor-search-overlay
       data-search-target={isEditor ? 'editor' : 'preview'}
-      className="absolute top-2 right-2 z-50 bg-gm-surface border border-gm-border rounded-xl shadow-lg p-3 min-w-[300px]"
+      className="gm-editor-search-enter absolute top-2 right-2 z-50 bg-gm-surface border border-gm-border rounded-xl shadow-lg p-3 min-w-[300px]"
     >
       <div className="flex flex-col gap-2">
         {/* Search row */}
@@ -366,7 +371,7 @@ export function SearchOverlay({ onClose, editorViewRef, editorView, targetKey, s
 
         {/* Replace row (editor only) */}
         {isEditor && (
-          <div className="flex items-center gap-2">
+          <motion.div initial={reducedMotion ? false : { opacity: .65 }} animate={{ opacity: 1 }} transition={{ duration: reducedMotion ? 0 : .1 }} className="gm-editor-replace-enter flex items-center gap-2">
             <input
               value={replaceText}
               onChange={(e) => setReplaceText(e.target.value)}
@@ -379,9 +384,9 @@ export function SearchOverlay({ onClose, editorViewRef, editorView, targetKey, s
             <button onClick={handleReplaceAll} className="px-2.5 py-1.5 text-micro font-bold text-gm-text-secondary hover:text-gm-text bg-gm-surface-hover hover:bg-gm-surface-overlay rounded-lg transition-colors whitespace-nowrap">
               全部替换
             </button>
-          </div>
+          </motion.div>
         )}
       </div>
-    </div>
+    </motion.div>
   )
 }

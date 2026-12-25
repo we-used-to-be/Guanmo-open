@@ -1,7 +1,29 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useLayoutEffect, useRef } from 'react'
 
 export function useSettingsScrollFade(active: string) {
   const rootRef = useRef<HTMLDivElement>(null)
+
+  useLayoutEffect(() => {
+    const list = rootRef.current?.querySelector<HTMLElement>('.gm-settings-tabs > [role="tablist"]')
+    const selected = list?.querySelector<HTMLElement>('[aria-selected="true"]')
+    if (!list || !selected) {
+      list?.removeAttribute('data-indicator')
+      return
+    }
+
+    // Layout offsets stay stable while the enclosing modal scales in.
+    const align = () => {
+      if (!selected.offsetWidth) return
+      list.style.setProperty('--tab-x', selected.offsetLeft + 'px')
+      list.style.setProperty('--tab-width', selected.offsetWidth + 'px')
+      list.setAttribute('data-indicator', '')
+    }
+    align()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(align)
+    for (const tab of list.children) observer.observe(tab)
+    return () => observer.disconnect()
+  }, [active])
 
   useEffect(() => {
     const viewport = rootRef.current?.querySelector<HTMLElement>('.gm-settings-tabs > div:nth-child(2) > div')

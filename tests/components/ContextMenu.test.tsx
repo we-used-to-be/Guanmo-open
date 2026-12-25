@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { useState } from 'react'
-import { ContextMenu, ContextMenuItem } from '@/components/common/ContextMenu'
+import { ContextMenu, ContextMenuItem, ContextMenuSubmenu } from '@/components/common/ContextMenu'
 
 afterEach(cleanup)
 
@@ -114,4 +114,24 @@ describe('ContextMenu', () => {
     expect(trigger).not.toHaveFocus()
     expect(screen.queryByRole('menu')).not.toBeInTheDocument()
   })
+})
+
+it('opens a submenu to the left near the screen edge, while transferring keyboard focus immediately', () => {
+  const close = vi.fn()
+  const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    const left = this.hasAttribute('data-context-menu') ? window.innerWidth - 120 : 10
+    return { left, x: left, top: 20, right: left + 110, bottom: 60, y: 20, width: 110, height: 40, toJSON: () => ({}) }
+  })
+  const width = vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(168)
+  try {
+    render(<ContextMenu position={{x: 1,y: 1}} onClose={close}><ContextMenuSubmenu label="更多"><ContextMenuItem>子项目</ContextMenuItem></ContextMenuSubmenu></ContextMenu>)
+    fireEvent.keyDown(screen.getByRole('menuitem', { name: '更多' }), { key: 'ArrowRight' })
+    const submenu = screen.getByRole('menu', { name: '更多' })
+    expect(submenu).toHaveAttribute('data-open-direction','left')
+    expect(submenu).toHaveAttribute('data-keyboard-open','true')
+    expect(screen.getByRole('menuitem', { name: '子项目' })).toHaveFocus()
+  } finally {
+    rect.mockRestore()
+    width.mockRestore()
+  }
 })

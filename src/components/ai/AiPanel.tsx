@@ -1476,7 +1476,7 @@ export function AiPanel({ fullscreenDragHandleProps, productTourActive = false }
               {panelView === 'artifacts' ? '阅读成果' : panelView === 'reminders' ? '阅读提醒' : 'AI 助手'}
             </span>
           )}
-          {panelView !== 'reminders' && (
+          {(fullscreenDragHandleProps || panelView === 'artifacts') && panelView !== 'reminders' && (
             <button type="button" title="今日回顾" aria-label="今日回顾" aria-haspopup="dialog"
               className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-gm-text-secondary hover:bg-gm-surface-hover hover:text-gm-text focus-visible:ring-1 focus-visible:ring-gm-primary"
               onPointerDown={event => event.stopPropagation()} onClick={() => setDailyReviewOpen(true)}>
@@ -1521,6 +1521,13 @@ export function AiPanel({ fullscreenDragHandleProps, productTourActive = false }
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
                 <path d="M3 6h18M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2" />
               </svg>
+            </button>
+          )}
+          {panelView === 'chat' && (
+            <button type="button" title="今日回顾" aria-label="今日回顾" aria-haspopup="dialog"
+              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-gm-text-secondary hover:bg-gm-surface-hover hover:text-gm-text focus-visible:ring-1 focus-visible:ring-gm-primary"
+              onClick={() => setDailyReviewOpen(true)}>
+              <History size={16} aria-hidden="true" />
             </button>
           )}
           <button

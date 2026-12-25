@@ -55,9 +55,9 @@ function ReviewHarness() {
   const [open, setOpen] = useState(true)
   return open ? <DailyReviewDialog onClose={()=>setOpen(false)} /> : <button onClick={()=>setOpen(true)}>重开回顾</button>
 }
-function closeAndReopen() {
+async function closeAndReopen() {
   fireEvent.click(screen.getByRole('button',{name:'关闭今日回顾'}))
-  fireEvent.click(screen.getByRole('button',{name:'重开回顾'}))
+  fireEvent.click(await screen.findByRole('button',{name:'重开回顾'}))
 }
 
 it('uses the settings segmented control keyboard behavior and defaults to midnight without persisting an inferred value', async () => {
@@ -79,7 +79,7 @@ it('uses the settings segmented control keyboard behavior and defaults to midnig
   expect(screen.queryByText(/深度思考|不含结束时刻/)).toBeNull()
   expect(JSON.parse(localStorage.getItem(preferences) ?? '{}')).not.toHaveProperty('cutoff')
   fireEvent.change(cutoff,{target:{value:'03:25'}})
-  closeAndReopen()
+  await closeAndReopen()
   expect(screen.getByLabelText('学习日分界')).toHaveValue('03:25')
   expect(within(screen.getByRole('tablist',{name:'内容篇幅'})).getByRole('tab',{name:'详细',selected:true})).toBeVisible()
   await screen.findByRole('checkbox',{name:'选用 合成问题'})
@@ -101,7 +101,7 @@ it('restores only the known date, untouched selected chapters, entire chosen dia
   fireEvent.click(await screen.findByRole('checkbox',{name:'第二节'}))
   fireEvent.change(screen.getByLabelText('粘贴学习记录'),{target:{value:'不应落盘的合成粘贴'}})
   fireEvent.change(screen.getByLabelText('补充要求'),{target:{value:'不应落盘的合成要求'}})
-  closeAndReopen()
+  await closeAndReopen()
   expect(screen.getByLabelText('学习日期')).toHaveValue('2026-12-15')
   expect(screen.getByLabelText('粘贴学习记录')).toHaveValue('不应落盘的合成粘贴')
   expect(screen.getByLabelText('补充要求')).toHaveValue('不应落盘的合成要求')
@@ -131,7 +131,7 @@ it('never restores a partial or changed chat group, changed artifacts, or a newe
   await screen.findByRole('checkbox',{name:'第一节'})
   fixture.read.mockResolvedValue('# 第一节\n\n未获同意的新文件材料')
   fixture.collect.mockResolvedValue({materials:[fixture.question,{...fixture.answer,text:'未获同意的新回答'},{...fixture.artifact,text:'未获同意的新成果'}],warnings:[]})
-  closeAndReopen()
+  await closeAndReopen()
   expect(await screen.findByText(/文档已变更或无法重新读取/)).toBeVisible()
   expect(await screen.findByText(/部分学习记录已变更/)).toBeVisible()
   expect(screen.queryByRole('checkbox',{name:'第一节'})).toBeNull()
@@ -166,4 +166,14 @@ it('keeps the old file veto when a previously excluded mark moved or disappeared
   const draft = rememberReviewSourceChoices('range',[prior],new Set(),new Set([prior.id]))
   expect(revalidateReviewSourceChoices(draft,[moved])).toMatchObject({excluded:new Set([prior.id]),excludedPaths:new Set(['D:/旧处/讲义.md'])})
   expect(revalidateReviewSourceChoices(draft,[])).toMatchObject({excluded:new Set(),excludedPaths:new Set(['D:/旧处/讲义.md'])})
+})
+
+it('closes from the backdrop while clicks inside the panel keep it open', async () => {
+  render(<ReviewHarness />)
+  const dialog = screen.getByRole('dialog', { name: '今日回顾' })
+  fireEvent.mouseDown(screen.getByRole('heading', { name: '今日回顾' }))
+  expect(screen.getByRole('dialog', { name: '今日回顾' })).toBeInTheDocument()
+  fireEvent.mouseDown(dialog)
+  expect(dialog).toHaveClass('is-closing')
+  await screen.findByRole('button', { name: '重开回顾' })
 })

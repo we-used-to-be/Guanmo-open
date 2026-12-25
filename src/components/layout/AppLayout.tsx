@@ -17,7 +17,7 @@ import { FullscreenFileDrawer } from './FullscreenFileDrawer'
 import { CommandPalette } from '../common/CommandPalette'
 import { toast } from '@/services/toast'
 import { useSettingsStore } from '@/stores/settingsStore'
-import { resolveThemeDefinition } from '@/services/appearance/appearanceDom'
+import { toggleQuickTheme } from '@/services/appearance/quickThemeFade'
 import { useFullscreen } from '@/hooks/useFullscreen'
 import { OPEN_SETTINGS_SECTION_EVENT } from '@/services/settingsNavigation'
 import { getRuntimeCapabilities } from '@/services/runtimeCapabilities'
@@ -615,15 +615,6 @@ export function AppLayout({ databaseReady }: AppLayoutProps) {
     }
   }, [])
 
-  const toggleTheme = useCallback(() => {
-    const { appearance, updateAppearanceSettings } = useSettingsStore.getState()
-    updateAppearanceSettings({
-      themeId: resolveThemeDefinition(appearance.themeId).colorScheme === 'dark'
-        ? appearance.lastLightThemeId
-        : 'dark',
-    })
-  }, [])
-
   const runAfterNormalLayout = useCallback(async (action: () => void | Promise<void>) => {
     if (useAppStore.getState().isFullscreen) {
       await exitFullscreen()
@@ -733,7 +724,7 @@ export function AppLayout({ databaseReady }: AppLayoutProps) {
     'CTRL+S': () => handleSaveFile(),
     'CTRL+SHIFT+V': () => togglePreview(),
     'CTRL+SHIFT+D': () => toggleDiffPreview(),
-    'CTRL+SHIFT+L': () => toggleTheme(),
+    'CTRL+SHIFT+L': (event: KeyboardEvent) => { if (!event.repeat) toggleQuickTheme() },
     'F11': () => void toggleFullscreen(),
     'CTRL+SHIFT+1': () => setViewMode('edit'),
     'CTRL+SHIFT+2': () => setViewMode('preview'),

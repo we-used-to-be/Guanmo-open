@@ -140,6 +140,11 @@ describe('AI 面板视图返回', () => {
     delete (HTMLElement.prototype as { scrollTo?: unknown }).scrollTo
   })
 
+  it.each([false, true])('聊天模式保留今日回顾入口，紧凑模式 %s', compact => {
+    render(<AiPanel fullscreenDragHandleProps={compact ? {} : undefined} />)
+    expect(screen.getByRole('button', { name: '今日回顾' })).toBeInTheDocument()
+  })
+
   it.each([false, true])('AI 整个面板共享落放区域，消息区引用不改写草稿，紧凑模式 %s', compact => {
     const props = { onPointerDown: vi.fn(), onPointerMove: vi.fn(), onPointerCancel: vi.fn(), onPointerUp: vi.fn() }
     useChatStore.getState().setDraftInput('已有草稿')

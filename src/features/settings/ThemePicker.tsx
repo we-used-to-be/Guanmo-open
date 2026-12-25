@@ -38,7 +38,7 @@ export function ThemePicker({
         if ('slot' in entry) {
           if (!entry.slot) {
             return (
-              <button key={`empty-${entry.index}`} type="button" className="gm-theme-card gm-theme-card--empty" onClick={() => onAddSlot?.(entry.index)}>
+              <button key={`empty-${entry.index}`} type="button" className="gm-theme-card gm-theme-card--empty gm-pointer-cursor" onClick={() => onAddSlot?.(entry.index)}>
                 <span className="gm-theme-card__empty-icon" aria-hidden="true">+</span>
                 <span className="gm-theme-card__label">添加主题</span>
                 <span className="gm-theme-card__description">空闲槽位</span>
@@ -85,7 +85,7 @@ function ThemeCard({
   } as CSSProperties
   return (
     <div
-      className="gm-theme-card"
+      className="gm-theme-card gm-pointer-cursor"
       data-preview-theme={theme.id}
       data-active={active}
       role="radio"

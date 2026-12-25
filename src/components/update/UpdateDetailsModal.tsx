@@ -1,4 +1,5 @@
 import { UpdateTransferAction } from './UpdateTransferAction'
+import { motion, useReducedMotion } from 'motion/react'
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { Button } from 'animal-island-ui'
 import { toast } from '@/services/toast'
@@ -11,6 +12,7 @@ import { useUpdateStore } from '@/stores/updateStore'
 const LazyMarkdownPreview = lazy(() => import('@/components/editor/MarkdownPreview').then(({ MarkdownPreview }) => ({ default: MarkdownPreview })))
 
 export function UpdateDetailsModal() {
+  const reducedMotion = useReducedMotion()
   const details = useUpdateStore((state) => state.selectedRelease)
   const closeDetails = useUpdateStore((state) => state.closeDetails)
   const closeButtonRef = useRef<HTMLButtonElement>(null)
@@ -112,10 +114,12 @@ export function UpdateDetailsModal() {
         <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
           <h3 className="mb-3 text-body font-bold text-gm-text">更新说明</h3>
           <Suspense fallback={<div className="min-h-32 w-full bg-gm-surface" aria-hidden="true" />}>
-            <LazyMarkdownPreview
-              content={details.release.body?.trim() || '本次发布暂无详细说明。'}
-              skipHtml
-            />
+            <motion.div initial={reducedMotion ? false : { opacity: 0.6 }} animate={{ opacity: 1 }} transition={{ duration: reducedMotion ? 0 : 0.1 }}>
+              <LazyMarkdownPreview
+                content={details.release.body?.trim() || '本次发布暂无详细说明。'}
+                skipHtml
+              />
+            </motion.div>
           </Suspense>
         </div>
 

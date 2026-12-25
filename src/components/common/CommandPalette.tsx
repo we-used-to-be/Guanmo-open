@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Input } from 'animal-island-ui'
+import { motion, useReducedMotion } from 'motion/react'
 import { useAppStore } from '@/stores/appStore'
 import { useEditorStore } from '@/stores/editorStore'
 import { openFile } from '@/services/fileSystem'
@@ -31,6 +32,7 @@ function shortcut(id: string): string | undefined {
 }
 
 export function CommandPalette({ open, onClose, mode = 'commands' }: CommandPaletteProps) {
+  const reducedMotion = useReducedMotion()
   const [query, setQuery] = useState('')
   const [selectedIndex, setSelectedIndex] = useState(0)
   const inputWrapperRef = useRef<HTMLDivElement>(null)
@@ -236,7 +238,7 @@ export function CommandPalette({ open, onClose, mode = 'commands' }: CommandPale
   return (
     <div className="fixed inset-0 z-50 flex items-start justify-center pt-[15vh]">
       <div className="absolute inset-0 bg-black/20 animate-fadeIn" onClick={onClose} />
-      <div className="relative w-[560px] max-h-[400px] bg-gm-surface rounded-2xl shadow-lg border-2 border-gm-border overflow-hidden">
+      <motion.div initial={reducedMotion ? false : { opacity: .75, y: -4 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: reducedMotion ? 0 : .12, ease: [.2,.75,.25,1] }} className="gm-command-palette-enter relative w-[560px] max-h-[400px] bg-gm-surface rounded-2xl shadow-lg border-2 border-gm-border overflow-hidden">
         <div ref={inputWrapperRef} className="flex items-center gap-2 px-3 py-2 border-b border-gm-border-subtle">
           <Input
             value={query}
@@ -255,7 +257,7 @@ export function CommandPalette({ open, onClose, mode = 'commands' }: CommandPale
             ESC
           </kbd>
         </div>
-        <div ref={listRef} className="max-h-[320px] overflow-y-auto py-2">
+        <motion.div ref={listRef} initial={reducedMotion ? false : { opacity: .65 }} animate={{ opacity: 1 }} transition={{ duration: reducedMotion ? 0 : .12, delay: reducedMotion ? 0 : .02 }} className="gm-command-palette-results-enter max-h-[320px] overflow-y-auto py-2">
           {filteredCommands.length === 0 ? (
             <div className="px-4 py-8 text-center text-gm-text-secondary text-caption">没有匹配的命令</div>
           ) : (
@@ -278,8 +280,8 @@ export function CommandPalette({ open, onClose, mode = 'commands' }: CommandPale
               </button>
             ))
           )}
-        </div>
-      </div>
+        </motion.div>
+      </motion.div>
     </div>
   )
 }

@@ -158,9 +158,10 @@ export function ContextMenuSubmenu({ label, children }: { label: string; childre
   const scope = useContext(MenuScope)
   const triggerRef = useRef<HTMLButtonElement | null>(null)
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const entranceRef = useRef<Animation | null>(null)
   const [open, setOpen] = useState(false)
   const [keyboardOpen, setKeyboardOpen] = useState(false)
-  const [position, setPosition] = useState({ x: 0, y: 0 })
+  const [position, setPosition] = useState({ x: 0, y: 0, direction: 'right' as 'left' | 'right' })
   const cancelClose = () => { if (timerRef.current) clearTimeout(timerRef.current); timerRef.current = null }
   const scheduleClose = () => { cancelClose(); timerRef.current = setTimeout(() => setOpen(false), 200) }
   const show = (keyboard: boolean) => {
@@ -172,6 +173,10 @@ export function ContextMenuSubmenu({ label, children }: { label: string; childre
 
   useEffect(() => () => cancelClose(), [])
   useLayoutEffect(() => {
+    if (!open) { entranceRef.current?.cancel(); entranceRef.current = null }
+  }, [open])
+  useEffect(() => () => entranceRef.current?.cancel(), [])
+  useLayoutEffect(() => {
     if (!open || !scope?.submenuRef.current || !triggerRef.current || !scope.menuRef.current) return
     const menu = scope.submenuRef.current
     const parent = scope.menuRef.current.getBoundingClientRect()
@@ -179,9 +184,16 @@ export function ContextMenuSubmenu({ label, children }: { label: string; childre
     const margin = 8
     const width = menu.offsetWidth
     const height = menu.offsetHeight
-    const x = parent.right + width <= window.innerWidth - margin ? parent.right - 1 : Math.max(margin, parent.left - width + 1)
+    const fitsRight = parent.right + width <= window.innerWidth - margin
+    const x = fitsRight ? parent.right - 1 : Math.max(margin, parent.left - width + 1)
     const y = Math.max(margin, Math.min(trigger.top, window.innerHeight - height - margin))
-    setPosition({ x, y })
+    setPosition(current => current.x === x && current.y === y && current.direction === (fitsRight ? 'right' : 'left') ? current : { x, y, direction: fitsRight ? 'right' : 'left' })
+    if (!entranceRef.current && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches && typeof menu.animate === 'function') {
+      entranceRef.current = menu.animate(keyboardOpen
+        ? [{ opacity: .8 }, { opacity: 1 }]
+        : [{ opacity: .8, translate: fitsRight ? '-3px 0' : '3px 0' }, { opacity: 1, translate: '0 0' }],
+        { duration: 90, easing: 'ease-out' })
+    }
     const close = (restoreFocus?: boolean) => { setOpen(false); if (restoreFocus) triggerRef.current?.focus({ preventScroll: true }) }
     scope.closeSubmenuRef.current = close
     if (keyboardOpen) menu.querySelector<HTMLButtonElement>('[data-menu-item]:not(:disabled)')?.focus({ preventScroll: true })
@@ -193,7 +205,7 @@ export function ContextMenuSubmenu({ label, children }: { label: string; childre
       <span ref={(node) => { triggerRef.current = node?.closest('button') ?? null }} className="flex items-center justify-between">{label}<ChevronRight size={14} /></span>
     </ContextMenuItem>
     {open && scope && createPortal(
-      <div ref={scope.submenuRef} role="menu" aria-label={label} data-context-submenu="true" onPointerEnter={cancelClose} onPointerLeave={scheduleClose} className="gm-menu-surface fixed z-[1101] max-h-[70vh] min-w-[168px] overflow-y-auto rounded-[var(--gm-radius-floating)] border bg-gm-surface-elevated py-1.5" style={{ left: position.x, top: position.y }}>
+      <div ref={scope.submenuRef} role="menu" aria-label={label} data-context-submenu="true" data-open-direction={position.direction} data-keyboard-open={keyboardOpen} onPointerEnter={cancelClose} onPointerLeave={scheduleClose} className="gm-menu-surface gm-context-submenu-enter fixed z-[1101] max-h-[70vh] min-w-[168px] overflow-y-auto rounded-[var(--gm-radius-floating)] border bg-gm-surface-elevated py-1.5" style={{ left: position.x, top: position.y }}>
         {children}
       </div>, document.body,
     )}

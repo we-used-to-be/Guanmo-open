@@ -1,6 +1,6 @@
 import './dailyReview.css'
 import type { AiConfig } from '@/services/ai/types'
-import { motion, useReducedMotion } from 'motion/react'
+import { AnimatePresence, motion, useIsPresent, useReducedMotion } from 'motion/react'
 import { BookOpen, History, X } from 'lucide-react'
 import { useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
@@ -175,6 +175,8 @@ function DesignReferences() {
 
 export function DailyReviewDialog({ onClose }: { onClose: () => void }) {
   const dlg = useRef<HTMLDialogElement>(null)
+  const closeTimer = useRef<number | null>(null)
+  const [closing, setClosing] = useState(false)
   const control = useRef<AbortController | null>(null)
   const supplementControl = useRef<AbortController | null>(null)
   const mounted = useRef(false)
@@ -213,7 +215,6 @@ export function DailyReviewDialog({ onClose }: { onClose: () => void }) {
   const [running, setRunning] = useState(false)
   const [status, setStatus] = useState('')
   const [draftId, setDraftId] = useState('')
-  const [finishing, setFinishing] = useState(false)
   const [displayConfig, setDisplayConfig] = useState(() => {
     const config = reviewConfig()
     return { recipient: recipientOf(config), window: config?.maxContextLength }
@@ -330,6 +331,7 @@ export function DailyReviewDialog({ onClose }: { onClose: () => void }) {
     }
     return () => {
       mounted.current = false
+      if (closeTimer.current !== null) window.clearTimeout(closeTimer.current)
       control.current?.abort()
       supplementControl.current?.abort()
     }
@@ -425,6 +427,7 @@ export function DailyReviewDialog({ onClose }: { onClose: () => void }) {
   }
 
   function closeReview() {
+    if (closeTimer.current !== null) return
     const validDay = range ? day : (initialDraft?.day ?? currentReviewDay(cutoff))
     rememberReviewDialogDraft({
       day: validDay, external, chatSearch, extra,
@@ -438,7 +441,8 @@ export function DailyReviewDialog({ onClose }: { onClose: () => void }) {
     })
     control.current?.abort()
     supplementControl.current?.abort()
-    onClose()
+    setClosing(true)
+    closeTimer.current = window.setTimeout(onClose, reducedMotion ? 0 : 160)
   }
 
   function selectSources(ids: readonly string[], checked: boolean) {
@@ -619,7 +623,7 @@ export function DailyReviewDialog({ onClose }: { onClose: () => void }) {
   }
 
   async function generate() {
-    if (control.current || running || finishing || loading || restoringDocuments || pendingFile || preparingSupplements || !range || !materials.length) return
+    if (control.current || running || loading || restoringDocuments || pendingFile || preparingSupplements || !range || !materials.length) return
     setError('')
     const config = reviewConfig()
     const currentRecipient = recipientOf(config)
@@ -663,6 +667,13 @@ export function DailyReviewDialog({ onClose }: { onClose: () => void }) {
       canDisableReasoning: canDisableReviewReasoning(config) }
     const controller = new AbortController()
     control.current = controller
+    controller.signal.addEventListener('abort', () => {
+      if (control.current !== controller) return
+      control.current = null
+      if (!mounted.current) return
+      setRunning(false)
+      setStatus(draft ? '已停止，保留已生成的草稿。' : '已停止，尚未生成草稿。')
+    }, { once: true })
     setRunning(true)
     setStatus('正在整理已选材料…')
     setDraftId('')
@@ -683,15 +694,13 @@ export function DailyReviewDialog({ onClose }: { onClose: () => void }) {
           if (control.current === controller && !controller.signal.aborted) setStatus(message)
         },
       }, runtime)
-      if (controller.signal.aborted) { setStatus('已停止，保留已生成的草稿。'); return }
+      if (control.current !== controller) return
       write(result)
-      if (controller.signal.aborted) { setStatus('已停止生成。'); return }
-      if (!reducedMotion) setFinishing(true)
+      if (control.current !== controller) return
       setStatus('回顾已生成，可在新标签页中继续编辑。')
     } catch (cause) {
-      if (!mounted.current) return
-      if (controller.signal.aborted) setStatus(draft ? '已停止，保留已生成的草稿。' : '已停止，尚未生成草稿。')
-      else if (draft) setStatus('回顾未完成，已保留收到的草稿。')
+      if (!mounted.current || control.current !== controller) return
+      if (draft) setStatus('回顾未完成，已保留收到的草稿。')
       else {
         setError(getDailyReviewError(cause))
         setStatus('')
@@ -708,11 +717,17 @@ export function DailyReviewDialog({ onClose }: { onClose: () => void }) {
   const today = currentReviewDay(cutoff)
   const yesterday = priorCivilDay(today)
   const reducedMotion = useReducedMotion()
+  const regionMotion = (delay: number) => ({
+    initial: reducedMotion ? false as const : { opacity: 0.35, y: 10 },
+    animate: { opacity: 1, y: 0 },
+    transition: { duration: reducedMotion ? 0 : 0.22, delay: reducedMotion ? 0 : delay, ease: [0.23, 1, 0.32, 1] as const },
+  })
   const webOnly = !isTauri()
   return createPortal(
-    <dialog ref={dlg} data-daily-review-authorization-host className="gm-daily-review gm-settings-mask gm-ai-shortcut-dialog-mask fixed inset-0 m-auto border-0 p-0" style={{ width: '100vw', height: '100dvh', maxWidth: 'none', maxHeight: 'none' }} aria-labelledby="gm-daily-review-title"
-      onClose={closeReview} onCancel={event => { event.preventDefault(); closeReview() }}>
-      <div className="gm-settings-modal gm-ai-shortcut-dialog-panel absolute inset-0 m-auto" style={{ width: 'min(880px, calc(100vw - 24px))', height: 'fit-content' }}>
+    <dialog ref={dlg} data-daily-review-authorization-host className={`gm-daily-review gm-settings-mask gm-ai-shortcut-dialog-mask fixed inset-0 m-auto border-0 p-0 motion-reduce:!animate-none ${closing ? 'is-closing pointer-events-none' : ''}`} style={{ width: '100vw', height: '100dvh', maxWidth: 'none', maxHeight: 'none' }} aria-labelledby="gm-daily-review-title"
+      onClose={closeReview} onCancel={event => { event.preventDefault(); closeReview() }}
+      onMouseDown={event => { if (event.target === event.currentTarget) closeReview() }}>
+      <div className={`gm-settings-modal gm-ai-shortcut-dialog-panel absolute inset-0 m-auto motion-reduce:!animate-none ${closing ? 'is-closing' : ''}`} style={{ width: 'min(880px, calc(100vw - 24px))', height: 'fit-content', maxHeight: 'none' }}>
       <div className="gm-daily-review-shell flex flex-col overflow-hidden" style={{ height: 'min(640px, calc(100dvh - 28px))' }}>
         <header className="flex shrink-0 items-center justify-between gap-3 border-b border-gm-border-subtle pb-3" style={modalInset}>
           <h2 className="flex items-center gap-2 font-semibold" style={{ fontSize: 20, lineHeight: 1.3 }} id="gm-daily-review-title"><History size={20} className="text-gm-primary" aria-hidden="true" />今日回顾</h2>
@@ -722,8 +737,8 @@ export function DailyReviewDialog({ onClose }: { onClose: () => void }) {
           <DesignReferences />
         </header>
         <div className="relative min-h-0 flex-1">
-          <div ref={node => { if (node) node.inert = running || finishing }} className="gm-daily-review-scroll h-full overflow-y-auto text-caption md:flex md:overflow-hidden">
-          <div className="min-w-0 flex-1 space-y-6 py-5 md:overflow-y-auto" style={{ paddingLeft: 6, paddingRight: 'clamp(6px, 2vw, 24px)' }}>
+          <div ref={node => { if (node) node.inert = running }} className="gm-daily-review-scroll h-full overflow-y-auto text-caption md:flex md:overflow-hidden">
+          <motion.div {...regionMotion(0.14)} className="min-w-0 flex-1 space-y-6 py-5 md:overflow-y-auto" style={{ paddingLeft: 6, paddingRight: 'clamp(6px, 2vw, 24px)' }}>
           <fieldset className={sectionClass} disabled={disabled}>
             <legend className="font-semibold text-body">学习日期</legend>
             <div className={rowClass}>
@@ -895,8 +910,8 @@ export function DailyReviewDialog({ onClose }: { onClose: () => void }) {
             </div>
           </fieldset>
 
-          </div>
-          <fieldset className="gm-dr-options min-w-0 space-y-4 border-gm-border-subtle py-5 md:border-l md:pl-6" style={{ flexBasis: '38%', paddingRight: 6 }} disabled={disabled} aria-label="设置">
+          </motion.div>
+          <motion.fieldset {...regionMotion(0.21)} className="gm-dr-options min-w-0 space-y-4 border-gm-border-subtle py-5 md:border-l md:pl-6" style={{ flexBasis: '38%', paddingRight: 6 }} disabled={disabled} aria-label="设置">
             <div className="space-y-3">
               <h3 className="text-body font-semibold">设置</h3>
               <div className={settingRowClass}>
@@ -928,7 +943,7 @@ export function DailyReviewDialog({ onClose }: { onClose: () => void }) {
                 {external.trim() && <div><dt>粘贴记录</dt>{' '}<dd>{external.length} 字</dd></div>}
                 {!!approvedSupplements?.materials.length && <div><dt>补读</dt>{' '}<dd>{approvedSupplements.materials.length} 段</dd></div>}
               </dl>
-              {!running && !finishing && <>
+              {!running && <>
                 {status && <p role="status" className="break-words">{status}</p>}
                 {(error || budgetError) && <p role="alert" className="gm-daily-review-error text-gm-error">{error || budgetError}</p>}
                 <div className="flex flex-wrap items-center gap-2">
@@ -937,24 +952,35 @@ export function DailyReviewDialog({ onClose }: { onClose: () => void }) {
                 </div>
               </>}
             </section>
-          </fieldset>
+          </motion.fieldset>
           </div>
-          {(running || finishing) && <div className="absolute inset-0 flex flex-col items-center justify-center gap-4 text-center" style={{ backdropFilter: 'blur(8px)', background: 'color-mix(in srgb, var(--gm-settings-modal-bg) 70%, transparent)' }}>
-            <History size={28} className="text-gm-primary" aria-hidden="true" />
-            <strong className="text-lg">{finishing ? '回顾已生成' : '正在生成今日回顾'}</strong>
-            <div role="progressbar" aria-label="今日回顾生成进度" className="overflow-hidden rounded-full bg-gm-primary-subtle" style={{ width: 'min(280px, 80%)', height: 5 }}>
-              {finishing
-                ? <motion.div key="complete" className="h-full rounded-full bg-gm-primary" style={{ transformOrigin: 'left' }}
-                    initial={{ scaleX: 0 }} animate={{ scaleX: 1 }} transition={{ duration: 0.32 }} onAnimationComplete={() => setFinishing(false)} />
-                : <motion.div key="pending" className="h-full rounded-full" style={{ width: '42%', background: 'linear-gradient(90deg, transparent, var(--gm-primary) 35% 65%, transparent)' }}
-                    animate={{ x: reducedMotion ? '70%' : ['-22%', '160%', '-22%'] }} transition={{ duration: 2.4, repeat: Infinity, ease: 'easeInOut' }} />}
-            </div>
-            <p role="status" className="text-caption text-gm-text-secondary">{status === '正在生成回顾' ? (draftId ? '正在撰写回顾' : '正在等待模型回复') : status}</p>
-            <button disabled={finishing} type="button" className="rounded-md px-3 py-2 text-caption text-gm-text-secondary hover:bg-gm-surface-hover disabled:invisible" onClick={() => control.current?.abort()}>停止生成</button>
-          </div>}
+          <AnimatePresence>
+            {running && <GenerationOverlay status={status} draftId={draftId} onStop={() => control.current?.abort()} />}
+          </AnimatePresence>
         </div>
       </div>
       </div>
     </dialog>, document.body,
+  )
+}
+
+function GenerationOverlay({ status, draftId, onStop }: { status: string; draftId: string; onStop: () => void }) {
+  const present = useIsPresent()
+  const reducedMotion = useReducedMotion()
+  return (
+    <motion.div aria-hidden={!present} className="absolute inset-0 flex flex-col items-center justify-center gap-4 text-center"
+      style={{ pointerEvents: present ? 'auto' : 'none', backdropFilter: 'blur(8px)', background: 'color-mix(in srgb, var(--gm-settings-modal-bg) 70%, transparent)' }}
+      initial={reducedMotion ? false : { opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+      transition={{ duration: reducedMotion ? 0 : 0.16 }}>
+      <History size={28} className="text-gm-primary" aria-hidden="true" />
+      <strong className="text-lg">正在生成今日回顾</strong>
+      <div role="progressbar" aria-label="今日回顾生成进度" className="overflow-hidden rounded-full bg-gm-primary-subtle" style={{ width: 'min(280px, 80%)', height: 5 }}>
+        <motion.div className="h-full rounded-full" style={{ width: '42%', background: 'linear-gradient(90deg, transparent, var(--gm-primary) 35% 65%, transparent)' }}
+          animate={{ x: reducedMotion ? '70%' : ['-22%', '160%', '-22%'] }}
+          transition={reducedMotion ? { duration: 0 } : { duration: 2.4, repeat: Infinity, ease: 'easeInOut' }} />
+      </div>
+      <p role="status" className="text-caption text-gm-text-secondary">{status === '正在生成回顾' ? (draftId ? '正在撰写回顾' : '正在等待模型回复') : status}</p>
+      <button type="button" className="rounded-md px-3 py-2 text-caption text-gm-text-secondary hover:bg-gm-surface-hover" disabled={!present} onClick={onStop}>停止生成</button>
+    </motion.div>
   )
 }

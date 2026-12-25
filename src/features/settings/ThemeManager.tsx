@@ -12,6 +12,7 @@ import {
 import { useSettingsStore } from '@/stores/settingsStore'
 import type { ThemeDefinition } from '@/services/appearance/appearanceRegistry'
 import { applyAppearanceToDocument, previewAppearanceTheme } from '@/services/appearance/appearanceDom'
+import { setThemeWithFade } from '@/services/appearance/quickThemeFade'
 import type { CustomThemeColorKey, CustomThemeDefinition } from '@/services/appearance/appearanceSchema'
 import { toast } from '@/services/toast'
 
@@ -289,7 +290,7 @@ export function ThemeManager() {
       </div>
       <ThemePicker
         value={appearance.themeId}
-        onChange={(themeId) => useSettingsStore.getState().updateAppearanceSettings({ themeId })}
+        onChange={setThemeWithFade}
         themes={registry.themes}
         slots={appearance.themeSlots}
         onAddSlot={openAdd}
