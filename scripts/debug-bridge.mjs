@@ -276,6 +276,9 @@ async function clickElement(cdp, requestId, args, sessionId) {
     try { matches = document.querySelectorAll(${JSON.stringify(args.selector)}) } catch { return { error: 'invalid_selector' } }
     if (matches.length !== 1) return { error: matches.length ? 'multiple_matches' : 'element_not_found' }
     const element = matches[0]
+    if (${args.scrollIntoView === true}) {
+      element.scrollIntoView({ behavior: 'instant', block: 'center', inline: 'nearest' })
+    }
     const style = getComputedStyle(element)
     const rect = element.getBoundingClientRect()
     if (style.visibility !== 'visible' || style.display === 'none' || Number(style.opacity) === 0 || rect.width <= 0 || rect.height <= 0 || element.closest('[inert], [hidden], [aria-hidden="true"]')) return { error: 'element_not_visible' }

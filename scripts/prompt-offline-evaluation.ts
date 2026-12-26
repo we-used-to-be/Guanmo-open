@@ -18,6 +18,7 @@ import { makeRoutingDecision } from '../tests/fixtures/legacy-router/routingServ
 import type { Capability, AppContext } from '../tests/fixtures/legacy-router/intentDetector'
 import { parseToolCall } from '../src/services/agent/toolCallParser'
 import { registerBuiltinTools } from '../src/services/agent/tools'
+import { registerTool } from '../src/services/agent/toolRegistry'
 import { buildSystemMessages } from '../src/services/ai/systemPrompts'
 import {
   getPromptVersionDescriptor,
@@ -100,6 +101,13 @@ const fixturePath = resolve(process.cwd(), 'tests/agent/fixtures/promptEvaluatio
 const fixture = JSON.parse(readFileSync(fixturePath, 'utf8')) as EvaluationFixture
 
 registerBuiltinTools()
+// The archived router still selects this retired tool. Keep its parser fixture local to this process.
+registerTool({
+  name: 'get_current_time',
+  description: 'Legacy time query (parser fixture only)',
+  parameters: [],
+  execute: async () => { throw new Error('Offline evaluation cannot execute tools') },
+})
 
 function rate(numerator: number, denominator: number): number {
   return denominator === 0 ? 0 : Number((numerator / denominator).toFixed(4))

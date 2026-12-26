@@ -165,7 +165,9 @@ runtime.__TAURI_INVOKE__ = async (command, args = {}) => {
     const decodedBody = request.body ? new TextDecoder().decode(Uint8Array.from(request.body)) : ''
     if (request.url.includes('api.openai.com') && decodedBody.includes('"reasoning_effort"')) {
       rejectedReasoningRequests += 1
-      const encoded = new TextEncoder().encode(JSON.stringify({ error: 'unsupported reasoning parameter' }))
+      const encoded = new TextEncoder().encode(JSON.stringify({
+        error: { code: 'unsupported_parameter', param: 'reasoning_effort' },
+      }))
       channel.onmessage?.({ event: 'start', status: 400, headers: [['content-type', 'application/json']] })
       channel.onmessage?.({ event: 'chunk', data: Array.from(encoded) })
       channel.onmessage?.({ event: 'end' })
@@ -249,7 +251,7 @@ const reasoningProvider = new OpenAICompatibleProvider({
   ...config,
   provider: 'openai',
   baseUrl: 'https://api.openai.com/v1',
-  chatModel: 'gpt-4o-mini',
+  chatModel: 'o3',
 })
 const reasoningStart = requests.length
 const reasoningChat = await reasoningProvider.chat({

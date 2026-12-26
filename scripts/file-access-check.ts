@@ -131,11 +131,10 @@ async function run() {
   assert.match(rustGateway, /\.restore\s*\.complete\(result\.is_ok\(\)\)/)
   assert.match(externalFileOpenHook, /onDragDropEvent/)
   assert.match(externalFileOpenHook, /await authorizeDroppedPaths\(supportedPaths\)/)
-  assert.match(externalFileOpenHook, /await openPaths\(paths, 'drag-drop'\)/)
-  assert.ok(
-    externalFileOpenHook.indexOf('await authorizeDroppedPaths(supportedPaths)') <
-      externalFileOpenHook.indexOf("await openPaths(paths, 'drag-drop')")
-  )
+  const authorization = externalFileOpenHook.indexOf('await authorizeDroppedPaths(supportedPaths)')
+  const imageInsert = externalFileOpenHook.indexOf('await insertDroppedImages(images, targetTabId)')
+  const documentOpen = externalFileOpenHook.indexOf("await openPaths(paths.filter(path => !isImagePath(path)), 'drag-drop')")
+  assert.ok(authorization < imageInsert && imageInsert < documentOpen)
   const dragDropHandlerStart = rustGateway.indexOf('.on_webview_event(')
   const desktopPluginStart = rustGateway.indexOf('#[cfg(desktop)]', dragDropHandlerStart)
   const dragDropHandler = rustGateway.slice(dragDropHandlerStart, desktopPluginStart)
